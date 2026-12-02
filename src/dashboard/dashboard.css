@@ -1,0 +1,80 @@
+.dash { position: fixed; inset: 0; display: grid; grid-template-columns: 260px 1fr; background: transparent; }
+.dash-side {
+  display: flex; flex-direction: column; gap: 10px; padding: 18px 12px; overflow: auto;
+  background: var(--panel); border-right: 1px solid var(--border); backdrop-filter: blur(10px);
+}
+.brand { font-weight: 700; font-size: 16px; padding: 0 10px 8px; }
+.dash-side ul { list-style: none; margin: 0; padding: 0; }
+.nav-row { border-radius: 8px; border: 1px solid transparent; }
+.nav-row button { width: 100%; text-align: left; padding: 7px 10px; background: none; border: 0; cursor: pointer; border-radius: 8px; color: var(--text); font-size: 13px; }
+.nav-row button:hover { background: var(--surface); }
+.nav-row.active { background: var(--surface-2); }
+.nav-row.drop-inside { border-color: var(--indigo); background: rgba(129, 140, 248, 0.15); }
+.nav-row.drop-before { box-shadow: 0 -2px 0 var(--indigo); }
+.nav-row.drop-after { box-shadow: 0 2px 0 var(--indigo); }
+.nav-sep { height: 1px; margin: 8px 6px; background: var(--border); }
+.nav-hint { margin: auto 10px 0; font-size: 11px; color: var(--muted); }
+.side-foot { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+
+.dash-main { overflow: auto; padding: 28px 32px 48px; }
+.dash-head { display: flex; justify-content: space-between; gap: 16px; align-items: flex-start; flex-wrap: wrap; margin-bottom: 20px; }
+.dash-head h1 { margin: 0; font-size: 24px; }
+.count { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
+.crumbs { margin-top: 4px; font-size: 12px; color: var(--muted); }
+.crumbs button { background: none; border: 0; padding: 0; color: var(--indigo); cursor: pointer; font-size: 12px; }
+.head-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.banner { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--rose); color: var(--rose); background: rgba(251, 113, 133, 0.08); font-size: 13px; }
+.empty { color: var(--muted); }
+
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 16px; }
+.folder-tile {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 14px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--border);
+}
+.folder-tile.drop-inside { border-color: var(--indigo); background: rgba(129, 140, 248, 0.15); }
+.folder-tile > button:first-child { flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; background: none; border: 0; cursor: pointer; color: var(--text); text-align: left; }
+.folder-tile small { color: var(--muted); }
+
+.card { position: relative; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--border); overflow: visible; }
+.card:hover { border-color: var(--border-strong); }
+.card-main { display: block; width: 100%; padding: 0; text-align: left; background: none; border: 0; cursor: pointer; color: inherit; }
+.card-thumb { display: grid; place-items: center; height: 120px; border-radius: var(--radius) var(--radius) 0 0; background: var(--bg-2); color: var(--muted); font-size: 12px; overflow: hidden; }
+.card-thumb svg { width: 100%; height: 100%; }
+.card-info { padding: 12px 14px 14px; }
+.card-info h3 { margin: 0 0 6px; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-meta { display: flex; gap: 8px; align-items: center; font-size: 12px; color: var(--muted); }
+.chip { padding: 2px 8px; border-radius: 999px; background: var(--surface-2); color: var(--text); font-size: 11px; }
+.progress { height: 4px; margin: 10px 0; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
+.progress i { display: block; height: 100%; background: var(--emerald); }
+.card-foot { display: flex; justify-content: space-between; align-items: center; font-size: 11px; color: var(--muted); }
+.avatars { display: flex; }
+.avatars b { display: grid; place-items: center; width: 22px; height: 22px; margin-left: -6px; border-radius: 50%; border: 2px solid var(--surface); background: var(--indigo); color: #0a0f1e; font-size: 9px; }
+.card-menu { position: absolute; top: 8px; right: 8px; }
+.card-menu .ui-icon-btn { background: rgba(10, 15, 30, 0.7); }
+.card-menu ul { position: absolute; right: 0; top: 32px; z-index: 5; min-width: 150px; margin: 0; padding: 4px; list-style: none; border-radius: 10px; background: var(--surface); border: 1px solid var(--border-strong); box-shadow: var(--shadow); }
+.card-menu li button { width: 100%; text-align: left; padding: 7px 10px; border: 0; border-radius: 6px; background: none; cursor: pointer; font-size: 13px; color: var(--text); }
+.card-menu li button:hover { background: var(--surface-2); }
+.dash :focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
+
+@media (max-width: 720px) {
+  .dash { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  .dash-side { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--border); }
+  .dash-main { padding: 20px 16px 40px; }
+}
+
+.card-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.move-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.move-list .ui-btn { width: 100%; text-align: left; }
+.loading { color: var(--muted); }
+
+.card-menu li button.danger { color: var(--rose); }
+.section { margin-bottom: 28px; }
+.section > h2 { margin: 0 0 10px; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.today { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
+.today li button { width: 100%; display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px; cursor: pointer; text-align: left; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 13px; }
+.today li button:hover { border-color: var(--border-strong); }
+.today .when { color: var(--amber); white-space: nowrap; }
+.today .when.late { color: var(--rose); }
+.today-empty { margin: 0; font-size: 13px; color: var(--muted); }
+
+.all-h { margin: 0 0 10px; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }

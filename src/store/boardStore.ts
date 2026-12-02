@@ -80,6 +80,8 @@ export function createBoardStore(
   let inFlight = false
   let offline = false
   let errored = false
+  /** Set when we know the server board moved but couldn't fetch it yet; pump() refetches first. */
+  let needsRefetch = false
   let offlineAttempts = 0
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
@@ -110,7 +112,7 @@ export function createBoardStore(
       lastStatus = s
       for (const l of statusListeners) l(s)
     }
-    if (!pending.length && !inFlight) {
+    if (!pending.length && !inFlight && !needsRefetch) {
       const w = idleWaiters
       idleWaiters = []
       w.forEach((f) => f())
@@ -148,8 +150,23 @@ export function createBoardStore(
   }
 
   const pump = async (): Promise<void> => {
-    if (inFlight || disposed || !pending.length) return emit()
+    if (inFlight || disposed || (!pending.length && !needsRefetch)) return emit()
     inFlight = true
+    if (needsRefetch) {
+      try {
+        await refetch()
+        needsRefetch = false
+      } catch {
+        inFlight = false
+        scheduleRetry()
+        return emit()
+      }
+      if (disposed) return
+      if (!pending.length) {
+        inFlight = false
+        return emit()
+      }
+    }
     const p = pending[0]
     const baseVersion = server.version
     emit()
@@ -160,16 +177,17 @@ export function createBoardStore(
       offlineAttempts = 0
       errored = false
       pending.shift()
-      if (res.version === baseVersion + 1 || res.duplicate) {
+      // Only a result of exactly baseVersion + 1 means nothing else landed first. A re-send
+      // (duplicate) answers with the version the batch originally produced, which can be
+      // higher, so it must refetch like any other jump.
+      if (res.version === baseVersion + 1) {
         try {
           server = { snapshot: applyOps(server.snapshot, p.ops), version: res.version }
         } catch {
-          await refetch()
+          needsRefetch = true
         }
       } else {
-        // Other edits landed in between (or the version jumped): get the real board.
-        server.version = res.version
-        await refetch()
+        needsRefetch = true
       }
     } catch (err) {
       if (disposed) return
@@ -233,7 +251,7 @@ export function createBoardStore(
       errorListeners.add(l)
       return () => errorListeners.delete(l)
     },
-    flush: () => (pending.length || inFlight ? new Promise<void>((r) => idleWaiters.push(r)) : Promise.resolve()),
+    flush: () => (pending.length || inFlight || needsRefetch ? new Promise<void>((r) => idleWaiters.push(r)) : Promise.resolve()),
     dispose() {
       disposed = true
       clearTimeout(retryTimer)
