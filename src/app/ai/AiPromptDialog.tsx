@@ -7,7 +7,7 @@ import type { OpBatch } from '../../shared/ops'
 import type { Id } from '../../shared/types'
 import { apiErrorKey } from '../../ui/apiErrorKey'
 import { Dialog } from '../../ui/Dialog'
-import { buildRequest, initialRun, reduceRun, summarize, validateSource, type AiSource } from './aiRun'
+import { buildRequest, consumeStream, initialRun, reduceRun, summarize, validateSource, type AiSource } from './aiRun'
 import './ai.css'
 
 type Tab = 'topic' | 'text' | 'url' | 'file'
@@ -64,7 +64,7 @@ export function AiPromptDialog({ api, boardId, onAccept, onClose }: {
       const board = await api.boards.get(boardId)
       // A PDF is stored first and referenced by id.
       source ??= { kind: 'file', fileId: (await api.files.upload(board.projectId, file!)).id }
-      for await (const ev of api.ai.run(buildRequest(source, boardId, board.version), ctrl.signal)) dispatch(ev)
+      await consumeStream(api.ai.run(buildRequest(source, boardId, board.version), ctrl.signal), dispatch, ctrl.signal)
     } catch (err) {
       dispatch({ type: 'client_error', message: t(isApiError(err) ? apiErrorKey(err) : 'common.error.generic') })
     }

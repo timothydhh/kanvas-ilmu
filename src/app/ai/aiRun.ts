@@ -92,3 +92,27 @@ export function summarize(ops: readonly Op[]): ProposalSummary {
   }
   return { boxes, nodes, links }
 }
+
+// ---------------------------------------------------------------- consuming the stream
+
+/**
+ * Feed a C-3 stream into `dispatch`, and make sure the run always ends:
+ * - A stream that finishes without a terminal event (a proxy closing the response cleanly mid-stream) becomes a
+ *   retryable error, so the dialog never stays "running" forever.
+ * - An abort that surfaces as a thrown `AbortError`, or as a silent end, is the user's cancel, not a failure.
+ * Any other thrown error is passed on to the caller.
+ */
+export async function consumeStream(events: AsyncIterable<AiStreamEvent>, dispatch: (action: AiRunAction) => void, signal?: AbortSignal): Promise<void> {
+  const cancelled: AiRunAction = { type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false }
+  let ended = false
+  try {
+    for await (const ev of events) {
+      dispatch(ev)
+      if (ev.type === 'done' || ev.type === 'error') ended = true
+    }
+  } catch (err) {
+    if (signal?.aborted) return dispatch(cancelled)
+    throw err
+  }
+  if (!ended) dispatch(signal?.aborted ? cancelled : { type: 'error', code: 'internal', message: 'The response ended early.', retryable: true })
+}
