@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Folder } from '../shared/api'
 import { sampleBoard } from '../shared/fixtures/sampleBoard'
-import { buildFolderTree, dropZone, folderPath, initials, needsSnapshot, planFolderDrop, relativeTime, thumbnail } from './model'
+import { buildFolderTree, dropZone, folderOptions, folderPath, initials, needsSnapshot, planFolderDrop, relativeTime, thumbnail } from './model'
 
 const f = (id: string, parentId: string | null, order: number): Folder => ({ id, workspaceId: 'w', parentId, name: id, order })
 const folders = [f('a', null, 0), f('b', null, 1), f('c', null, 2), f('a1', 'a', 0), f('a2', 'a', 1)]
@@ -16,6 +16,16 @@ describe('folder tree', () => {
     expect(buildFolderTree([f('x', 'gone', 0)]).map((n) => n.folder.id)).toEqual(['x'])
     expect(folderPath(folders, 'a2').map((k) => k.id)).toEqual(['a', 'a2'])
     expect(folderPath(folders, null)).toEqual([])
+  })
+})
+
+describe('folderOptions', () => {
+  it('lists top level then folders in tree order', () => {
+    expect(folderOptions(folders, 'Top').map((o) => [o.id, o.depth])).toEqual([[null, 0], ['a', 1], ['a1', 2], ['a2', 2], ['b', 1], ['c', 1]])
+  })
+  it('disables the moved folder and its subtree', () => {
+    const dis = folderOptions(folders, 'Top', 'a').filter((o) => o.disabled).map((o) => o.id)
+    expect(dis).toEqual(['a', 'a1', 'a2'])
   })
 })
 
