@@ -1,0 +1,3 @@
+# Shared contracts between Track A (Canvas & UX) and Track B (Backend & AI).
+# Changes here need review from the other maintainer. See src/shared/README.md.
+/src/shared/  @timothydhh @nathanaeljs23
