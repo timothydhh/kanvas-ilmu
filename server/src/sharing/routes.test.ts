@@ -64,6 +64,7 @@ describe('review fixes (#54)', () => {
     const p = (await call<Project>(ANA, 'POST', '/projects', { workspaceId: ws, folderId: null, name: 'Race', type: 'study' })).body.id
     const results = await Promise.all([1, 2, 3].map(() => call(ANA, 'POST', `/projects/${p}/invites`, { email: 'race@x.co', role: 'viewer' })))
     expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409])
+    expect(results.find((r) => r.status === 409)?.body).toMatchObject({ code: 'conflict', retryable: false }) // retrying can't help
     expect((await t.sql.query(`select 1 from invites where project_id = $1 and email = 'race@x.co'`, [p])).rows.length).toBe(1)
 
     const EVE = '00000000-0000-0000-0000-0000000000e1'

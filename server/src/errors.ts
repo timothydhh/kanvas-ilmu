@@ -30,6 +30,8 @@ export class HttpError extends Error {
     public readonly batchErrors?: BatchError[],
     /** Override the default status for this code (e.g. 413 for an oversized body). */
     status?: ContentfulStatusCode,
+    /** Override whether the client should retry (e.g. a `conflict` that can never succeed). */
+    public readonly retryable?: boolean,
   ) {
     super(message)
     this.name = 'HttpError'
@@ -37,7 +39,7 @@ export class HttpError extends Error {
   }
 
   toBody(): ApiError {
-    const body: ApiError = { kind: 'api_error', code: this.code, message: this.message, retryable: RETRYABLE.has(this.code) }
+    const body: ApiError = { kind: 'api_error', code: this.code, message: this.message, retryable: this.retryable ?? RETRYABLE.has(this.code) }
     if (this.batchErrors) body.batchErrors = this.batchErrors
     return body
   }
