@@ -17,24 +17,26 @@ export function useApiSaveStatus(api: KanvasApi): SaveStatus {
 }
 
 /**
- * What a screen reader should hear when the status changes, or null for silence. Saving and saved flip on
- * every edit, so they stay quiet; problems are announced, and so is the recovery from one.
+ * What a screen reader should hear as the status changes, and whether a problem is still outstanding.
+ * Saving and saved flip on every edit, so they stay quiet. A problem (offline, error) is announced, and so is
+ * the recovery: a real recovery goes offline → saving → saved, so what matters is whether a problem is
+ * outstanding, not what the previous status was.
  */
-export function announcement(previous: SaveStatus, next: SaveStatus): SaveStatus | null {
-  if (next === 'offline' || next === 'error') return next
-  if (next === 'saved' && (previous === 'offline' || previous === 'error')) return next
-  return null
+export function announce(problem: boolean, next: SaveStatus): { problem: boolean; say: SaveStatus | null } {
+  if (next === 'offline' || next === 'error') return { problem: true, say: next }
+  if (next === 'saved' && problem) return { problem: false, say: 'saved' }
+  return { problem, say: null } // saving (or saved with nothing wrong) keeps the state and stays quiet
 }
 
 /** Dot + label (PRD F5). The visible label is not a live region; a hidden one announces only what announcement() allows. */
 export function SaveIndicator({ status }: { status: SaveStatus }) {
   const t = useT()
-  const previous = useRef<SaveStatus>(status)
+  const problem = useRef(false)
   const [spoken, setSpoken] = useState<SaveStatus | null>(null)
   useEffect(() => {
-    const say = announcement(previous.current, status)
-    previous.current = status
-    if (say) setSpoken(say)
+    const next = announce(problem.current, status)
+    problem.current = next.problem
+    if (next.say) setSpoken(next.say)
   }, [status])
   return (
     <>
