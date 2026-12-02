@@ -1,0 +1,170 @@
+/**
+ * Fake AI for the mock API (C-3). Builds a plausible `proposed` batch from the
+ * request without calling any model, and streams it the way the real server will.
+ * The real server computes layout; the mock lays out a simple grid so ghost cards have positions.
+ */
+import type { AiJobRequest, AiStreamEvent } from '../shared/ai'
+import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../shared/ops'
+import type { BoardSnapshot, ClusterTheme, EdgeLabel, Id } from '../shared/types'
+
+const THEMES: ClusterTheme[] = ['emerald', 'amber', 'indigo', 'teal']
+const MAX_NODES = 40
+const COLS = 2
+const CELL_W = 340
+const CELL_H = 160
+const PAD = 40
+const HEADER = 80
+
+export interface MockAiDeps {
+  /** Latest board, or throws an ApiError (not found / forbidden). */
+  board(boardId: Id): { snapshot: BoardSnapshot; version: number }
+  newId(prefix: string): Id
+  sleep(ms: number): Promise<void>
+  now(): string
+}
+
+interface Group {
+  /** Existing cluster id, or undefined to create one. */
+  clusterId?: Id
+  name: string
+  titles: string[]
+}
+
+const clip = (s: string, n = 60) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
+
+function groupsFor(req: AiJobRequest): Group[] {
+  if (req.kind === 'generate_map') {
+    const i = req.input
+    let name = 'Generated map'
+    let titles: string[]
+    if (i.kind === 'topic') {
+      name = clip(i.topic.trim() || name, 40)
+      titles = ['Overview', 'Key ideas', 'Worked example', 'Common pitfalls', 'Practice questions']
+    } else if (i.kind === 'text') {
+      titles = i.text.split(/\n+|(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean).map((s) => clip(s))
+      name = 'From your text'
+    } else if (i.kind === 'url') {
+      let host = i.url
+      try { host = new URL(i.url).hostname } catch { /* keep raw */ }
+      name = clip(host, 40)
+      titles = ['Summary', 'Main argument', 'Evidence', 'Takeaways']
+    } else {
+      name = 'From your file'
+      titles = ['Summary', 'Section 1', 'Section 2', 'Section 3']
+    }
+    return [{ clusterId: req.targetClusterId, name, titles: titles.slice(0, MAX_NODES) }]
+  }
+  if (req.kind === 'import_markdown') {
+    const groups: Group[] = []
+    for (const raw of req.markdown.split('\n')) {
+      const line = raw.trim()
+      const h = /^#{1,6}\s+(.*)$/.exec(line)
+      const b = /^[-*+]\s+(.*)$/.exec(line)
+      if (h) groups.push({ name: clip(h[1], 40), titles: [] })
+      else if (b) {
+        if (!groups.length) groups.push({ name: 'Imported', titles: [] })
+        groups[groups.length - 1].titles.push(clip(b[1]))
+      }
+    }
+    return groups.filter((g) => g.titles.length)
+  }
+  return []
+}
+
+function gridOps(groups: Group[], origin: { x: number; y: number }, newId: MockAiDeps['newId'], existing?: BoardSnapshot) {
+  const ops: Op[] = []
+  let x = origin.x
+  let count = 0
+  groups.forEach((g, gi) => {
+    const titles = g.titles.slice(0, Math.max(0, MAX_NODES - count))
+    if (!titles.length) return
+    count += titles.length
+    const rows = Math.ceil(titles.length / COLS)
+    const w = PAD * 2 + COLS * CELL_W - 40
+    const h = HEADER + rows * CELL_H + PAD
+    let clusterId = g.clusterId
+    let cx = x
+    let cy = origin.y
+    if (clusterId === undefined) {
+      clusterId = newId('c')
+      ops.push({ op: 'add_cluster', id: clusterId, name: g.name, theme: THEMES[gi % THEMES.length], x: cx, y: cy, w, h })
+      x += w + 120
+    } else {
+      const c = existing?.clusters.find((k) => k.id === clusterId)
+      if (c) { cx = c.x; cy = c.y + c.h + 40 } // below the box; the user drags nodes in on accept
+    }
+    let prev: Id | null = null
+    titles.forEach((title, ti) => {
+      const id = newId('n')
+      ops.push({
+        op: 'add_node', id, clusterId, kind: 'concept', title,
+        x: cx + PAD + (ti % COLS) * CELL_W, y: cy + HEADER + Math.floor(ti / COLS) * CELL_H,
+        data: { takeaway: `Mock takeaway for “${title}”.` },
+      })
+      if (prev) ops.push({ op: 'add_edge', id: newId('e'), from: prev, to: id, label: 'prerequisite of' })
+      prev = id
+    })
+  })
+  return ops
+}
+
+function expandOps(req: Extract<AiJobRequest, { kind: 'expand_node' }>, snap: BoardSnapshot, newId: MockAiDeps['newId']): Op[] {
+  const n = snap.nodes.find((k) => k.id === req.nodeId)
+  if (!n) return []
+  const spec: { titles: string[]; label: EdgeLabel; custom?: string } =
+    req.mode === 'deeper' ? { titles: [`Detail: ${clip(n.title, 40)}`, `Why ${clip(n.title, 40)} matters`], label: 'part of' }
+    : req.mode === 'example' ? { titles: [`Example of ${clip(n.title, 40)}`], label: 'example of' }
+    : { titles: [`${clip(n.title, 40)} is like…`], label: 'custom', custom: 'analogy' }
+  const ops: Op[] = []
+  spec.titles.forEach((title, i) => {
+    const id = newId('n')
+    ops.push({ op: 'add_node', id, clusterId: n.clusterId, kind: 'concept', title, x: n.x + i * CELL_W, y: n.y + CELL_H })
+    ops.push({ op: 'add_edge', id: newId('e'), from: id, to: n.id, label: spec.label, ...(spec.custom ? { customLabel: spec.custom } : {}) })
+  })
+  return ops
+}
+
+export async function* runMockAi(req: AiJobRequest, signal: AbortSignal | undefined, d: MockAiDeps): AsyncGenerator<AiStreamEvent> {
+  const { snapshot, version } = d.board(req.boardId)
+  const jobId = d.newId('job')
+  const batchId = d.newId('batch')
+  const cancelled = (): AiStreamEvent => ({ type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false })
+
+  yield { type: 'job', jobId, batchId, kind: req.kind }
+  const stages = ['ingest', 'outline', 'connect', 'validate', 'layout'] as const
+  const ops: Op[] = []
+  for (const [i, stage] of stages.entries()) {
+    await d.sleep(40)
+    if (signal?.aborted) return yield cancelled()
+    yield { type: 'progress', stage, fraction: (i + 1) / stages.length }
+    if (stage === 'layout') {
+      if (req.kind === 'expand_node') ops.push(...expandOps(req, snapshot, d.newId))
+      else {
+        const right = Math.max(0, ...snapshot.clusters.map((c) => c.x + c.w), ...snapshot.nodes.map((n) => n.x + 300))
+        const origin = req.kind === 'generate_map' && req.anchor ? req.anchor : { x: snapshot.clusters.length || snapshot.nodes.length ? right + 200 : 0, y: 0 }
+        ops.push(...gridOps(groupsFor(req), origin, d.newId, snapshot))
+      }
+    }
+  }
+  if (!ops.length) {
+    return yield { type: 'error', code: req.kind === 'import_markdown' ? 'input_unreadable' : 'invalid_output', message: 'Nothing to propose from this input.', retryable: false }
+  }
+  if (req.baseVersion !== version) yield { type: 'warning', message: 'The board changed since you asked; this proposal is based on the latest version.' }
+
+  for (let i = 0; i < ops.length; i += 6) {
+    await d.sleep(20)
+    if (signal?.aborted) return yield cancelled()
+    yield { type: 'ops', ops: ops.slice(i, i + 6) }
+  }
+
+  const batch: OpBatch = {
+    batchId, schemaVersion: OP_SCHEMA_VERSION, boardId: req.boardId, author: { type: 'ai', id: jobId },
+    ops, state: 'proposed', baseVersion: version, createdAt: d.now(),
+  }
+  const checked = checkBatch(snapshot, batch)
+  if (!checked.ok) {
+    return yield { type: 'error', code: 'invalid_output', message: checked.errors[0]?.message ?? 'Proposal failed validation', retryable: false }
+  }
+  yield { type: 'usage', model: 'mock', tokensIn: 0, tokensOut: ops.length * 12, costUsd: 0 }
+  yield { type: 'done', batch }
+}
