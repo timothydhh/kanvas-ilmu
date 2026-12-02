@@ -32,3 +32,6 @@ pnpm-debug.log*
 
 # TypeScript build info
 *.tsbuildinfo
+
+# Local review output
+semantic-review/
