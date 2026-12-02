@@ -80,7 +80,7 @@ export function ProjectCard({ api, project, actions, draggable, onOpen, onDragSt
   const members = project.members.map((m) => m.name)
 
   return (
-    <article className="card" draggable={draggable} onDragStart={(e) => { e.dataTransfer.setData('text/plain', project.id); onDragStart?.() }} onDragEnd={onDragEnd}>
+    <article className="card" data-project-id={project.id} draggable={draggable} onDragStart={(e) => { e.dataTransfer.setData('text/plain', project.id); onDragStart?.() }} onDragEnd={onDragEnd}>
       <button type="button" className="card-main" aria-label={t('dashboard.project.open', { name: project.name })} onClick={() => void open()}>
         <Thumbnail snapshot={board?.snapshot ?? null} url={serverThumb} onImageError={() => setFailedUrl(project.thumbnailUrl ?? null)} />
         <div className="card-info">

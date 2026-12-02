@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Folder } from '../shared/api'
 import { sampleBoard } from '../shared/fixtures/sampleBoard'
-import { buildFolderTree, dropZone, folderOptions, folderPath, initials, needsSnapshot, planFolderDrop, relativeTime, thumbnail } from './model'
+import { formatCalendarDay, buildFolderTree, dropZone, folderOptions, folderPath, initials, needsSnapshot, planFolderDrop, relativeTime, thumbnail } from './model'
 
 const f = (id: string, parentId: string | null, order: number): Folder => ({ id, workspaceId: 'w', parentId, name: id, order })
 const folders = [f('a', null, 0), f('b', null, 1), f('c', null, 2), f('a1', 'a', 0), f('a2', 'a', 1)]
@@ -95,5 +95,16 @@ describe('labels', () => {
     expect(ago(7200)).toEqual({ unit: 'hour', count: 2 })
     expect(ago(86400 * 3)).toEqual({ unit: 'day', count: 3 })
     expect(ago(86400 * 90).unit).toBe('date')
+  })
+})
+
+describe('formatCalendarDay', () => {
+  it.each(['UTC', 'Asia/Jakarta', 'America/New_York', 'Pacific/Kiritimati', 'Pacific/Pago_Pago'])('shows the stored day itself in %s', (tz) => {
+    vi.stubEnv('TZ', tz)
+    expect(formatCalendarDay('2026-12-10', 'en-US')).toBe('Dec 10, 2026')
+    vi.unstubAllEnvs()
+  })
+  it('passes through anything that is not a day', () => {
+    expect(formatCalendarDay('soon')).toBe('soon')
   })
 })

@@ -154,3 +154,13 @@ export function relativeTime(iso: string, now: number): RelativeTime {
 export function needsSnapshot(thumbnailUrl: string | undefined, failedUrl: string | null): boolean {
   return !thumbnailUrl || failedUrl === thumbnailUrl
 }
+
+/**
+ * A stored calendar day (`YYYY-MM-DD`) in the viewer's format, e.g. "Dec 10, 2026". Built as local midnight of
+ * that day, never `new Date('2026-12-10')` (UTC midnight, which shows the day before west of UTC).
+ */
+export function formatCalendarDay(day: string, locale?: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(day)
+  if (!m) return day
+  return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString(locale, { year: 'numeric', month: 'short', day: 'numeric' })
+}
