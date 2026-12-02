@@ -1,0 +1,38 @@
+# Kanvas server (Track B)
+
+Backend API for Kanvas Ilmu: auth, persistence, sharing, and the AI gateway.
+Scope and roadmap: [`docs/work-split/PRD-track-b-backend-ai.md`](../docs/work-split/PRD-track-b-backend-ai.md).
+
+Stack: Node 22 · [Hono](https://hono.dev) · [Zod](https://zod.dev) · TypeScript · Vitest.
+
+## Run locally
+
+```bash
+cd server
+npm install
+cp .env.example .env   # optional; defaults work for local dev
+npm run dev            # http://localhost:8787/health
+```
+
+| Script | Purpose |
+| --- | --- |
+| `npm run dev` | Start with reload on change |
+| `npm start` | Start once |
+| `npm run lint` | Type-check |
+| `npm test` | Unit tests |
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `src/index.ts` | Process entry: loads config, starts the HTTP server |
+| `src/app.ts` | `createApp(config)`: middleware, routes, error handling. No `listen`, so tests call `app.request()` |
+| `src/config.ts` | Environment variables, validated with Zod at startup |
+| `src/errors.ts` | `HttpError` → the `ApiError` JSON body from contract C-2 |
+
+## Conventions
+
+- Every error response is `{ kind: 'api_error', code, message, retryable }` (C-2, `src/shared/api.ts`). Throw `HttpError` in handlers; unexpected errors become `internal` without leaking details, and are logged with the request id.
+- Request bodies are capped by `MAX_BODY_BYTES` (default 5 MB).
+- CORS only allows origins in `CORS_ORIGINS`.
+- Shared logic (op validation, types) is imported from `../src/shared`, never copied.
