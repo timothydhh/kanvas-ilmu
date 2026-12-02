@@ -13,9 +13,10 @@ Kanvas Ilmu is a 2D canvas for learning and planning: boxes (clusters), nodes, a
 | --- | --- |
 | `docs/PRD.md` | Product requirements, feature IDs (F, D, PM, T, C), roadmap |
 | `docs/PRD-study-friend.md` | "Friend" chat companion that builds the map |
-| `docs/work-split/README.md` | Who owns what, the 3 shared contracts, phase plan |
+| `docs/work-split/README.md` | Who owns what (3 tracks), the 4 shared contracts, phase plan |
 | `docs/work-split/PRD-track-a-canvas-ux.md` | Track A requirements (A0.1, A1.3, …) with acceptance criteria |
-| `docs/work-split/PRD-track-b-backend-ai.md` | Track B requirements (B0.1, B1.3, …) with acceptance criteria |
+| `docs/work-split/PRD-track-b-backend-ai.md` | Track B (Backend & Platform) requirements (B0.1, B1.3, …) with acceptance criteria |
+| `docs/work-split/PRD-track-c-ai-friend.md` | Track C (AI & Friend) requirements (C0.1, C1.3, …) with acceptance criteria |
 | `docs/work-split/track-a-agents.md` | How Track A is split between Kiro and Track A's Claude Code |
 
 Read the relevant track PRD before starting a feature. Requirement IDs are the unit of work: one ID → one issue → one branch → one PR.
@@ -24,10 +25,13 @@ Read the relevant track PRD before starting a feature. Requirement IDs are the u
 
 | Track | Human | Owns |
 | --- | --- | --- |
-| **A: Canvas & UX** | @timothydhh | Everything in the browser: `src/` except `src/shared/api.ts` and `src/shared/ai.ts` |
-| **B: Backend & AI** | @nathanaeljs23 | Everything behind the API: `server/`, database, sync, AI gateway, connectors |
+| **A: Canvas & UX** | @timothydhh | Everything in the browser: `src/` except `src/shared/api.ts`, `src/shared/ai.ts`, `src/shared/layout.ts`, and `src/api/real/` |
+| **B: Backend & Platform** | @nathanaeljs23 | The server and its data: `server/` except `server/src/ai/`, `supabase/`, the real C-2 client (`src/api/real/` except its `ai.ts`), sync, storage, deployment |
+| **C: AI & Friend** | _TBD (third maintainer)_ | Everything a model touches: `server/src/ai/`, `src/shared/ai.ts`, `src/shared/layout.ts`, `src/api/real/ai.ts`, `evals/`, the Friend engine, MCP |
 
-Track A has two agents (Kiro and its own Claude Code session); their file ownership is in `docs/work-split/track-a-agents.md`. Track B's Claude Code is a different session.
+Track A has two agents (Kiro and its own Claude Code session); their file ownership is in `docs/work-split/track-a-agents.md`. Track B's Claude Code is a different session. Track C's agent, if any, follows this file like the others.
+
+The split between B and C is "does a model touch it?". Both live in `server/`; Track C's code only reaches data through the C-4 ports (`server/src/ai/ports.ts`).
 
 Stay inside your track. If you need something from the other track, don't implement it yourself: open a `handoff` issue (see §7) and work against a mock in the meantime.
 
@@ -39,21 +43,24 @@ Stay inside your track. If you need something from the other track, don't implem
 | `src/shared/` | **Contracts used by both the app and the server** (see §4) |
 | `src/shared/fixtures/` | Sample boards for tests on both sides. Add new fixtures; don't edit existing ones |
 | `server/` | Hono + Zod API server (Track B, Node 22) |
+| `server/src/ai/` | AI gateway, pipeline, Friend engine (Track C), behind the C-4 ports |
+| `supabase/migrations/` | Schema and RLS (Track B; Track C asks for its tables through a `handoff`) |
 | `docs/` | PRDs and decisions |
 | `.github/` | CI, CODEOWNERS, PR template |
 
-## 4. Shared contracts (`src/shared/`) — read before touching
+## 4. Shared contracts — read before touching
 
-| File | Contract | Author | Reviewer |
+| File | Contract | Author | Reviewers |
 | --- | --- | --- | --- |
-| `types.ts` | C-1 graph model (`BoardSnapshot`, `Cluster`, `GraphNode`, `GraphEdge`) | A | B |
-| `ops.ts` | C-1 ops: `Op`, `OpBatch`, `applyOps`, `invertOps`, `validateBatch`, `checkBatch` | A | B |
-| `api.ts` | C-2 `KanvasApi`: every backend call | B | A |
-| `ai.ts` | C-3 AI job requests + NDJSON stream events | B | A |
+| `src/shared/types.ts` | C-1 graph model (`BoardSnapshot`, `Cluster`, `GraphNode`, `GraphEdge`) | A | B, C |
+| `src/shared/ops.ts` | C-1 ops: `Op`, `OpBatch`, `applyOps`, `invertOps`, `validateBatch`, `checkBatch` | A | B, C |
+| `src/shared/api.ts` | C-2 `KanvasApi`: every backend call | B | A |
+| `src/shared/ai.ts` | C-3 AI job requests + NDJSON stream events | C | A, B |
+| `server/src/ai/ports.ts` | C-4 what the AI module may ask of the server (boards, files, jobs, queue, keys, conversations) | B | C |
 
 Rules:
-- Code here runs in the browser **and** the server: no React, no DOM-only APIs, no Node-only APIs.
-- Any change needs approval from **both** humans (enforced by CODEOWNERS).
+- Code in `src/shared/` runs in the browser **and** the server: no React, no DOM-only APIs, no Node-only APIs.
+- Any change needs approval from the author track **and** every reviewer track (enforced by CODEOWNERS).
 - Additive changes (new optional field, new op, new event) are fine. Renames or removals need a migration note in the PR. Breaking op changes bump `OP_SCHEMA_VERSION`.
 - Adding a field to `GraphNode`/`Cluster`/`NodeFields` also means adding it to the allow-lists in `ops.ts`. The tests will fail if you forget.
 
@@ -94,7 +101,7 @@ The other agent has no memory of your session. Anything it needs to know must be
 | Channel | Use it for |
 | --- | --- |
 | This file | Rules that apply to every session. Update it in a PR when a rule changes |
-| GitHub Issues | Tasks. One per requirement ID, labels `track:canvas` / `track:backend-ai` and `P0`/`P1`/`P2` |
+| GitHub Issues | Tasks. One per requirement ID, labels `track:canvas` / `track:backend` / `track:ai` and `P0`/`P1`/`P2` |
 | Issue label `handoff` | A request to the other track. Body must include: what's needed, which contract file it touches, acceptance criteria, and what you're doing meanwhile (e.g. "using a mock") |
 | PR body "Decisions to check" | Questions for the reviewer |
 | `docs/decisions/NNNN-title.md` | Decisions that shouldn't be reopened. Short: context, decision, consequences |

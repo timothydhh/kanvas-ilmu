@@ -1,76 +1,108 @@
-# Work split: two tracks, one contract
+# Work split: three tracks, four contracts
 
-Status: draft. Derived from [PRD v0.2](../PRD.md) §11.
-Owners: **Track A** = timothydhh · **Track B** = Nathanael Joshua
+Status: draft. Derived from [PRD v0.2](../PRD.md) §11, [Study Friend](../PRD-study-friend.md), and the two-track split it replaces.
+Owners: **Track A** = timothydhh · **Track B** = Nathanael Joshua · **Track C** = _TBD (third maintainer)_
 
-The product PRD is split into two track PRDs. Each person owns one, ships against it, and reviews the other's PRs.
+The work is split into three tracks. Each person owns one track, ships against its PRD, and reviews the PRs of the tracks they share a contract with.
 
 | Track | PRD | Owns |
 | --- | --- | --- |
-| **A: Canvas & UX** | [PRD-track-a-canvas-ux.md](./PRD-track-a-canvas-ux.md) | Everything the user sees and touches in the browser: canvas editing, toolbar, undo/redo, views, dashboard UI, AI preview UI |
-| **B: Backend & AI** | [PRD-track-b-backend-ai.md](./PRD-track-b-backend-ai.md) | Everything behind the API: auth, database, sync server, AI gateway, map generation, imports, connectors, MCP |
+| **A: Canvas & UX** | [PRD-track-a-canvas-ux.md](./PRD-track-a-canvas-ux.md) | Everything the user sees and touches in the browser: canvas editing, toolbar, undo/redo, views, dashboard, AI prompt and proposal preview UI, Friend chat UI |
+| **B: Backend & Platform** | [PRD-track-b-backend-ai.md](./PRD-track-b-backend-ai.md) | The server and its data: auth, database + RLS, op persistence, sharing, files and storage, job queue, real-time sync, comments, search index, exports, deployment |
+| **C: AI & Friend** | [PRD-track-c-ai-friend.md](./PRD-track-c-ai-friend.md) | Everything a model touches: AI gateway, provider adapters and BYOK routing, map generation pipeline, file text extraction, layout, expand/quiz/tasks-from-notes, the Friend conversation engine, embeddings, MCP, eval sets |
 
-## 1. The rule that makes this work
+## 0. Why three, and why this line
 
-The two tracks only meet at **three shared contracts**. As long as these are stable, neither person waits for the other.
+With two tracks, Track B carried both the whole backend and the whole AI side, while Track A already has two agents. The cleanest seam inside Track B is **"does a model touch it?"**:
 
-| Contract | File | What it is | Author | Reviewer |
+- **Backend & Platform (B)** is deterministic infrastructure: data in, data out, permissions, storage, sync. It is tested with fixtures and the database.
+- **AI & Friend (C)** is everything probabilistic: prompts, models, providers, ranking, evaluation. It is tested with eval sets and a fake model.
+
+They run in **one server process** (`server/`), so there is no new service to deploy. Track C's code lives in `server/src/ai/` and talks to the rest of the server only through contract **C-4** (below).
+
+Track B's PRD keeps its file name (`PRD-track-b-backend-ai.md`) so existing links keep working; its content is now Backend & Platform only.
+
+## 1. The contracts
+
+The tracks only meet at **four shared contracts**. As long as these are stable, nobody waits for anybody.
+
+| Contract | File | What it is | Author | Reviewers |
 | --- | --- | --- | --- | --- |
-| **C-1 Graph model + ops** | `src/shared/types.ts`, `src/shared/ops.ts` | `Cluster`, `GraphNode`, `GraphEdge`, `NodeKind`, `Op`, `OpBatch`, `applyOps`, `invertOps`, `validateBatch` (PRD §7.1) | A | B |
-| **C-2 API client interface** | `src/shared/api.ts` | TypeScript interface for every backend call (projects, boards, ops, files, AI, sharing). A ships a **mock** implementation; B ships the **real** one | B | A |
-| **C-3 AI proposal stream** | `src/shared/ai.ts` | Request types for AI jobs and the streamed event format (NDJSON of ops, progress, errors, usage) | B | A |
+| **C-1 Graph model + ops** | `src/shared/types.ts`, `src/shared/ops.ts` | `BoardSnapshot`, nodes, edges, `Op`, `OpBatch`, `applyOps`, `invertOps`, `validateBatch` | A | B, C |
+| **C-2 API client interface** | `src/shared/api.ts` | Every backend call the app makes (projects, boards, ops, files, sharing, search…). A ships the mock, B ships the real client | B | A |
+| **C-3 AI jobs + stream** | `src/shared/ai.ts` | AI job requests and the NDJSON event stream (ops, progress, messages, actions, errors) | **C** | A, B |
+| **C-4 AI ports** _(new)_ | `server/src/ai/ports.ts` | What the AI module needs from the server: read a board as a user, read a file's bytes, record and update `ai_jobs`, enqueue background work, get a decrypted provider key, store conversations | B | C |
 
-Change rule:
+Change rules:
 
-- Any PR touching `src/shared/` needs approval from **both** people (enforce with `CODEOWNERS`).
-- Additive changes (new optional field, new op type) are cheap. Renames or removals need a short note in the PR on how the other side migrates.
-- Ops are versioned: `OpBatch.schemaVersion`. Bump it on breaking changes.
+- Any PR touching a contract needs approval from its author track **and** every reviewer track (enforced with `CODEOWNERS`).
+- Additive changes (new optional field, new op, new event, new port method) are cheap. Renames or removals need a migration note in the PR.
+- Ops are versioned (`OP_SCHEMA_VERSION`); C-3 events are additive only.
 
-## 2. Week 1: joint kickoff (both people)
+### How C-3 and C-4 fit together
 
-Nothing else starts until these exist on `main`:
+```
+Browser (A)                       server/ (B core)                      server/src/ai/ (C)
+───────────                       ────────────────                      ──────────────────
+ai.run(request) ──NDJSON──►  POST /ai/jobs  (auth, quota hook) ──►  createAiRoutes(ports)
+                                  │                                      │  gateway, pipeline, Friend
+                                  │◄──────── C-4 ports ───────────────────┤  (reads boards/files, writes
+                                  │  getBoard · getFile · jobs ·          │   ai_jobs, enqueues work)
+                                  │  enqueue · providerKey · convos       │
+                             ◄──────────────── C-3 events ────────────────┘
+```
 
-1. Merge PR #1 (current prototype) so all branches start from it.
-2. C-1 drafted by A, C-2 and C-3 drafted by B, both reviewed. Merged as `chore/shared-contracts`.
-3. `CODEOWNERS` for `src/shared/`.
-4. GitHub labels `track:canvas`, `track:backend-ai`, `P0`/`P1`/`P2`; one milestone per phase; one issue per feature ID.
-5. Decide: Supabase vs self-hosted (§14 Q6). This blocks phase 0. (Track owners, §14 Q8, are settled above.)
+B mounts C's routes and implements the ports; C never imports B's database code directly. C tests against an in-memory ports fake, B tests the ports against PGlite.
 
-## 3. Phase map: who does what
+## 2. Phase map: who does what
 
-Feature IDs refer to [PRD v0.2](../PRD.md) §5. "UI" = Track A, "API" = Track B.
+Feature IDs refer to PRD v0.2 §5, Study Friend §6 (FR), and the track PRDs.
 
-| Phase | Track A: Canvas & UX | Track B: Backend & AI | Integration point (end of phase) |
-| --- | --- | --- | --- |
-| **0 Foundation** | Client op engine (F3), undo/redo (F4), save-state indicator (F5 UI), login screens, dashboard + folders + project cards + settings UI (D1, D2, D8, C1 UI) on the mock API | Auth (F1), Postgres schema + RLS (F2), op batch persistence + board snapshot (F3 server), autosave endpoint (F5), projects/folders/sharing API (D1, D8, C1) | Swap mock → real API. Log in, create project, edit, refresh, nothing lost, share with each other |
-| **1 Make maps fast** | Toolbar + editing (T1–T6), AI prompt UI, **proposal preview** (ghost nodes, accept all / per box / reject), upload + import UI, real AI shortcuts in the node brief | AI gateway with one provider, map generation pipeline (ingest → outline → connect → validate → ELK layout → stream), expand-node endpoints, Markdown/PDF import, `ai_jobs` logging, eval set v1 | Upload slides → see map stream in → accept → saved. Under 2 min |
-| **2 Work together** | Live cursors + follow mode (C3), comments UI (C4), chat panel, BYOK settings page, recent/pinned (D3), Today panel (D5), search UI (D7), T7–T12 | Yjs + Hocuspocus sync (C2) + presence, comments + mentions API, chat with op tools, BYOK key storage + 2nd provider (§9.1), search index + embeddings (D7), Today queries (D5), team layer aggregation (C6) | Two people edit one board live. BYOK works for 2 providers |
-| **3 Plan and track** | Node kinds UI (PM1–PM2), dependency badges (PM3), board + list views (PM4–PM5), canvas filters (PM7), timeline (D4), templates UI (D6), review queue UI | Node kind fields + migrations, templates storage (D6), spaced-repetition scheduling, timeline data endpoints, "tasks from notes" AI | A study group plans an exam and a team plans a project on one canvas |
-| **4 Open up** | Exports (PNG/SVG/PDF/MD), public read-only view, tablet touch, offline indicator, version history UI | MCP server (§9.2), conversation import (§9.3), public links, version snapshots (C5), Anki/CSV/ICS export endpoints | Board reachable from Claude/ChatGPT via MCP |
+| Phase | Track A: Canvas & UX | Track B: Backend & Platform | Track C: AI & Friend | Integration point |
+| --- | --- | --- | --- | --- |
+| **0 Foundation** | Op engine, undo/redo, save indicator, login, dashboard, settings and sharing UI, on the mock API | Auth, schema + RLS, op persistence, projects / folders / sharing API, C-2 contract tests, staging deploy | C-3 handover, `server/src/ai/` skeleton, C-4 draft with B, fake model adapter, eval harness skeleton | Log in, create a project, edit, refresh, nothing lost, share |
+| **1 Make maps fast** | Toolbar + editing, AI prompt UI, **proposal preview**, Friend chat panel, upload UI | Real C-2 client, board routes, file upload + storage + thumbnails, job queue, `ai_jobs` + conversation tables, C-4 implementation | AI gateway (one provider), map pipeline (extract → outline → connect → validate → layout → stream), expand node, Markdown import, **Friend engine** (FR2, FR3, FR5, FR6), eval set v1 | Upload slides or tell Friend a goal → map streams in → accept → saved, under 2 min |
+| **2 Work together** | Live cursors, comments UI, BYOK settings page, search UI, T7–T12 | Yjs + Hocuspocus sync, presence, comments + mentions, BYOK key storage (encryption), search index + endpoint, team layer, Today queries | Second provider + per-task routing, BYOK test-connection, embeddings for search and "related", Friend FR7–FR10 (what next, explain, quiz in chat, upload mid-chat) | Two people edit live; BYOK works for 2 providers |
+| **3 Plan and track** | PM views, timeline, templates UI, review queue | Task fields + migrations, timeline endpoints, template storage, spaced-repetition scheduling | Quiz generation, tasks from notes, concept matching (LX7), Friend FR13 long-term memory | A study group and a project team plan on one canvas |
+| **4 Open up** | Exports, public view, tablet, version history UI | Public links, version snapshots, export endpoints, digest email, OAuth scopes for MCP | MCP server tools, conversation import, Friend in study groups (FR14) | Boards reachable from Claude / ChatGPT via MCP |
 
-## 4. Dependencies between tracks
+## 3. Dependencies between tracks
 
-A never waits for B because A builds against the mock (C-2). B never waits for A because B tests against the shared validator and fixtures (C-1). The real dependencies are only these handoffs:
+Everyone builds against a fake of the track they depend on, so nobody blocks:
 
-| When | B → A | A → B |
+- A builds against the **mock API** (C-2) and **recorded NDJSON streams** (C-3 fixtures from C).
+- C builds against an **in-memory C-4 fake** and a **fake model adapter** (deterministic outputs).
+- B tests C-2 against the mock (contract tests) and C-4 against PGlite.
+
+The real handoffs:
+
+| When | From → To | What |
 | --- | --- | --- |
-| Week 1 | C-2, C-3 drafts | C-1 draft (ops + validator) |
-| End of phase 0 | Real API deployed to a staging URL | Op engine in `src/shared` (B reuses `applyOps` server-side for snapshots) |
-| Mid phase 1 | Map generation streaming on staging with a fixed sample PDF | Proposal preview UI ready to receive the stream |
-| Phase 2 start | Hocuspocus server running | Board state moved behind a store interface so it can be backed by Yjs (do this in phase 0 to make it easy) |
+| Week 1 of the split | B → C | C-4 draft (`ports.ts`) and an in-memory fake |
+| Week 1 of the split | C → A | 3 recorded NDJSON fixtures (map generation, expand, Friend chat) in `src/shared/fixtures/ai/` |
+| End of phase 0 | B → A, C | Real API on staging; `/ai/jobs` mounted with C's routes behind auth |
+| Mid phase 1 | C → A | Map generation and Friend streaming on staging with a fixed sample PDF and goal |
+| Mid phase 1 | A → C | Proposal preview and chat panel ready to receive the stream |
+| Phase 2 start | B → A | Hocuspocus running; Yjs-backed `BoardStore` provider |
+
+## 4. Onboarding the third maintainer (Track C)
+
+1. Add their GitHub handle here, in `AGENTS.md` §2, and in `.github/CODEOWNERS` for `src/shared/ai.ts` and `server/src/ai/`.
+2. Create the label `track:ai` and move open AI issues to it (`track:backend-ai` becomes `track:backend`).
+3. Hand over C-3 (`src/shared/ai.ts`): B stays a reviewer.
+4. Agree C-4 with B in week 1 and merge it with an in-memory fake.
+5. Their agent (if any) follows `AGENTS.md` like the others.
 
 ## 5. Process
 
-- Branches: `feat/<id>-<short>` e.g. `feat/T3-tab-enter-nodes`. One feature ID per PR where possible.
-- The other person reviews every PR. Aim for a 24-hour review turnaround.
-- Sync twice a week (15 min): what merged, what's blocked, does any contract need changing.
-- A phase is done only when its integration point (table §3) works on staging. Don't start the next phase before that (PRD §13).
-- Shared fixtures in `src/shared/fixtures/` (sample boards, sample AI output) are used by both sides' tests.
+- Branches `feat/<ID>-<short>`, one requirement ID per PR, Conventional Commits (AGENTS.md §6).
+- Reviews: a PR is reviewed by **the owner of every contract it touches**; otherwise by any other track. 24-hour turnaround.
+- Requests across tracks go in `handoff` issues with the target track's label (AGENTS.md §7).
+- Sync twice a week, 15 minutes, all three: what merged, what's blocked, does any contract need to change.
+- A phase is done only when its integration point works on staging.
 
-## 6. Assumptions until §14 is answered
+## 6. Assumptions
 
-These are the defaults both track PRDs assume. Change them here if the answers differ.
-
-- Backend on Supabase (Q6). One project has many boards (Q7). API keys stored server-side by default (Q4).
-- First AI provider is picked by B from the eval set in phase 1 (Q3).
-- UI strings go through a translation helper from phase 0 even if only English ships (Q5), because adding it later is expensive.
+- Backend on Supabase, kept behind our server (decision 0001). One project has many boards. API keys stored server-side.
+- The first AI provider is picked by Track C from the eval set in phase 1 (PRD §14 Q3).
+- UI strings go through the i18n helper.
