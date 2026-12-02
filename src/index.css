@@ -461,3 +461,10 @@ kbd {
 .lightbox p { font-size: 14.5px; line-height: 1.65; color: #c9d0df; }
 .lightbox-meta { display: flex; align-items: center; gap: 10px; font-size: 12.5px; margin-top: 16px; }
 .lightbox-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
+
+/* ---------- board loading / error ---------- */
+.board-status {
+  position: fixed; inset: 0;
+  display: flex; align-items: center; justify-content: center;
+  color: var(--muted); font-size: 14px;
+}
