@@ -24,7 +24,8 @@ describe('job queue', () => {
     const id = await q.enqueue({ kind: 'extract', payload: { fileId: 'f1' } })
     expect(await q.runOnce()).toBe(true)
     expect(await q.runOnce()).toBe(false)
-    expect(seen).toEqual([{ id, kind: 'extract', payload: { fileId: 'f1' }, attempt: 1 }])
+    expect(seen).toMatchObject([{ id, kind: 'extract', payload: { fileId: 'f1' }, attempt: 1 }])
+    expect(seen[0].signal.aborted).toBe(false)
     expect(await status(id)).toMatchObject({ status: 'done', attempts: 1 })
   })
 
@@ -83,6 +84,64 @@ describe('job queue', () => {
     expect(await healthy.runOnce()).toBe(true)
     expect(runs).toEqual([2])
     expect(await status(id)).toMatchObject({ status: 'done' })
+  })
+
+  it('fails a job that keeps killing its worker once it has used every attempt (review on #62)', async () => {
+    const id = await createQueue(t.sql, { now }).enqueue({ kind: 'oom', maxAttempts: 2 })
+    for (const w of ['a', 'b', 'c', 'd']) {
+      const q = createQueue(t.sql, { now, leaseMs: 1000, heartbeatMs: 1e9, workerId: w })
+      q.handle('oom', () => new Promise<void>(() => {})) // the process "dies": never returns
+      void q.runOnce()
+      await new Promise((r) => setTimeout(r, 20))
+      advance(2000)
+    }
+    await createQueue(t.sql, { now, leaseMs: 1000 }).runOnce() // reclaim pass
+    expect(await status(id)).toMatchObject({ status: 'failed', attempts: 2, last_error: expect.stringMatching(/lease expired/) })
+  })
+
+  it('a worker that lost its lease cannot overwrite the new owner\'s state, and its signal is aborted (review on #62)', async () => {
+    let releaseSlow!: () => void
+    let slowSignal!: AbortSignal
+    const slow = createQueue(t.sql, { now, leaseMs: 1000, heartbeatMs: 10, workerId: 'slow' })
+    slow.handle('render', (job) => {
+      slowSignal = job.signal
+      return new Promise<void>((r) => (releaseSlow = r))
+    })
+    const id = await slow.enqueue({ kind: 'render', dedupeKey: 'thumb:p1' })
+    const slowRun = slow.runOnce()
+    await new Promise((r) => setTimeout(r, 20))
+
+    // The lease runs out (heartbeats use the fake clock, so stop them from renewing by jumping ahead).
+    advance(5000)
+    let releaseFast!: () => void
+    const fast = createQueue(t.sql, { now, leaseMs: 1000, heartbeatMs: 1e9, workerId: 'fast' })
+    fast.handle('render', () => new Promise<void>((r) => (releaseFast = r)))
+    const fastRun = fast.runOnce()
+    await new Promise((r) => setTimeout(r, 50))
+    expect(await status(id)).toMatchObject({ status: 'running', attempts: 2 })
+    expect(slowSignal.aborted).toBe(true) // its heartbeat found the job gone
+
+    releaseSlow()
+    await slowRun
+    expect(await status(id)).toMatchObject({ status: 'running', attempts: 2 }) // untouched
+    expect(await slow.enqueue({ kind: 'render', dedupeKey: 'thumb:p1' })).toBe(id) // dedupe slot still held
+    releaseFast()
+    await fastRun
+    expect(await status(id)).toMatchObject({ status: 'done', attempts: 2 })
+  })
+
+  it('stop(graceMs) aborts a handler that does not finish in time', async () => {
+    const q = createQueue(t.sql, { now })
+    let signal!: AbortSignal
+    q.handle('hang', (job) => {
+      signal = job.signal
+      return new Promise<void>((_, reject) => job.signal.addEventListener('abort', () => reject(new Error('aborted'))))
+    })
+    await q.enqueue({ kind: 'hang' })
+    q.start(10)
+    await new Promise((r) => setTimeout(r, 50))
+    await q.stop(20)
+    expect(signal.aborted).toBe(true)
   })
 
   it('only claims kinds it handles, and respects runAt', async () => {
