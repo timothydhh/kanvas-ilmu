@@ -296,3 +296,44 @@ describe('fields patch merge (#10)', () => {
     expect(validateBatch(board, batch([{ op: 'update_node', id: 't', patch: { fields: { dueDate: '12/31/2026' } } }])).length).toBeGreaterThan(0)
   })
 })
+
+describe('__proto__ in a fields patch (#38 review)', () => {
+  // Parsed from a string: an object literal with __proto__ sets the prototype at creation and wouldn't reproduce it.
+  const wire = (patch: string) => JSON.parse(`{"batchId":"b1","schemaVersion":1,"boardId":"bd","author":{"type":"user","id":"u"},"state":"applied","baseVersion":0,"createdAt":"2026-12-02T10:00:00Z","ops":[{"op":"update_node","id":"a","patch":${patch}}]}`)
+  it('rejects __proto__ and other unknown keys inside a fields patch before applying', () => {
+    for (const patch of [
+      '{"fields":{"__proto__":{"taskStatus":"done","evil":"x"}}}',
+      '{"fields":{"evil":1}}',
+      '{"fields":{"taskStatus":"done","constructor":1}}',
+    ]) {
+      const r = checkBatch(sampleBoard, wire(patch))
+      expect(r.ok).toBe(false)
+      expect(r.errors[0].message).toMatch(/unknown field fields\./)
+    }
+  })
+  it('rejects a fields patch that is not an object', () => {
+    expect(validateBatch(sampleBoard, wire('{"fields":"x"}')).length).toBeGreaterThan(0)
+    expect(validateBatch(sampleBoard, wire('{"fields":[1]}')).length).toBeGreaterThan(0)
+  })
+  it('applyOps on untrusted ops cannot set a prototype or add keys either', () => {
+    const op = JSON.parse('{"op":"update_node","id":"a","patch":{"fields":{"__proto__":{"taskStatus":"done","evil":"x"},"priority":"low"}}}')
+    const out = applyOps(sampleBoard, [op]).nodes.find((n) => n.id === 'a')!
+    expect(Object.getPrototypeOf(out.fields)).toBe(Object.prototype)
+    expect((out.fields as Record<string, unknown>).taskStatus).toBeUndefined()
+    expect((out.fields as Record<string, unknown>).evil).toBeUndefined()
+    expect(out.fields).toStrictEqual({ quiz: [{ q: '?', options: ['x', 'y'], answer: 1 }], priority: 'low' })
+    const top = JSON.parse('{"op":"update_node","id":"a","patch":{"__proto__":{"title":"pwn"},"takeaway":"ok"}}')
+    const n = applyOps(sampleBoard, [top]).nodes.find((x) => x.id === 'a')!
+    expect(n.title).toBe('Node a')
+    expect(n.takeaway).toBe('ok')
+  })
+  it('valid fields patches from a JSON string still work and agree after a round trip', () => {
+    const b = wire('{"fields":{"priority":"high"}}')
+    const r = checkBatch(sampleBoard, b)
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      const a = r.result.nodes.find((n) => n.id === 'a')!
+      expect(JSON.parse(JSON.stringify(a))).toStrictEqual(a)
+    }
+  })
+})

@@ -287,7 +287,7 @@ const NULL_IS_VALUE = new Set(['clusterId'])
 function patchObject<T extends { id: Id }>(obj: T, patch: object): T {
   const out: Record<string, unknown> = { ...obj }
   for (const [k, v] of Object.entries(patch)) {
-    if (k === 'id') continue
+    if (k === 'id' || k === '__proto__') continue
     if (v === undefined || (v === null && !NULL_IS_VALUE.has(k))) delete out[k]
     else out[k] = v
   }
@@ -304,6 +304,9 @@ function patchNode(n: GraphNode, patch: NodePatch): GraphNode {
   if (f === undefined || f === null) return patchObject(n, patch)
   const merged: Record<string, unknown> = { ...(n.fields ?? {}) }
   for (const [k, v] of Object.entries(f)) {
+    // Allow-list: a key like "__proto__" must never reach the assignment below
+    // (JSON.parse keeps it as an own key, and assigning it sets the prototype).
+    if (!FIELD_KEYS.has(k)) continue
     if (v === null || v === undefined) delete merged[k]
     else merged[k] = v
   }
@@ -645,8 +648,19 @@ function opShapeProblem(o: unknown): Problem {
       }
       return null // field rules run on the resulting node
     }
-    case 'update_node':
-      return isId(o.id) ? patchProblem(o.patch, NODE_PATCH_KEYS, NODE_OPTIONAL) : bad('update_node needs an id')
+    case 'update_node': {
+      if (!isId(o.id)) return bad('update_node needs an id')
+      const p = patchProblem(o.patch, NODE_PATCH_KEYS, NODE_OPTIONAL)
+      if (p) return p
+      // Unknown keys inside a fields patch are rejected before anything is applied, like add_node does.
+      const f = (o.patch as Rec).fields
+      if (f !== undefined && f !== null) {
+        if (!isObj(f)) return bad('fields must be an object, or null to remove it')
+        const extra = unknownKey(f, FIELD_KEYS)
+        if (extra) return bad(`unknown field fields.${extra}`)
+      }
+      return null
+    }
     case 'move_nodes': {
       if (!Array.isArray(o.moves) || o.moves.length === 0) return bad('move_nodes needs at least one move')
       if (o.moves.length > LIMITS.maxNodesPerBoard) return { code: 'limit_exceeded', message: 'too many moves' }
