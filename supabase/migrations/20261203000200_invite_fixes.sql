@@ -5,6 +5,10 @@
 -- 2. Joining by any invite also marks pending email invites for the same verified address as
 --    accepted, so the person isn't listed twice and can't be re-added by claim_email_invites
 --    after the owner removes them.
+-- 3. Email invites need a verified address, the same rule as claim_email_invites: an unverified
+--    signup using the invitee's address can't accept one even with the token.
+-- 4. At most one pending email invite per (project, address), enforced by a unique index so
+--    concurrent invites can't create duplicates.
 -- The server also deletes a project's open link invites when the owner removes or demotes a
 -- member (server/src/sharing/service.ts), so a removed member can't walk back in by link.
 
@@ -27,7 +31,8 @@ begin
     raise exception 'invite_invalid' using errcode = 'P0001';
   end if;
   -- auth.users.email is the verified sign-in address. profiles.email is display data.
-  select email into my_email from auth.users where id = me;
+  -- Only a verified address counts for email invites.
+  select email into my_email from auth.users where id = me and email_confirmed_at is not null;
   if inv.email is not null and lower(inv.email) <> lower(coalesce(my_email, '')) then
     raise exception 'invite_wrong_user' using errcode = '42501';
   end if;
@@ -49,6 +54,9 @@ begin
   return inv.project_id;
 end
 $$;
+
+create unique index invites_one_pending_email on public.invites (project_id, lower(email))
+  where email is not null and accepted_at is null;
 
 create or replace function public.claim_email_invites()
 returns setof uuid
