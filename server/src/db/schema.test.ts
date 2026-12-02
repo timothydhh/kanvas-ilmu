@@ -50,7 +50,7 @@ async function serverFails(sql: string, params: readonly unknown[] = []): Promis
 }
 
 const append = (userId: string, expected: number, batchJson: string, snapshot = '{"clusters":[],"nodes":[],"edges":[]}') =>
-  [`select append_op_batch($1, $2, $3, $4::jsonb, $5::jsonb) as v`, [userId, boardId, expected, batchJson, snapshot]] as const
+  [`select append_op_batch($1, $2, $3, $4::jsonb, 'fp-' || ($4::jsonb ->> 'batchId'), $5::jsonb) as v`, [userId, boardId, expected, batchJson, snapshot]] as const
 
 /** Run `sql` as a signed-in user (or anon when userId is null), then return to superuser. */
 async function as<T = Record<string, unknown>>(userId: string | null, sql: string, params: readonly unknown[] = []): Promise<T[]> {
@@ -158,8 +158,8 @@ describe('board content', () => {
   it('the server appends op batches for editors; the version bumps and the log records the user', async () => {
     const [{ v }] = await asServer<{ v: number }>(...append(CAROL, 0, batch('b1')))
     expect(v).toBe(1)
-    const log = await as(BOB, `select version, author_type, author_id from op_batches where board_id = $1`, [boardId])
-    expect(log).toEqual([{ version: 1, author_type: 'user', author_id: CAROL }])
+    const log = await as(BOB, `select version, author_type, author_id, fingerprint from op_batches where board_id = $1`, [boardId])
+    expect(log).toEqual([{ version: 1, author_type: 'user', author_id: CAROL, fingerprint: 'fp-b1' }])
   })
 
   it('a stale expected version is a version_conflict', async () => {
@@ -184,7 +184,7 @@ describe('board content', () => {
   it('content can only change through append_op_batch', async () => {
     expect(await fails(CAROL, `update boards set snapshot = '{}'::jsonb where id = $1`, [boardId])).toMatch(/permission denied/)
     expect(await fails(CAROL, `update boards set version = 99 where id = $1`, [boardId])).toMatch(/permission denied/)
-    expect(await fails(CAROL, `insert into op_batches (board_id, batch_id, version, author_type, author_id, schema_version, ops) values ($1, 'x', 9, 'user', 'x', 1, '[]')`, [boardId])).toMatch(/permission denied/)
+    expect(await fails(CAROL, `insert into op_batches (board_id, batch_id, version, author_type, author_id, schema_version, ops, fingerprint) values ($1, 'x', 9, 'user', 'x', 1, '[]', 'x')`, [boardId])).toMatch(/permission denied/)
     expect(await as(CAROL, `update boards set name = 'Renamed' where id = $1 returning name`, [boardId])).toEqual([{ name: 'Renamed' }])
   })
 

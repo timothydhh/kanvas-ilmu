@@ -132,6 +132,9 @@ create table public.op_batches (
   author_id text not null,
   schema_version integer not null,
   ops jsonb not null,
+  -- sha256 of author type + ops (server/src/boards/submitOps.ts). A re-send with the
+  -- same batch_id must match it; a different one is rejected as a reused id.
+  fingerprint text not null,
   created_at timestamptz not null default now(),
   primary key (board_id, batch_id),
   unique (board_id, version)
@@ -335,6 +338,7 @@ create or replace function public.append_op_batch(
   p_board uuid,
   p_expected_version integer,
   p_batch jsonb,
+  p_fingerprint text,
   p_snapshot jsonb
 )
 returns integer
@@ -364,9 +368,9 @@ begin
     raise exception 'version_conflict' using errcode = 'P0001';
   end if;
 
-  insert into public.op_batches (board_id, batch_id, version, author_type, author_id, schema_version, ops)
+  insert into public.op_batches (board_id, batch_id, version, author_type, author_id, schema_version, ops, fingerprint)
   values (p_board, p_batch ->> 'batchId', new_version, author_type, author_id,
-          (p_batch ->> 'schemaVersion')::integer, p_batch -> 'ops');
+          (p_batch ->> 'schemaVersion')::integer, p_batch -> 'ops', p_fingerprint);
 
   return new_version;
 end
