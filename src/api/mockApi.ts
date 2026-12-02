@@ -101,8 +101,16 @@ function cleanName(name: unknown, what: string): string {
   return n
 }
 
-function checkDate(d: IsoDate | undefined, what: string) {
-  if (d !== undefined && (typeof d !== 'string' || Number.isNaN(Date.parse(d)))) throw apiError('invalid_input', `${what} must be an ISO date`)
+/** `YYYY-MM-DD` calendar day (C-2 `CalendarDate`); null and undefined pass (clear / unchanged). */
+function checkDate(d: string | null | undefined, what: string) {
+  if (d === undefined || d === null) return
+  const m = typeof d === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(d) : null
+  const ok = m && (() => {
+    const [y, mo, day] = [Number(m[1]), Number(m[2]), Number(m[3])]
+    const dt = new Date(Date.UTC(y, mo - 1, day))
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === mo - 1 && dt.getUTCDate() === day
+  })()
+  if (!ok) throw apiError('invalid_input', `${what} must be a date like 2026-12-10`)
 }
 
 // ---------------------------------------------------------------- the mock
@@ -443,8 +451,10 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
         if (patch.name !== undefined) project.name = cleanName(patch.name, 'Project')
         checkDate(patch.examDate, 'examDate')
         checkDate(patch.deadline, 'deadline')
-        if (patch.examDate !== undefined) project.examDate = patch.examDate
-        if (patch.deadline !== undefined) project.deadline = patch.deadline
+        if (patch.examDate === null) delete project.examDate
+        else if (patch.examDate !== undefined) project.examDate = patch.examDate
+        if (patch.deadline === null) delete project.deadline
+        else if (patch.deadline !== undefined) project.deadline = patch.deadline
         if (patch.pinned !== undefined) project.pinned = !!patch.pinned
         if (patch.folderId !== undefined) {
           if (patch.folderId !== null) folderIn(patch.folderId, project.workspaceId)
