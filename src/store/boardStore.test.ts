@@ -129,6 +129,80 @@ describe('BoardStore', () => {
     expect((await inner.boards.get('b')).version).toBe(1)
   })
 
+  it('a re-send answered with a later version refetches and keeps the other user\'s edit', async () => {
+    const inner = createLocalBoardApi({ b: { snapshot: sampleBoard } })
+    let first = true
+    const offline: ApiError = { kind: 'api_error', code: 'offline', message: 'offline', retryable: true }
+    // The server applies Alice's first send, but the response is lost.
+    const api: BoardApi = {
+      boards: {
+        ...inner.boards,
+        submitOps: async (b) => {
+          const r = await inner.boards.submitOps(b)
+          if (first) { first = false; throw offline }
+          return r
+        },
+      },
+    }
+    const { store: alice } = await loadBoardStore(api, 'b', { newId: ids, retryDelay: () => 0 })
+    // Bob saves first (v1); Alice's batch (baseVersion 0) is then applied as v2.
+    await inner.boards.submitOps({ batchId: 'bob-1', schemaVersion: 1, boardId: 'b', author: { type: 'user', id: 'bob' }, ops: [addNode('bob')], state: 'applied', baseVersion: 0, createdAt: new Date().toISOString() })
+    alice.commit([addNode('alice')])
+    await alice.flush()
+    expect(alice.getSnapshot().nodes.map((n) => n.id)).toEqual(expect.arrayContaining(['alice', 'bob']))
+    alice.commit([addNode('alice2')])
+    await alice.flush()
+    expect(norm(alice.getSnapshot())).toBe(norm((await inner.boards.get('b')).snapshot))
+    expect(alice.getSnapshot().nodes.some((n) => n.id === 'bob')).toBe(true)
+  })
+
+  it('a re-send answered with exactly baseVersion + 1 skips the refetch', async () => {
+    const inner = createLocalBoardApi({ b: { snapshot: sampleBoard } })
+    let first = true
+    let gets = 0
+    const offline: ApiError = { kind: 'api_error', code: 'offline', message: 'offline', retryable: true }
+    const api: BoardApi = {
+      boards: {
+        ...inner.boards,
+        get: (id) => (gets++, inner.boards.get(id)),
+        submitOps: async (b) => {
+          const r = await inner.boards.submitOps(b)
+          if (first) { first = false; throw offline }
+          return r
+        },
+      },
+    }
+    const { store } = await loadBoardStore(api, 'b', { newId: ids, retryDelay: () => 0 })
+    store.commit([addNode('d')])
+    await store.flush()
+    expect(gets).toBe(1) // only the initial load
+    expect(store.getSnapshot().nodes.some((n) => n.id === 'd')).toBe(true)
+  })
+
+  it('a failed refetch after a successful save leaves the base version alone and retries the refetch first', async () => {
+    const inner = createLocalBoardApi({ b: { snapshot: sampleBoard } })
+    const offline: ApiError = { kind: 'api_error', code: 'offline', message: 'offline', retryable: true }
+    let failGets = 0
+    const sentBase: number[] = []
+    const api: BoardApi = {
+      boards: {
+        ...inner.boards,
+        get: (id) => (failGets > 0 ? (failGets--, Promise.reject(offline)) : inner.boards.get(id)),
+        submitOps: (b) => (sentBase.push(b.baseVersion), inner.boards.submitOps(b)),
+      },
+    }
+    const { store } = await loadBoardStore(api, 'b', { newId: ids, retryDelay: () => 0 })
+    await inner.boards.submitOps({ batchId: 'bob-1', schemaVersion: 1, boardId: 'b', author: { type: 'user', id: 'bob' }, ops: [addNode('bob')], state: 'applied', baseVersion: 0, createdAt: new Date().toISOString() })
+    failGets = 2
+    store.commit([addNode('mine')]) // saves as v2, version jumped, refetch fails twice
+    await store.flush()
+    store.commit([addNode('mine2')])
+    await store.flush()
+    expect(sentBase).toEqual([0, 2]) // the second batch uses the refetched version, not a guessed one
+    expect(norm(store.getSnapshot())).toBe(norm((await inner.boards.get('b')).snapshot))
+    expect(store.getSnapshot().nodes.some((n) => n.id === 'bob')).toBe(true)
+  })
+
   it('reports each local commit with the board before and after (for undo)', async () => {
     const { store } = await setup()
     const seen: { before: BoardSnapshot; after: BoardSnapshot; ops: Op[] }[] = []
