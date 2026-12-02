@@ -12,6 +12,7 @@ import { ContextMenu, useContextMenu, type MenuItem } from '../ui/ContextMenu'
 import { MoveDialog, NameDialog, NewProjectDialog } from './dialogs'
 import { buildFolderTree, dropZone, folderOptions, folderPath, pinnedProjects, planFolderDrop, recentProjects, upcomingDates, type DropZone, type FolderNode } from './model'
 import { ProjectCard, type CardAction } from './ProjectCard'
+import { applyTemplate, BLANK, TEMPLATES, templateBatch } from './templates'
 import './dashboard.css'
 
 type View = { kind: 'folder'; id: Id | null } | { kind: 'archive' } | { kind: 'trash' } | { kind: 'shared' }
@@ -26,6 +27,8 @@ type DialogState =
   | { kind: 'settings'; project: Project }
   | { kind: 'share'; project: Project }
   | null
+
+const newId = (prefix: string) => `${prefix}_${globalThis.crypto.randomUUID()}`
 
 export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (boardId: Id) => void }) {
   const t = useT()
@@ -322,12 +325,16 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
       {dialog?.kind === 'newProject' && workspace && (
         <NewProjectDialog
           onClose={() => setDialog(null)}
-          onSubmit={(input) => {
+          onSubmit={(input, templateId) => {
             setDialog(null)
             void act(async () => {
               const p = await api.projects.create({ workspaceId: workspace.id, folderId: currentId, ...input })
               const [b] = await api.boards.list(p.id)
-              if (b) onOpenBoard(b.id)
+              if (!b) return
+              const tpl = templateId === BLANK ? null : TEMPLATES.find((x) => x.id === templateId)
+              // Open the board even if the template could not be saved: an empty board beats a stuck dialog.
+              if (tpl && session) await applyTemplate(api, templateBatch(tpl, b.id, session.user.id, newId, t))
+              onOpenBoard(b.id)
             })
           }}
         />

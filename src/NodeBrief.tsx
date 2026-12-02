@@ -1,18 +1,18 @@
 import { useEffect, useState } from 'react'
 import { STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
-import type { Cluster, GraphNode, MasteryStatus } from './types'
+import type { MasteryStatus, ViewCluster, ViewNode } from './types'
 
 export type SpawnKind = 'explain' | 'example' | 'analogy'
 
 export interface Connection {
-  node: GraphNode
+  node: ViewNode
   label: string
   direction: 'in' | 'out'
 }
 
 interface Props {
-  node: GraphNode
-  cluster: Cluster
+  node: ViewNode
+  cluster: ViewCluster
   status: MasteryStatus
   layerLabel: string
   connections: Connection[]
