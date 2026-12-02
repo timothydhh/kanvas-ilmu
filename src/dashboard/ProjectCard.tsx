@@ -86,7 +86,7 @@ export function ProjectCard({ api, project, actions, draggable, onOpen, onDragSt
         <div className="card-info">
           <h3>{project.pinned && <span title={t('dashboard.project.pinned')}>📌 </span>}{project.name}</h3>
           <div className="card-meta">
-            <span className="chip">{project.type === 'study' ? t('dashboard.project.study') : t('dashboard.project.work')}</span>
+            <span className="proj-chip">{project.type === 'study' ? t('dashboard.project.study') : t('dashboard.project.work')}</span>
             <span>{t(project.type === 'study' ? 'dashboard.project.covered' : 'dashboard.project.done', { percent })}</span>
           </div>
           <div className="progress" role="presentation"><i style={{ width: `${percent}%` }} /></div>

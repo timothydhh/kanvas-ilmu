@@ -1,5 +1,6 @@
 import { useT } from '../i18n/useT'
 import { useAuth } from '../auth/AuthProvider'
+import { ThemeToggle } from '../ui/ThemeToggle'
 import type { KanvasApi } from '../shared/api'
 import { SaveIndicator, useApiSaveStatus } from '../ui/SaveIndicator'
 import '../auth/auth.css'
@@ -15,6 +16,7 @@ export function AccountChip({ api, onBack }: { api: KanvasApi; onBack: () => voi
     <div className="account-chip">
       <button type="button" onClick={onBack}>← {t('nav.back')}</button>
       <SaveIndicator status={status} />
+      <ThemeToggle compact />
       <span>{session.user.email}</span>
       <button type="button" disabled={busy} onClick={() => void signOut()}>{t('auth.signOut')}</button>
     </div>

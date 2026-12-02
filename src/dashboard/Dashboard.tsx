@@ -8,6 +8,7 @@ import { can } from '../settings/permissions'
 import { ProjectSettingsDialog } from '../settings/ProjectSettingsDialog'
 import { ShareDialog } from '../settings/ShareDialog'
 import { apiErrorKey } from '../ui/apiErrorKey'
+import { ThemeToggle } from '../ui/ThemeToggle'
 import { MoveDialog, NameDialog, NewProjectDialog } from './dialogs'
 import { buildFolderTree, dropZone, folderOptions, folderPath, planFolderDrop, type DropZone, type FolderNode } from './model'
 import { ProjectCard, type CardAction } from './ProjectCard'
@@ -170,6 +171,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
         </nav>
         <p className="nav-hint">{t('dashboard.folder.dropHint')}</p>
         <div className="side-foot">
+          <ThemeToggle />
           <span>{session?.user.email}</span>
           <button type="button" className="ui-btn" disabled={busy} onClick={() => void signOut()}>{t('auth.signOut')}</button>
         </div>
