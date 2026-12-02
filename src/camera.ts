@@ -13,17 +13,10 @@ export const SCALE_MIN = 0.32
 export const SCALE_MAX = 2.1
 export const SEMANTIC_ZOOM_THRESHOLD = 0.68
 
+const FRAME_MS = 1000 / 60
+
 export function createCamera(x = 0, y = 0, scale = 1): CameraState {
-  return {
-    x,
-    y,
-    scale,
-    targetX: x,
-    targetY: y,
-    targetScale: scale,
-    vx: 0,
-    vy: 0,
-  }
+  return { x, y, scale, targetX: x, targetY: y, targetScale: scale, vx: 0, vy: 0 }
 }
 
 export function clampScale(s: number): number {
@@ -32,20 +25,13 @@ export function clampScale(s: number): number {
 
 /** Screen -> world projection. */
 export function screenToWorld(cam: CameraState, clientX: number, clientY: number) {
-  return {
-    x: (clientX - cam.x) / cam.scale,
-    y: (clientY - cam.y) / cam.scale,
-  }
+  return { x: (clientX - cam.x) / cam.scale, y: (clientY - cam.y) / cam.scale }
 }
 
 export function cameraTransform(cam: CameraState): string {
   return `translate3d(${cam.x}px, ${cam.y}px, 0) scale(${cam.scale})`
 }
 
-/**
- * Apple-style procedural wheel/trackpad zoom anchored to the cursor.
- * Mutates cam targets. `streakRef`/`lastRef` track scroll momentum between calls.
- */
 export interface WheelMomentum {
   streak: number
   lastSign: number
@@ -56,6 +42,16 @@ export function createWheelMomentum(): WheelMomentum {
   return { streak: 1, lastSign: 0, lastTime: 0 }
 }
 
+/** Zoom the target by `factor`, keeping the screen point (cx, cy) fixed in world space. */
+export function zoomAt(cam: CameraState, factor: number, cx: number, cy: number) {
+  const s = cam.targetScale
+  const next = clampScale(s * factor)
+  cam.targetX = cx - ((cx - cam.targetX) / s) * next
+  cam.targetY = cy - ((cy - cam.targetY) / s) * next
+  cam.targetScale = next
+}
+
+/** Apple-style procedural wheel zoom (spec 3.2), anchored to the cursor. */
 export function applyWheelZoom(
   cam: CameraState,
   deltaY: number,
@@ -65,84 +61,69 @@ export function applyWheelZoom(
   now: number,
 ) {
   const sign = Math.sign(deltaY)
+  if (sign === 0) return
   const dt = now - mom.lastTime
-
-  if (dt < 140 && sign === mom.lastSign && sign !== 0) {
-    mom.streak = Math.min(3.2, mom.streak + 0.22)
-  } else {
-    mom.streak = 1
-  }
+  mom.streak = dt < 140 && sign === mom.lastSign ? Math.min(3.2, mom.streak + 0.22) : 1
   mom.lastSign = sign
   mom.lastTime = now
 
   const m = Math.min(120, Math.abs(deltaY))
   const accelCurve = Math.pow(m / 38, 1.25) * mom.streak
   const ds = -sign * Math.min(0.32, Math.max(0.035, 0.055 * accelCurve))
+  zoomAt(cam, 1 + ds, cursorX, cursorY)
+}
 
-  const sTarget = cam.targetScale
-  const sNext = clampScale(sTarget * (1 + ds))
-
-  // Anchor zoom so the point under the cursor stays fixed in world space.
-  cam.targetX = cursorX - ((cursorX - cam.targetX) / sTarget) * sNext
-  cam.targetY = cursorY - ((cursorY - cam.targetY) / sTarget) * sNext
-  cam.targetScale = sNext
+/** Convert a per-60fps-frame smoothing factor to the actual frame duration. */
+function frameAlpha(alpha: number, dt: number) {
+  return 1 - Math.pow(1 - alpha, dt / FRAME_MS)
 }
 
 /**
- * Spring-damper + kinetic coasting frame step. Call once per rAF.
- * Smoothing is tuned for comfort/accuracy: critically-damped-ish feel with
- * a gentle coast and a dead-zone snap so the camera settles cleanly.
+ * Spring + kinetic coasting step. Call once per rAF with the elapsed ms.
+ *
+ * - Frame-rate independent, so 120Hz displays feel the same as 60Hz.
+ * - Position and scale share one smoothing factor while zooming. With
+ *   different factors the point under the cursor drifts during the zoom
+ *   animation; with a shared factor it stays put.
  */
-export interface StepOptions {
-  dragging: boolean
-  zooming: boolean
-  bounds?: { w: number; h: number; viewW: number; viewH: number }
-}
+export function stepCamera(cam: CameraState, opts: { dragging: boolean }, dt = FRAME_MS) {
+  const f = dt / FRAME_MS
 
-export function stepCamera(cam: CameraState, opts: StepOptions) {
-  // Kinetic coasting: integrate fling velocity into the target while not dragging.
-  if (!opts.dragging && (Math.abs(cam.vx) > 0.01 || Math.abs(cam.vy) > 0.01)) {
-    cam.targetX += cam.vx
-    cam.targetY += cam.vy
-    // Viscous exponential damping.
-    cam.vx *= 0.91
-    cam.vy *= 0.91
+  if (!opts.dragging && (cam.vx !== 0 || cam.vy !== 0)) {
+    cam.targetX += cam.vx * f
+    cam.targetY += cam.vy * f
+    const damp = Math.pow(0.91, f)
+    cam.vx *= damp
+    cam.vy *= damp
     if (Math.abs(cam.vx) < 0.01) cam.vx = 0
     if (Math.abs(cam.vy) < 0.01) cam.vy = 0
   }
 
-  // Positional smoothing factor. Higher while dragging for 1:1 feel,
-  // lower while coasting/zooming for a smooth, accurate glide.
-  const alpha = opts.dragging ? 0.55 : opts.zooming ? 0.22 : 0.3
+  const zooming = Math.abs(cam.targetScale - cam.scale) > 0.0005
+  const a = frameAlpha(opts.dragging && !zooming ? 0.55 : 0.22, dt)
 
-  cam.x += (cam.targetX - cam.x) * alpha
-  cam.y += (cam.targetY - cam.y) * alpha
-  cam.scale += (cam.targetScale - cam.scale) * 0.24
+  cam.x += (cam.targetX - cam.x) * a
+  cam.y += (cam.targetY - cam.y) * a
+  cam.scale += (cam.targetScale - cam.scale) * a
 
-  // Dead-zone snap to avoid sub-pixel jitter that reads as "shaky".
+  // Snap once close enough so the view settles instead of shimmering.
   if (Math.abs(cam.targetX - cam.x) < 0.05) cam.x = cam.targetX
   if (Math.abs(cam.targetY - cam.y) < 0.05) cam.y = cam.targetY
   if (Math.abs(cam.targetScale - cam.scale) < 0.0005) cam.scale = cam.targetScale
 }
 
 /**
- * Drag-release fling. `pauseBeforeRelease` > 65ms zeroes velocity to prevent
- * accidental drift (per spec).
+ * Release fling (spec 3.3). `vx`/`vy` are pointer velocity in px/ms.
+ * A pause longer than 65ms before release cancels the fling.
  */
-export function applyFling(
-  cam: CameraState,
-  dx: number,
-  dy: number,
-  dt: number,
-  pauseBeforeRelease: number,
-) {
-  if (pauseBeforeRelease > 65 || dt <= 0) {
+export function applyFling(cam: CameraState, vx: number, vy: number, pauseBeforeRelease: number) {
+  if (pauseBeforeRelease > 65) {
     cam.vx = 0
     cam.vy = 0
     return
   }
-  const vp = Math.sqrt(dx * dx + dy * dy) / dt // px/ms
+  const vp = Math.hypot(vx, vy)
   const boost = 1 + Math.min(1.45, Math.pow(vp, 1.35) * 0.55)
-  cam.vx = (dx / dt) * 16 * boost
-  cam.vy = (dy / dt) * 16 * boost
+  cam.vx = vx * 16 * boost
+  cam.vy = vy * 16 * boost
 }
