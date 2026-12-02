@@ -3,7 +3,7 @@ import { useT } from '../i18n/useT'
 import type { KanvasApi, Project, UpdateProjectInput } from '../shared/api'
 import { apiErrorKey } from '../ui/apiErrorKey'
 import { Dialog } from '../ui/Dialog'
-import { can, dateInputValue, isoFromDateInput } from './permissions'
+import { can, dateInputValue, toCalendarDate } from './permissions'
 
 /** Name and exam date / deadline (D8). Read-only below the editor role. */
 export function ProjectSettingsDialog({ api, project, onClose, onSaved }: {
@@ -25,7 +25,8 @@ export function ProjectSettingsDialog({ api, project, onClose, onSaved }: {
     if (!editable || !name.trim()) return
     const patch: UpdateProjectInput = { name: name.trim() }
     // C-2 can't clear a date, so an emptied field leaves the stored one alone.
-    if (date) patch[study ? 'examDate' : 'deadline'] = isoFromDateInput(date)
+    const day = toCalendarDate(date)
+    if (day) patch[study ? 'examDate' : 'deadline'] = day
     setBusy(true)
     setError(null)
     try {
