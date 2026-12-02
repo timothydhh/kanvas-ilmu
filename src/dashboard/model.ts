@@ -1,5 +1,5 @@
 /** Pure logic behind the dashboard (A0.5): folder tree, drag-and-drop plans, thumbnails, labels. No React. */
-import type { Folder } from '../shared/api'
+import type { Folder, Project } from '../shared/api'
 import type { BoardSnapshot, Id } from '../shared/types'
 
 // ---------------------------------------------------------------- folder tree
@@ -145,4 +145,38 @@ export function relativeTime(iso: string, now: number): RelativeTime {
   if (s < 86400) return { unit: 'hour', count: Math.floor(s / 3600) }
   if (s < 86400 * 30) return { unit: 'day', count: Math.floor(s / 86400) }
   return { unit: 'date', count: 0 }
+}
+
+// ---------------------------------------------------------------- pinned, recent, today
+
+export const pinnedProjects = (projects: readonly Project[]): Project[] =>
+  projects.filter((p) => p.pinned).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+
+/** Most recently edited, leaving out `exclude` (e.g. pinned ones that already have a row). */
+export function recentProjects(projects: readonly Project[], limit: number, exclude: readonly Project[] = []): Project[] {
+  const skip = new Set(exclude.map((p) => p.id))
+  return projects.filter((p) => !skip.has(p.id)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit)
+}
+
+export interface Upcoming {
+  project: Project
+  kind: 'exam' | 'deadline'
+  /** Whole calendar days from today (local time): 0 = today, negative = overdue. */
+  days: number
+}
+
+const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+
+/** Exam dates and deadlines that are overdue or within `horizonDays`, soonest first. */
+export function upcomingDates(projects: readonly Project[], now: number, horizonDays = 14): Upcoming[] {
+  const today = dayStart(new Date(now))
+  const out: Upcoming[] = []
+  for (const project of projects) {
+    for (const [kind, iso] of [['exam', project.examDate], ['deadline', project.deadline]] as const) {
+      if (!iso || Number.isNaN(Date.parse(iso))) continue
+      const days = Math.round((dayStart(new Date(iso)) - today) / 86400000)
+      if (days <= horizonDays) out.push({ project, kind, days })
+    }
+  }
+  return out.sort((a, b) => a.days - b.days)
 }

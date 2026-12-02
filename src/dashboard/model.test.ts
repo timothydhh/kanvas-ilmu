@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { Folder } from '../shared/api'
+import type { Folder, Project } from '../shared/api'
 import { sampleBoard } from '../shared/fixtures/sampleBoard'
-import { buildFolderTree, folderOptions, dropZone, folderPath, initials, planFolderDrop, relativeTime, thumbnail } from './model'
+import { pinnedProjects, recentProjects, upcomingDates, buildFolderTree, folderOptions, dropZone, folderPath, initials, planFolderDrop, relativeTime, thumbnail } from './model'
 
 const f = (id: string, parentId: string | null, order: number): Folder => ({ id, workspaceId: 'w', parentId, name: id, order })
 const folders = [f('a', null, 0), f('b', null, 1), f('c', null, 2), f('a1', 'a', 0), f('a2', 'a', 1)]
@@ -83,4 +83,33 @@ describe('labels', () => {
     expect(ago(86400 * 3)).toEqual({ unit: 'day', count: 3 })
     expect(ago(86400 * 90).unit).toBe('date')
   })
+})
+
+const proj = (id: string, extra: Partial<Project> = {}): Project => ({
+  id, workspaceId: 'w', folderId: null, name: id, type: 'study', pinned: false, progress: 0, members: [], role: 'owner', updatedAt: '2026-12-01T00:00:00.000Z', ...extra,
+})
+
+describe('pinned and recent', () => {
+  const ps = [proj('a', { updatedAt: '2026-12-01T10:00:00Z' }), proj('b', { pinned: true, updatedAt: '2026-11-01T10:00:00Z' }), proj('c', { updatedAt: '2026-12-02T10:00:00Z' }), proj('d', { pinned: true, updatedAt: '2026-12-02T09:00:00Z' })]
+  it('pinned newest first', () => expect(pinnedProjects(ps).map((p) => p.id)).toEqual(['d', 'b']))
+  it('recent skips excluded and respects the limit', () => {
+    expect(recentProjects(ps, 2).map((p) => p.id)).toEqual(['c', 'd'])
+    expect(recentProjects(ps, 5, pinnedProjects(ps)).map((p) => p.id)).toEqual(['c', 'a'])
+  })
+})
+
+describe('upcomingDates', () => {
+  const now = new Date(2026, 11, 2, 15, 30).getTime() // 2 Dec 2026, afternoon
+  const at = (y: number, m: number, d: number) => new Date(y, m, d, 9).toISOString()
+  it('counts calendar days, includes overdue, drops far dates, sorts', () => {
+    const list = upcomingDates([
+      proj('far', { examDate: at(2027, 2, 1) }),
+      proj('soon', { examDate: at(2026, 11, 5) }),
+      proj('today', { type: 'project', deadline: at(2026, 11, 2) }),
+      proj('late', { type: 'project', deadline: at(2026, 11, 1) }),
+      proj('none'),
+    ], now)
+    expect(list.map((u) => [u.project.id, u.kind, u.days])).toEqual([['late', 'deadline', -1], ['today', 'deadline', 0], ['soon', 'exam', 3]])
+  })
+  it('ignores bad dates', () => expect(upcomingDates([proj('x', { examDate: 'nope' })], now)).toEqual([]))
 })
