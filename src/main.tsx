@@ -7,10 +7,9 @@ import './index.css'
 
 const api = createApi()
 
+// Until Kiro exports <BoardView boardId api />, every board route shows the prototype canvas.
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <AppShell api={api}>
-      <App />
-    </AppShell>
+    <AppShell api={api} renderBoard={() => <App />} />
   </StrictMode>,
 )
