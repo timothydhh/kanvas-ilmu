@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useT } from '../i18n/useT'
 import type { CreateProjectInput, ProjectType } from '../shared/api'
+import { toCalendarDate } from '../settings/permissions'
 import type { Id } from '../shared/types'
 import { Dialog } from '../ui/Dialog'
 import type { FolderOption } from './model'
@@ -49,8 +50,8 @@ export function NewProjectDialog({ onSubmit, onClose }: {
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (!name.trim()) return
-    const iso = date ? new Date(`${date}T00:00:00`).toISOString() : undefined
-    onSubmit({ name: name.trim(), type, ...(iso ? (type === 'study' ? { examDate: iso } : { deadline: iso }) : {}) }, template)
+    const day = toCalendarDate(date) // a calendar day, never a timestamp: no time zone to shift it
+    onSubmit({ name: name.trim(), type, ...(day ? (type === 'study' ? { examDate: day } : { deadline: day }) : {}) }, template)
   }
   return (
     <Dialog title={t('dashboard.dialog.newProject')} onClose={onClose}>

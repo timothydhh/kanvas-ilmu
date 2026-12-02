@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Folder, Project } from '../shared/api'
 import { sampleBoard } from '../shared/fixtures/sampleBoard'
-import { pinnedProjects, recentProjects, upcomingDates, buildFolderTree, folderOptions, dropZone, folderPath, initials, planFolderDrop, relativeTime, thumbnail } from './model'
+import { buildFolderTree, dropZone, folderOptions, folderPath, initials, needsSnapshot, pinnedProjects, planFolderDrop, recentProjects, relativeTime, thumbnail, upcomingDates } from './model'
 
 const f = (id: string, parentId: string | null, order: number): Folder => ({ id, workspaceId: 'w', parentId, name: id, order })
 const folders = [f('a', null, 0), f('b', null, 1), f('c', null, 2), f('a1', 'a', 0), f('a2', 'a', 1)]
@@ -68,6 +68,19 @@ describe('thumbnail', () => {
   })
 })
 
+describe('needsSnapshot', () => {
+  it('skips the board fetch when the server provides a thumbnail', () => {
+    expect(needsSnapshot('https://x/t.png', null)).toBe(false)
+  })
+  it('fetches when there is no url, or that url failed to load', () => {
+    expect(needsSnapshot(undefined, null)).toBe(true)
+    expect(needsSnapshot('https://x/t.png', 'https://x/t.png')).toBe(true)
+  })
+  it('tries a new url after an old one failed', () => {
+    expect(needsSnapshot('https://x/new.png', 'https://x/old.png')).toBe(false)
+  })
+})
+
 describe('labels', () => {
   it('makes initials', () => {
     expect(initials('Ana Lopez')).toBe('AL')
@@ -99,17 +112,27 @@ describe('pinned and recent', () => {
 })
 
 describe('upcomingDates', () => {
-  const now = new Date(2026, 11, 2, 15, 30).getTime() // 2 Dec 2026, afternoon
-  const at = (y: number, m: number, d: number) => new Date(y, m, d, 9).toISOString()
+  const now = new Date(2026, 11, 2, 15, 30).getTime() // 2 Dec 2026, afternoon, local time
   it('counts calendar days, includes overdue, drops far dates, sorts', () => {
     const list = upcomingDates([
-      proj('far', { examDate: at(2027, 2, 1) }),
-      proj('soon', { examDate: at(2026, 11, 5) }),
-      proj('today', { type: 'project', deadline: at(2026, 11, 2) }),
-      proj('late', { type: 'project', deadline: at(2026, 11, 1) }),
+      proj('far', { examDate: '2027-03-01' }),
+      proj('soon', { examDate: '2026-12-05' }),
+      proj('today', { type: 'project', deadline: '2026-12-02' }),
+      proj('late', { type: 'project', deadline: '2026-12-01' }),
       proj('none'),
     ], now)
     expect(list.map((u) => [u.project.id, u.kind, u.days])).toEqual([['late', 'deadline', -1], ['today', 'deadline', 0], ['soon', 'exam', 3]])
   })
-  it('ignores bad dates', () => expect(upcomingDates([proj('x', { examDate: 'nope' })], now)).toEqual([]))
+  it('ignores bad dates and reads older timestamp data by its day', () => {
+    expect(upcomingDates([proj('x', { examDate: 'nope' })], now)).toEqual([])
+    expect(upcomingDates([proj('y', { examDate: '2026-12-05T00:00:00.000Z' })], now)[0].days).toBe(3)
+  })
+  // The same calendar day must mean the same number of days everywhere, in any time zone.
+  it.each(['UTC', 'Asia/Jakarta', 'America/New_York', 'Pacific/Kiritimati', 'Pacific/Pago_Pago'])('is the same in %s', (tz) => {
+    vi.stubEnv('TZ', tz)
+    const localNow = new Date(2026, 11, 8, 12).getTime() // 8 Dec, noon where the user is
+    expect(upcomingDates([proj('e', { examDate: '2026-12-10' })], localNow)[0].days).toBe(2)
+    expect(upcomingDates([proj('e', { examDate: '2026-12-08' })], new Date(2026, 11, 8, 23, 59).getTime())[0].days).toBe(0)
+    vi.unstubAllEnvs()
+  })
 })
