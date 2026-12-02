@@ -8,8 +8,8 @@ import { can } from '../settings/permissions'
 import { ProjectSettingsDialog } from '../settings/ProjectSettingsDialog'
 import { ShareDialog } from '../settings/ShareDialog'
 import { apiErrorKey } from '../ui/apiErrorKey'
-import { NameDialog, NewProjectDialog } from './dialogs'
-import { buildFolderTree, dropZone, folderPath, planFolderDrop, type DropZone, type FolderNode } from './model'
+import { MoveDialog, NameDialog, NewProjectDialog } from './dialogs'
+import { buildFolderTree, dropZone, folderOptions, folderPath, planFolderDrop, type DropZone, type FolderNode } from './model'
 import { ProjectCard, type CardAction } from './ProjectCard'
 import './dashboard.css'
 
@@ -19,6 +19,8 @@ type DialogState =
   | { kind: 'newProject' }
   | { kind: 'newFolder' }
   | { kind: 'rename'; folder: Folder }
+  | { kind: 'moveProject'; project: Project }
+  | { kind: 'moveFolder'; folder: Folder }
   | { kind: 'settings'; project: Project }
   | { kind: 'share'; project: Project }
   | null
@@ -128,6 +130,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
     const out: CardAction[] = []
     if (view.kind === 'folder' || view.kind === 'shared') {
       if (can(p.role, 'edit')) out.push({ label: p.pinned ? t('dashboard.project.unpin') : t('dashboard.project.pin'), run: () => void act(() => api.projects.update(p.id, { pinned: !p.pinned })) })
+      if (can(p.role, 'edit') && view.kind === 'folder') out.push({ label: t('dashboard.project.move'), run: () => setDialog({ kind: 'moveProject', project: p }) })
       out.push({ label: t('dashboard.project.settings'), run: () => setDialog({ kind: 'settings', project: p }) })
       out.push({ label: t('dashboard.project.share'), run: () => setDialog({ kind: 'share', project: p }) })
       if (can(p.role, 'manage')) {
@@ -193,6 +196,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
               {currentId && (
                 <>
                   <button type="button" className="ui-btn" onClick={() => setDialog({ kind: 'rename', folder: path[path.length - 1] })}>{t('dashboard.folder.rename')}</button>
+                  <button type="button" className="ui-btn" onClick={() => setDialog({ kind: 'moveFolder', folder: path[path.length - 1] })}>{t('dashboard.folder.move')}</button>
                   <button type="button" className="ui-btn" onClick={() => void act(async () => { await api.folders.archive(currentId); setView({ kind: 'folder', id: path[path.length - 1].parentId }) })}>{t('dashboard.folder.archive')}</button>
                   <button type="button" className="ui-btn" onClick={() => void act(async () => { await api.folders.trash(currentId); setView({ kind: 'folder', id: path[path.length - 1].parentId }) })}>{t('dashboard.folder.trash')}</button>
                 </>
@@ -210,6 +214,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
           </div>
         )}
 
+        {!loaded && <p className="loading" role="status">{t('common.loading')}</p>}
         {empty && <p className="empty">{t(view.kind === 'archive' ? 'dashboard.empty.archive' : view.kind === 'trash' ? 'dashboard.empty.trash' : view.kind === 'shared' ? 'dashboard.empty.shared' : 'dashboard.empty')}</p>}
 
         <div className="grid">
@@ -262,6 +267,32 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
           submitLabel={t('common.create')}
           onClose={() => setDialog(null)}
           onSubmit={(name) => { setDialog(null); void act(() => api.folders.create({ workspaceId: workspace.id, parentId: currentId, name })) }}
+        />
+      )}
+      {dialog?.kind === 'moveProject' && (
+        <MoveDialog
+          title={t('dashboard.dialog.move', { name: dialog.project.name })}
+          options={folderOptions(folders, t('dashboard.dialog.moveTop'))}
+          current={dialog.project.folderId}
+          onClose={() => setDialog(null)}
+          onPick={(target) => { const id = dialog.project.id; setDialog(null); void act(() => api.projects.update(id, { folderId: target })) }}
+        />
+      )}
+      {dialog?.kind === 'moveFolder' && (
+        <MoveDialog
+          title={t('dashboard.dialog.move', { name: dialog.folder.name })}
+          options={folderOptions(folders, t('dashboard.dialog.moveTop'), dialog.folder.id)}
+          current={dialog.folder.parentId}
+          onClose={() => setDialog(null)}
+          onPick={(target) => {
+            const f = dialog.folder
+            setDialog(null)
+            const siblings = folders.filter((k) => k.parentId === target && k.id !== f.id)
+            void act(async () => {
+              await api.folders.update(f.id, { parentId: target, order: Math.max(-1, ...siblings.map((k) => k.order)) + 1 })
+              if (currentId === f.id) setView({ kind: 'folder', id: target })
+            })
+          }}
         />
       )}
       {dialog?.kind === 'settings' && (

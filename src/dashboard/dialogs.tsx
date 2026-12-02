@@ -1,7 +1,9 @@
 import { useState, type FormEvent } from 'react'
 import { useT } from '../i18n/useT'
 import type { CreateProjectInput, ProjectType } from '../shared/api'
+import type { Id } from '../shared/types'
 import { Dialog } from '../ui/Dialog'
+import type { FolderOption } from './model'
 
 /** Ask for a single name (new folder, rename folder). */
 export function NameDialog({ title, initial = '', submitLabel, onSubmit, onClose }: {
@@ -70,6 +72,31 @@ export function NewProjectDialog({ onSubmit, onClose }: {
           <button type="submit" className="ui-btn primary" disabled={!name.trim()}>{t('common.create')}</button>
         </div>
       </form>
+    </Dialog>
+  )
+}
+
+/** Pick a destination folder: the keyboard- and screen-reader-friendly alternative to dragging. */
+export function MoveDialog({ title, options, current, onPick, onClose }: {
+  title: string
+  options: FolderOption[]
+  current: Id | null
+  onPick: (folderId: Id | null) => void
+  onClose: () => void
+}) {
+  const t = useT()
+  return (
+    <Dialog title={title} onClose={onClose}>
+      <ul className="move-list">
+        {options.map((o) => (
+          <li key={o.id ?? 'top'} style={{ paddingLeft: o.depth * 16 }}>
+            <button type="button" className="ui-btn" disabled={o.disabled || o.id === current} aria-current={o.id === current ? 'true' : undefined} onClick={() => onPick(o.id)}>
+              {o.id === null ? '🗂 ' : '📁 '}{o.label}
+            </button>
+          </li>
+        ))}
+      </ul>
+      <div className="ui-actions"><button type="button" className="ui-btn" onClick={onClose}>{t('common.cancel')}</button></div>
     </Dialog>
   )
 }
