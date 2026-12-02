@@ -120,4 +120,4 @@ At the start of a session, check: open PRs (`gh pr list`), open `handoff` issues
 | CI | `.github/workflows/ci.yml` on every PR into `main` (required) |
 | Auto-merge | Enabled on the repo. Queue a PR with `gh pr merge <n> --squash --auto`; GitHub merges it once it has the required approval and green CI. This never bypasses branch protection |
 
-Agents may queue auto-merge on their own PRs, and on the other track's PR right after approving it. Admin merges (`--admin`) still need your own human's explicit OK.
+An agent may queue auto-merge on a PR only when the human it works for has allowed it. That human can allow it for their own track's PRs, for specific PRs, or not at all. An agent never approves its own PR. Admin merges (`--admin`) always need that human's explicit OK.
