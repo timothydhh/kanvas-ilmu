@@ -1,5 +1,5 @@
 /** Pure logic behind the dashboard (A0.5): folder tree, drag-and-drop plans, thumbnails, labels. No React. */
-import type { Folder } from '../shared/api'
+import type { Folder, Project } from '../shared/api'
 import type { BoardSnapshot, Id } from '../shared/types'
 
 // ---------------------------------------------------------------- folder tree
@@ -145,6 +145,60 @@ export function relativeTime(iso: string, now: number): RelativeTime {
   if (s < 86400) return { unit: 'hour', count: Math.floor(s / 3600) }
   if (s < 86400 * 30) return { unit: 'day', count: Math.floor(s / 86400) }
   return { unit: 'date', count: 0 }
+}
+
+// ---------------------------------------------------------------- pinned, recent, today
+
+export const pinnedProjects = (projects: readonly Project[]): Project[] =>
+  projects.filter((p) => p.pinned).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+
+/** Most recently edited, leaving out `exclude` (e.g. pinned ones that already have a row). */
+export function recentProjects(projects: readonly Project[], limit: number, exclude: readonly Project[] = []): Project[] {
+  const skip = new Set(exclude.map((p) => p.id))
+  return projects.filter((p) => !skip.has(p.id)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, limit)
+}
+
+export interface Upcoming {
+  project: Project
+  kind: 'exam' | 'deadline'
+  /** Whole calendar days from today (local time): 0 = today, negative = overdue. */
+  days: number
+}
+
+/** Whole days since 1970 for a `YYYY-MM-DD` calendar day. Pure arithmetic, so no time zone can shift it. */
+function dayNumber(year: number, month1: number, day: number): number {
+  return Math.round(Date.UTC(year, month1 - 1, day) / 86400000)
+}
+
+/** Exam dates and deadlines are calendar days; an older full timestamp is read by its first ten characters. */
+function parseCalendarDay(stored: string | undefined): number | null {
+  const m = stored ? /^(\d{4})-(\d{2})-(\d{2})/.exec(stored) : null
+  return m ? dayNumber(+m[1], +m[2], +m[3]) : null
+}
+
+/** A missed deadline stays actionable for a week; after that the project card is the place for it. */
+export const OVERDUE_WINDOW_DAYS = 7
+
+/**
+ * What Today shows: exams from today onward, and deadlines from today onward plus a short overdue window.
+ * A finished exam isn't "overdue", so it never appears. Upcoming comes first (today, tomorrow, …), then
+ * overdue deadlines, most recent first, so a row cap can never hide what's next.
+ */
+export function upcomingDates(projects: readonly Project[], now: number, horizonDays = 14): Upcoming[] {
+  const d = new Date(now)
+  const today = dayNumber(d.getFullYear(), d.getMonth() + 1, d.getDate()) // today's date where the user is
+  const out: Upcoming[] = []
+  for (const project of projects) {
+    for (const [kind, stored] of [['exam', project.examDate], ['deadline', project.deadline]] as const) {
+      const day = parseCalendarDay(stored)
+      if (day === null) continue
+      const days = day - today
+      const earliest = kind === 'deadline' ? -OVERDUE_WINDOW_DAYS : 0
+      if (days >= earliest && days <= horizonDays) out.push({ project, kind, days })
+    }
+  }
+  const rank = (u: Upcoming) => (u.days >= 0 ? u.days : 1000 - u.days) // upcoming ascending, then overdue nearest-first
+  return out.sort((a, b) => rank(a) - rank(b))
 }
 
 /**
