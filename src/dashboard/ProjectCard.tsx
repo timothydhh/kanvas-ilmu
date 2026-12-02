@@ -9,6 +9,8 @@ const THEME_FILL: Record<string, string> = { emerald: '#34d399', amber: '#fbbf24
 export interface CardAction {
   label: string
   run: () => void
+  /** Shown in red (destructive). */
+  danger?: boolean
 }
 
 function Thumbnail({ snapshot, url, onImageError }: { snapshot: BoardSnapshot | null; url?: string; onImageError: () => void }) {
@@ -44,7 +46,7 @@ function ago(t: ReturnType<typeof useT>, iso: string) {
   return t(`dashboard.time.${r.unit}` as 'dashboard.time.day', { count: r.count })
 }
 
-export function ProjectCard({ api, project, actions, draggable, onOpen, onDragStart, onDragEnd }: {
+export function ProjectCard({ api, project, actions, draggable, onOpen, onDragStart, onDragEnd, onContextMenu, onKeyDown }: {
   api: KanvasApi
   project: Project
   actions: CardAction[]
@@ -52,6 +54,9 @@ export function ProjectCard({ api, project, actions, draggable, onOpen, onDragSt
   onOpen: (boardId: Id) => void
   onDragStart?: () => void
   onDragEnd?: () => void
+  /** Right-click on the card (see `useContextMenu`). */
+  onContextMenu?: (e: React.MouseEvent) => void
+  onKeyDown?: (e: React.KeyboardEvent) => void
 }) {
   const t = useT()
   const [board, setBoard] = useState<{ id: Id; snapshot: BoardSnapshot } | null>(null)
@@ -80,7 +85,7 @@ export function ProjectCard({ api, project, actions, draggable, onOpen, onDragSt
   const members = project.members.map((m) => m.name)
 
   return (
-    <article className="card" draggable={draggable} onDragStart={(e) => { e.dataTransfer.setData('text/plain', project.id); onDragStart?.() }} onDragEnd={onDragEnd}>
+    <article className="card" draggable={draggable} onDragStart={(e) => { e.dataTransfer.setData('text/plain', project.id); onDragStart?.() }} onDragEnd={onDragEnd} onContextMenu={onContextMenu} onKeyDown={onKeyDown}>
       <button type="button" className="card-main" aria-label={t('dashboard.project.open', { name: project.name })} onClick={() => void open()}>
         <Thumbnail snapshot={board?.snapshot ?? null} url={serverThumb} onImageError={() => setFailedUrl(project.thumbnailUrl ?? null)} />
         <div className="card-info">
@@ -106,7 +111,7 @@ export function ProjectCard({ api, project, actions, draggable, onOpen, onDragSt
             <ul role="menu" onMouseLeave={() => setMenu(false)}>
               {actions.map((a) => (
                 <li key={a.label} role="none">
-                  <button type="button" role="menuitem" onClick={() => { setMenu(false); a.run() }}>{a.label}</button>
+                  <button type="button" role="menuitem" className={a.danger ? 'danger' : undefined} onClick={() => { setMenu(false); a.run() }}>{a.label}</button>
                 </li>
               ))}
             </ul>
