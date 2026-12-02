@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Folder } from '../shared/api'
 import { sampleBoard } from '../shared/fixtures/sampleBoard'
-import { buildFolderTree, dropZone, folderPath, initials, planFolderDrop, relativeTime, thumbnail } from './model'
+import { buildFolderTree, dropZone, folderPath, initials, needsSnapshot, planFolderDrop, relativeTime, thumbnail } from './model'
 
 const f = (id: string, parentId: string | null, order: number): Folder => ({ id, workspaceId: 'w', parentId, name: id, order })
 const folders = [f('a', null, 0), f('b', null, 1), f('c', null, 2), f('a1', 'a', 0), f('a2', 'a', 1)]
@@ -55,6 +55,19 @@ describe('thumbnail', () => {
   })
   it('handles an empty board', () => {
     expect(thumbnail({ clusters: [], nodes: [], edges: [] }).boxes).toEqual([])
+  })
+})
+
+describe('needsSnapshot', () => {
+  it('skips the board fetch when the server provides a thumbnail', () => {
+    expect(needsSnapshot('https://x/t.png', null)).toBe(false)
+  })
+  it('fetches when there is no url, or that url failed to load', () => {
+    expect(needsSnapshot(undefined, null)).toBe(true)
+    expect(needsSnapshot('https://x/t.png', 'https://x/t.png')).toBe(true)
+  })
+  it('tries a new url after an old one failed', () => {
+    expect(needsSnapshot('https://x/new.png', 'https://x/old.png')).toBe(false)
   })
 })
 
