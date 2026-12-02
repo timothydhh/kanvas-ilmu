@@ -4,6 +4,7 @@ import { AuthProvider, RequireAuth } from '../auth/AuthProvider'
 import { LoginScreen } from '../auth/LoginScreen'
 import { Dashboard } from '../dashboard/Dashboard'
 import { AccountChip } from './AccountChip'
+import { InviteAccept } from './InviteAccept'
 import { boardPath, navigate, useRoute } from './router'
 
 /**
@@ -22,6 +23,7 @@ export function AppShell({ api, renderBoard }: { api: KanvasApi; renderBoard: (b
 
 function Routes({ api, renderBoard }: { api: KanvasApi; renderBoard: (boardId: string, api: KanvasApi) => ReactNode }) {
   const route = useRoute()
+  if (route.name === 'invite') return <InviteAccept api={api} token={route.token} />
   if (route.name === 'board') {
     return (
       <>

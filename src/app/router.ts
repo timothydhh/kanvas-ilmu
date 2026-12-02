@@ -1,11 +1,13 @@
 import { useSyncExternalStore } from 'react'
 
 /** Minimal path router (no dependency). `/` is the dashboard, `/board/:id` a board. */
-export type Route = { name: 'dashboard' } | { name: 'board'; boardId: string }
+export type Route = { name: 'dashboard' } | { name: 'board'; boardId: string } | { name: 'invite'; token: string }
 
 export function parseRoute(path: string): Route {
-  const m = /^\/board\/([^/]+)\/?$/.exec(path)
-  return m ? { name: 'board', boardId: decodeURIComponent(m[1]) } : { name: 'dashboard' }
+  const b = /^\/board\/([^/]+)\/?$/.exec(path)
+  if (b) return { name: 'board', boardId: decodeURIComponent(b[1]) }
+  const i = /^\/invite\/([^/]+)\/?$/.exec(path)
+  return i ? { name: 'invite', token: decodeURIComponent(i[1]) } : { name: 'dashboard' }
 }
 
 export const boardPath = (boardId: string) => `/board/${encodeURIComponent(boardId)}`

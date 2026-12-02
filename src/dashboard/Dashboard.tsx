@@ -4,15 +4,24 @@ import type { StringKey } from '../i18n'
 import { useAuth } from '../auth/AuthProvider'
 import type { Folder, KanvasApi, Project, Workspace } from '../shared/api'
 import type { Id } from '../shared/types'
+import { can } from '../settings/permissions'
+import { ProjectSettingsDialog } from '../settings/ProjectSettingsDialog'
+import { ShareDialog } from '../settings/ShareDialog'
 import { apiErrorKey } from '../ui/apiErrorKey'
 import { NameDialog, NewProjectDialog } from './dialogs'
 import { buildFolderTree, dropZone, folderPath, planFolderDrop, type DropZone, type FolderNode } from './model'
 import { ProjectCard, type CardAction } from './ProjectCard'
 import './dashboard.css'
 
-type View = { kind: 'folder'; id: Id | null } | { kind: 'archive' } | { kind: 'trash' }
+type View = { kind: 'folder'; id: Id | null } | { kind: 'archive' } | { kind: 'trash' } | { kind: 'shared' }
 type Drag = { type: 'folder' | 'project'; id: Id } | null
-type DialogState = { kind: 'newProject' } | { kind: 'newFolder' } | { kind: 'rename'; folder: Folder } | null
+type DialogState =
+  | { kind: 'newProject' }
+  | { kind: 'newFolder' }
+  | { kind: 'rename'; folder: Folder }
+  | { kind: 'settings'; project: Project }
+  | { kind: 'share'; project: Project }
+  | null
 
 export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (boardId: Id) => void }) {
   const t = useT()
@@ -21,6 +30,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
   const [view, setView] = useState<View>({ kind: 'folder', id: null })
   const [folders, setFolders] = useState<Folder[]>([])
   const [projects, setProjects] = useState<Project[]>([])
+  const [shared, setShared] = useState<Project[]>([])
   const [extra, setExtra] = useState<{ folders: Folder[]; projects: Project[] }>({ folders: [], projects: [] })
   const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<StringKey | null>(null)
@@ -31,16 +41,19 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
   const viewKey = view.kind === 'folder' ? 'folder' : view.kind
   const load = useCallback(async () => {
     try {
-      const ws = workspace ?? (await api.workspaces.list()).find((w) => w.role === 'owner') ?? null
+      const all = await api.workspaces.list()
+      const ws = workspace ?? all.find((w) => w.role === 'owner') ?? null
       if (!ws) return
       setWorkspace(ws)
       const include = viewKey === 'archive' ? 'archived' : viewKey === 'trash' ? 'trashed' : undefined
-      const [fs, ps, xf, xp] = await Promise.all([
+      const [fs, ps, xf, xp, sh] = await Promise.all([
         api.folders.list(ws.id),
         api.projects.list(ws.id),
         include ? api.folders.list(ws.id, include) : [],
         include ? api.projects.list(ws.id, { include }) : [],
+        Promise.all(all.filter((w) => w.id !== ws.id).map((w) => api.projects.list(w.id))).then((l) => l.flat()),
       ])
+      setShared(sh)
       setFolders(fs)
       setProjects(ps)
       setExtra({ folders: xf, projects: xp })
@@ -111,17 +124,24 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
     </li>
   )
 
-  const projectActions = (p: Project): CardAction[] =>
-    view.kind === 'folder'
-      ? [
-          { label: p.pinned ? t('dashboard.project.unpin') : t('dashboard.project.pin'), run: () => void act(() => api.projects.update(p.id, { pinned: !p.pinned })) },
-          { label: t('dashboard.project.archive'), run: () => void act(() => api.projects.archive(p.id)) },
-          { label: t('dashboard.project.trash'), run: () => void act(() => api.projects.trash(p.id)) },
-        ]
-      : [{ label: t('common.restore'), run: () => void act(() => api.projects.restore(p.id)) }]
+  const projectActions = (p: Project): CardAction[] => {
+    const out: CardAction[] = []
+    if (view.kind === 'folder' || view.kind === 'shared') {
+      if (can(p.role, 'edit')) out.push({ label: p.pinned ? t('dashboard.project.unpin') : t('dashboard.project.pin'), run: () => void act(() => api.projects.update(p.id, { pinned: !p.pinned })) })
+      out.push({ label: t('dashboard.project.settings'), run: () => setDialog({ kind: 'settings', project: p }) })
+      out.push({ label: t('dashboard.project.share'), run: () => setDialog({ kind: 'share', project: p }) })
+      if (can(p.role, 'manage')) {
+        out.push({ label: t('dashboard.project.archive'), run: () => void act(() => api.projects.archive(p.id)) })
+        out.push({ label: t('dashboard.project.trash'), run: () => void act(() => api.projects.trash(p.id)) })
+      }
+    } else if (can(p.role, 'manage')) {
+      out.push({ label: t('common.restore'), run: () => void act(() => api.projects.restore(p.id)) })
+    }
+    return out
+  }
 
-  const shownProjects = view.kind === 'folder' ? here : extra.projects
-  const shownFolders = view.kind === 'folder' ? subfolders : extra.folders
+  const shownProjects = view.kind === 'folder' ? here : view.kind === 'shared' ? shared : extra.projects
+  const shownFolders = view.kind === 'folder' ? subfolders : view.kind === 'shared' ? [] : extra.folders
   const empty = loaded && !shownProjects.length && !shownFolders.length
 
   return (
@@ -139,6 +159,9 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
           </div>
           <ul>{tree.map(renderNode)}</ul>
           <div className="nav-sep" />
+          {shared.length > 0 && (
+            <div className={`nav-row${view.kind === 'shared' ? ' active' : ''}`}><button type="button" onClick={() => setView({ kind: 'shared' })}>👥 {t('dashboard.nav.shared')}</button></div>
+          )}
           <div className={`nav-row${view.kind === 'archive' ? ' active' : ''}`}><button type="button" onClick={() => setView({ kind: 'archive' })}>🗄 {t('dashboard.nav.archive')}</button></div>
           <div className={`nav-row${view.kind === 'trash' ? ' active' : ''}`}><button type="button" onClick={() => setView({ kind: 'trash' })}>🗑 {t('dashboard.nav.trash')}</button></div>
         </nav>
@@ -153,7 +176,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
         <header className="dash-head">
           <div>
             <h1>
-              {view.kind === 'archive' ? t('dashboard.nav.archive') : view.kind === 'trash' ? t('dashboard.nav.trash') : path.length ? path[path.length - 1].name : t('dashboard.title')}
+              {view.kind === 'archive' ? t('dashboard.nav.archive') : view.kind === 'trash' ? t('dashboard.nav.trash') : view.kind === 'shared' ? t('dashboard.nav.shared') : path.length ? path[path.length - 1].name : t('dashboard.title')}
             </h1>
             {view.kind === 'folder' && path.length > 0 && (
               <nav className="crumbs" aria-label={t('dashboard.breadcrumb.label')}>
@@ -187,7 +210,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
           </div>
         )}
 
-        {empty && <p className="empty">{t(view.kind === 'archive' ? 'dashboard.empty.archive' : view.kind === 'trash' ? 'dashboard.empty.trash' : 'dashboard.empty')}</p>}
+        {empty && <p className="empty">{t(view.kind === 'archive' ? 'dashboard.empty.archive' : view.kind === 'trash' ? 'dashboard.empty.trash' : view.kind === 'shared' ? 'dashboard.empty.shared' : 'dashboard.empty')}</p>}
 
         <div className="grid">
           {shownFolders.map((f) => (
@@ -210,7 +233,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
               key={p.id}
               api={api}
               project={p}
-              draggable={view.kind === 'folder'}
+              draggable={view.kind === 'folder' && can(p.role, 'edit')}
               actions={projectActions(p)}
               onOpen={onOpenBoard}
               onDragStart={startDrag('project', p.id)}
@@ -240,6 +263,12 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
           onClose={() => setDialog(null)}
           onSubmit={(name) => { setDialog(null); void act(() => api.folders.create({ workspaceId: workspace.id, parentId: currentId, name })) }}
         />
+      )}
+      {dialog?.kind === 'settings' && (
+        <ProjectSettingsDialog api={api} project={dialog.project} onClose={() => setDialog(null)} onSaved={() => void load()} />
+      )}
+      {dialog?.kind === 'share' && (
+        <ShareDialog api={api} project={dialog.project} onClose={() => setDialog(null)} onChanged={() => void load()} />
       )}
       {dialog?.kind === 'rename' && (
         <NameDialog
