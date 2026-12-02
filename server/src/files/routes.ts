@@ -36,6 +36,11 @@ export function safeName(name: string): string {
   return (clean || 'file').slice(-120)
 }
 
+/** The allowed type for an extension, preferring the most specific one (`.md` → text/markdown). */
+export function typeForExtension(ext: string): string | undefined {
+  return Object.keys(ALLOWED_TYPES).find((t) => ALLOWED_TYPES[t].includes(ext))
+}
+
 export function registerFileRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof requireUser>, sql: Sql | null, storage: ObjectStorage | null, maxBytes: number) {
   const deps = () => {
     if (!sql || !storage) throw new HttpError('offline', 'file storage is not configured on this server', undefined, 503)
@@ -74,8 +79,11 @@ export function registerFileRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof re
     if (!(file instanceof File)) throw new HttpError('invalid_input', 'send the file as multipart/form-data in a field named "file"')
     if (file.size === 0) throw new HttpError('invalid_input', 'the file is empty')
     if (file.size > maxBytes) throw new HttpError('invalid_input', `files can be at most ${Math.round(maxBytes / 1048576)} MB`, undefined, 413)
-    const ext = file.name.split('.').pop()?.toLowerCase() ?? ''
-    const type = (file.type || '').split(';')[0].trim().toLowerCase()
+    const ext = file.name.includes('.') ? (file.name.split('.').pop()?.toLowerCase() ?? '') : ''
+    let type = (file.type || '').split(';')[0].trim().toLowerCase()
+    // Browsers send an empty or generic type for extensions the OS doesn't map (.md, or
+    // .docx/.pptx without Office installed): then the extension decides.
+    if (!type || type === 'application/octet-stream') type = typeForExtension(ext) ?? type
     if (!ALLOWED_TYPES[type]?.includes(ext)) {
       throw new HttpError('invalid_input', 'this file type is not supported: use PDF, slides (pptx/ppt), docx, images, Markdown or text', undefined, 415)
     }
@@ -88,7 +96,9 @@ export function registerFileRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof re
       [projectId, name, type, file.size, user.id],
     )
     const id = rows[0].id
-    const path = `${projectId}/${id}/${name}`
+    // Ids only: Supabase rejects many characters people use in file names (#, %, [], accents,
+    // CJK, U+202F in macOS screenshot names). The display name lives in `files.name`.
+    const path = `${projectId}/${id}.${ext}`
     try {
       await storage.put(path, new Uint8Array(await file.arrayBuffer()), type)
     } catch (e) {

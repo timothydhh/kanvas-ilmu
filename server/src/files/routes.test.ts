@@ -50,8 +50,38 @@ describe('POST /projects/:id/files', () => {
     expect(res.status).toBe(201)
     const ref = (await res.json()) as FileRef
     expect(ref).toMatchObject({ projectId, name: 'Week 1 slides.pdf', mimeType: 'application/pdf', sizeBytes: 500, status: 'ready' })
-    expect(ref.url).toBe(`memory://${projectId}/${ref.id}/Week 1 slides.pdf?expires=3600`)
-    expect(storage.objects.get(`${projectId}/${ref.id}/Week 1 slides.pdf`)?.bytes.length).toBe(500)
+    expect(ref.url).toBe(`memory://${projectId}/${ref.id}.pdf?expires=3600`)
+    expect(storage.objects.get(`${projectId}/${ref.id}.pdf`)?.bytes.length).toBe(500)
+  })
+
+  it('stores names Supabase would reject under an id key, and keeps the display name (review on #60)', async () => {
+    const awkward = ['Lecture #3.pdf', 'Résumé.pdf', 'notes [final].pdf', '100% done.pdf', '~$draft.pdf', 'week 1 – intro.pdf', '講義.pdf', 'Screenshot 9.41.10\u202fAM.pdf']
+    for (const name of awkward) {
+      const res = await upload(ANA, pdf(name))
+      expect(res.status, name).toBe(201)
+      const ref = (await res.json()) as FileRef
+      expect(ref.name).toBe(name.normalize('NFC'))
+    }
+    for (const key of storage.objects.keys()) expect(key).toMatch(/^[0-9a-f-]{36}\/[0-9a-f-]{36}\.pdf$/)
+  })
+
+  it('falls back to the extension when the browser sends no type or a generic one', async () => {
+    const md = (await upload(ANA, new File(['# Notes'], 'notes.md', { type: '' }))).status
+    const docx = (await upload(ANA, new File(['PK'], 'essay.docx', { type: 'application/octet-stream' }))).status
+    const exe = (await upload(ANA, new File(['MZ'], 'tool.exe', { type: '' }))).status
+    expect([md, docx, exe]).toEqual([201, 201, 415])
+    const types = [...storage.objects.entries()].filter(([k]) => /\.(md|docx)$/.test(k)).map(([, o]) => o.contentType)
+    expect(types.sort()).toEqual([
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'text/markdown',
+    ])
+  })
+
+  it('memoryStorage enforces Supabase\'s key rule and can read bytes back', async () => {
+    const s = memoryStorage()
+    await expect(s.put('p/Lecture #3.pdf', new Uint8Array(1), 'application/pdf')).rejects.toThrow(/invalid key/)
+    await s.put('p/f.pdf', new Uint8Array([1, 2]), 'application/pdf')
+    expect([...(await s.get('p/f.pdf'))]).toEqual([1, 2])
   })
 
   it('checks roles: viewers 403, outsiders 404', async () => {
@@ -93,7 +123,7 @@ describe('GET /files/:id', () => {
     const ref = (await (await upload(ANA, pdf('notes.pdf'))).json()) as FileRef
     const res = await get(BO, ref.id)
     expect(res.status).toBe(200)
-    expect(((await res.json()) as FileRef).url).toContain('notes.pdf')
+    expect(((await res.json()) as FileRef).url).toContain(`${ref.id}.pdf`)
     expect((await get(CY, ref.id)).status).toBe(404)
     expect((await get(ANA, '00000000-0000-0000-0000-000000000000')).status).toBe(404)
   })
