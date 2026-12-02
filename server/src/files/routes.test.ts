@@ -1,0 +1,128 @@
+import { beforeAll, describe, expect, it } from 'vitest'
+import type { FileRef, Project, Workspace } from '../../../src/shared/api'
+import { createApp } from '../app'
+import type { VerifyToken } from '../auth'
+import { loadConfig } from '../config'
+import { HttpError } from '../errors'
+import { createTestDb, type TestDb } from '../db/testDb'
+import { safeName } from './routes'
+import { memoryStorage, supabaseStorage, StorageError } from './storage'
+
+const ANA = '00000000-0000-0000-0000-0000000000a1' // owner
+const BO = '00000000-0000-0000-0000-0000000000b1' // viewer
+const CY = '00000000-0000-0000-0000-0000000000c1' // outsider
+
+let t: TestDb
+let projectId: string
+const storage = memoryStorage()
+
+const verifyToken: VerifyToken = async (token) => {
+  if (![ANA, BO, CY].includes(token)) throw new HttpError('unauthorized', 'invalid access token')
+  return { id: token, email: null, token }
+}
+const config = loadConfig({ NODE_ENV: 'test', MAX_FILE_BYTES: '2000' })
+const app = () => createApp(config, { verifyToken, sql: t.sql, storage })
+
+function upload(user: string, file: File | string | null, pid = projectId) {
+  const form = new FormData()
+  if (file instanceof File) form.append('file', file)
+  else if (typeof file === 'string') form.append('file', file)
+  return app().request(`/projects/${pid}/files`, { method: 'POST', headers: { Authorization: `Bearer ${user}` }, body: form })
+}
+const get = (user: string, id: string) => app().request(`/files/${id}`, { headers: { Authorization: `Bearer ${user}` } })
+const pdf = (name = 'Week 1 slides.pdf', size = 500) => new File([new Uint8Array(size).fill(37)], name, { type: 'application/pdf' })
+
+beforeAll(async () => {
+  t = await createTestDb()
+  await t.addUser(ANA, 'ana@x.co')
+  await t.addUser(BO, 'bo@x.co')
+  await t.addUser(CY, 'cy@x.co')
+  const auth = { headers: { Authorization: `Bearer ${ANA}`, 'Content-Type': 'application/json' } }
+  const ws = ((await (await app().request('/workspaces', auth)).json()) as Workspace[])[0].id
+  const res = await app().request('/projects', { method: 'POST', ...auth, body: JSON.stringify({ workspaceId: ws, folderId: null, name: 'NLP', type: 'study' }) })
+  projectId = ((await res.json()) as Project).id
+  await t.sql.query(`insert into project_members (project_id, user_id, role) values ($1, $2, 'viewer')`, [projectId, BO])
+})
+
+describe('POST /projects/:id/files', () => {
+  it('stores an editor\'s upload privately and returns a signed URL', async () => {
+    const res = await upload(ANA, pdf())
+    expect(res.status).toBe(201)
+    const ref = (await res.json()) as FileRef
+    expect(ref).toMatchObject({ projectId, name: 'Week 1 slides.pdf', mimeType: 'application/pdf', sizeBytes: 500, status: 'ready' })
+    expect(ref.url).toBe(`memory://${projectId}/${ref.id}/Week 1 slides.pdf?expires=3600`)
+    expect(storage.objects.get(`${projectId}/${ref.id}/Week 1 slides.pdf`)?.bytes.length).toBe(500)
+  })
+
+  it('checks roles: viewers 403, outsiders 404', async () => {
+    expect((await upload(BO, pdf())).status).toBe(403)
+    expect((await upload(CY, pdf())).status).toBe(404)
+    expect((await upload(ANA, pdf(), 'not-a-uuid')).status).toBe(404)
+  })
+
+  it('rejects missing, empty, oversized, and unsupported files', async () => {
+    expect((await upload(ANA, null)).status).toBe(400)
+    expect((await upload(ANA, 'just text')).status).toBe(400)
+    expect((await upload(ANA, pdf('empty.pdf', 0))).status).toBe(400)
+    expect((await upload(ANA, pdf('big.pdf', 2500))).status).toBe(413)
+    expect((await upload(ANA, new File(['x'], 'run.exe', { type: 'application/x-msdownload' }))).status).toBe(415)
+    expect((await upload(ANA, new File(['x'], 'fake.exe', { type: 'application/pdf' }))).status).toBe(415) // type and extension must agree
+  })
+
+  it('keeps names safe for storage paths', () => {
+    // No separators survive, so a name can never climb out of `<project>/<file id>/`.
+    for (const evil of ['../../etc/passwd', '..\\..\\x', '/abs/path', '.hidden']) {
+      const n = safeName(evil)
+      expect(n, evil).not.toMatch(/[/\\]/)
+      expect(n.startsWith('.'), evil).toBe(false)
+    }
+    expect(safeName('a\\b/c.pdf')).toBe('a_b_c.pdf')
+    expect(safeName('')).toBe('file')
+    expect(safeName(`${'x'.repeat(200)}.pdf`)).toHaveLength(120)
+  })
+
+  it('JSON routes keep the small body cap', async () => {
+    const small = createApp(loadConfig({ NODE_ENV: 'test', MAX_BODY_BYTES: '100' }), { verifyToken, sql: t.sql, storage })
+    const res = await small.request('/projects', { method: 'POST', headers: { Authorization: `Bearer ${ANA}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'x'.repeat(200) }) })
+    expect(res.status).toBe(413)
+  })
+})
+
+describe('GET /files/:id', () => {
+  it('members get a fresh signed URL; outsiders get 404', async () => {
+    const ref = (await (await upload(ANA, pdf('notes.pdf'))).json()) as FileRef
+    const res = await get(BO, ref.id)
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as FileRef).url).toContain('notes.pdf')
+    expect((await get(CY, ref.id)).status).toBe(404)
+    expect((await get(ANA, '00000000-0000-0000-0000-000000000000')).status).toBe(404)
+  })
+
+  it('answers 503 when storage is not configured', async () => {
+    const none = createApp(config, { verifyToken, sql: t.sql, storage: null })
+    expect((await none.request(`/projects/${projectId}/files`, { method: 'POST', headers: { Authorization: `Bearer ${ANA}` }, body: new FormData() })).status).toBe(503)
+  })
+})
+
+describe('supabaseStorage', () => {
+  it('uses the Storage REST API with the service key and a private bucket', async () => {
+    const calls: { url: string; method: string; headers: Record<string, string>; body?: unknown }[] = []
+    const fake = (async (url: string, init: RequestInit) => {
+      calls.push({ url, method: init.method!, headers: init.headers as Record<string, string>, body: init.body })
+      if (url.includes('/object/sign/')) return new Response(JSON.stringify({ signedURL: '/object/sign/files/p/f/a%20b.pdf?token=abc' }))
+      return new Response('{}')
+    }) as typeof fetch
+    const s = supabaseStorage({ url: 'https://ref.supabase.co/', serviceKey: 'service-key-123456789012', bucket: 'files', fetch: fake })
+    await s.put('p/f/a b.pdf', new Uint8Array([1]), 'application/pdf')
+    const signed = await s.signedUrl('p/f/a b.pdf', 3600)
+    expect(calls[0]).toMatchObject({ url: 'https://ref.supabase.co/storage/v1/object/files/p/f/a%20b.pdf', method: 'POST' })
+    expect(calls[0].headers).toMatchObject({ Authorization: 'Bearer service-key-123456789012', 'Content-Type': 'application/pdf', 'x-upsert': 'false' })
+    expect(calls[1]).toMatchObject({ url: 'https://ref.supabase.co/storage/v1/object/sign/files/p/f/a%20b.pdf', body: JSON.stringify({ expiresIn: 3600 }) })
+    expect(signed).toBe('https://ref.supabase.co/storage/v1/object/sign/files/p/f/a%20b.pdf?token=abc')
+  })
+
+  it('turns HTTP failures into StorageError', async () => {
+    const s = supabaseStorage({ url: 'https://ref.supabase.co', serviceKey: 'service-key-123456789012', bucket: 'files', fetch: (async () => new Response('no', { status: 403 })) as typeof fetch })
+    await expect(s.put('x', new Uint8Array([1]), 'text/plain')).rejects.toBeInstanceOf(StorageError)
+  })
+})
