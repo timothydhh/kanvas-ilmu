@@ -25,6 +25,31 @@ export function buildFolderTree(folders: readonly Folder[]): FolderNode[] {
   return walk(null, 0)
 }
 
+export interface FolderOption {
+  /** null = top level. */
+  id: Id | null
+  label: string
+  depth: number
+  disabled: boolean
+}
+
+/**
+ * Flat list of places to move something to, in tree order, for a "Move to…" list.
+ * `exclude` is a folder being moved: it and everything inside it are disabled.
+ */
+export function folderOptions(folders: readonly Folder[], topLabel: string, exclude?: Id): FolderOption[] {
+  const out: FolderOption[] = [{ id: null, label: topLabel, depth: 0, disabled: false }]
+  const walk = (nodes: FolderNode[], blocked: boolean) => {
+    for (const n of nodes) {
+      const dis = blocked || n.folder.id === exclude
+      out.push({ id: n.folder.id, label: n.folder.name, depth: n.depth + 1, disabled: dis })
+      walk(n.children, dis)
+    }
+  }
+  walk(buildFolderTree(folders), false)
+  return out
+}
+
 /** Root → folder, for the breadcrumb. */
 export function folderPath(folders: readonly Folder[], id: Id | null): Folder[] {
   const out: Folder[] = []

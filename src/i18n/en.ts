@@ -136,6 +136,10 @@ export const en = {
   'ai.error.internal': 'Something went wrong. Try again.',
   'ai.accepted': 'Added to your board.',
 
+  'dashboard.project.move': 'Move to…',
+  'dashboard.folder.move': 'Move folder…',
+  'dashboard.dialog.move': 'Move “{name}” to',
+  'dashboard.dialog.moveTop': 'All projects (top level)',
   'dashboard.nav.shared': 'Shared with me',
   'dashboard.empty.shared': 'Nothing has been shared with you yet.',
   'dashboard.project.settings': 'Settings…',
