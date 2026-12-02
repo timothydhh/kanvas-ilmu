@@ -32,6 +32,9 @@ Hardening details:
 - **Op log is append-only** for every role, including the server. Rows disappear only when their board is deleted.
 - **Workspace consistency.** A project's folder and a folder's parent must be in the same workspace (trigger).
 - Deleting a user keeps what they created (`created_by` becomes null).
+- **Owner-only lifecycle.** Archiving, trashing, or restoring a project needs the owner (trigger); editors can still edit other details.
+- **Leaving.** Any non-owner can delete their own membership. Owner rows can't be changed or removed by clients, so a project always keeps its owner.
+- **Email invites on sign-in.** The server calls `claim_email_invites()` after sign-in; it accepts pending email invites for the caller's **verified** address (`auth.users.email_confirmed_at`).
 
 ## Tests
 

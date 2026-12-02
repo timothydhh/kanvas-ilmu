@@ -17,7 +17,7 @@ create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin bypassrls;
 create schema auth;
-create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb);
+create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz default now(), raw_user_meta_data jsonb default '{}'::jsonb);
 create function auth.uid() returns uuid language sql stable as
   $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 grant usage on schema public, auth to anon, authenticated, service_role;
@@ -254,6 +254,43 @@ describe('review fixes (#12)', () => {
     await db.exec(`create table public.later_table (id int); insert into public.later_table values (1);`)
     expect(await fails(ALICE, `select * from later_table`)).toMatch(/permission denied/)
     expect(await fails(null, `select * from later_table`)).toMatch(/permission denied/)
+  })
+})
+
+describe('review commitments (#24, #28)', () => {
+  const GUS = '00000000-0000-0000-0000-000000000099'
+  const HAL = '00000000-0000-0000-0000-000000000098'
+
+  it('only owners archive, trash, or restore a project; editors still edit details', async () => {
+    expect(await fails(CAROL, `update projects set archived_at = now() where id = $1`, [projectId])).toMatch(/only the owner/)
+    expect(await fails(CAROL, `update projects set trashed_at = now() where id = $1`, [projectId])).toMatch(/only the owner/)
+    expect(await as(CAROL, `update projects set name = 'NLP 2' where id = $1 returning name`, [projectId])).toEqual([{ name: 'NLP 2' }])
+    await as(ALICE, `update projects set archived_at = now() where id = $1`, [projectId])
+    await as(ALICE, `update projects set archived_at = null where id = $1`, [projectId])
+    expect(await as(ALICE, `select archived_at from projects where id = $1`, [projectId])).toEqual([{ archived_at: null }])
+  })
+
+  it('members can leave; owners cannot remove themselves; nobody removes others without owning', async () => {
+    await as(ALICE, `insert into invites (project_id, role, token_hash, created_by) values ($1, 'viewer', invite_token_hash('tok-leave'), $2)`, [projectId, ALICE])
+    await db.query(`insert into auth.users (id, email) values ($1, 'gus@example.com')`, [GUS])
+    await as(GUS, `select accept_invite('tok-leave')`)
+    expect(await as(GUS, `delete from project_members where project_id = $1 and user_id = $2 returning user_id`, [projectId, CAROL])).toEqual([])
+    expect(await as(GUS, `delete from project_members where project_id = $1 and user_id = $2 returning user_id`, [projectId, GUS])).toEqual([{ user_id: GUS }])
+    expect(await as(GUS, `select id from projects where id = $1`, [projectId])).toEqual([])
+    expect(await as(ALICE, `delete from project_members where project_id = $1 and user_id = $2 returning user_id`, [projectId, ALICE])).toEqual([])
+  })
+
+  it('pending email invites are claimed on sign-in, only with a verified email', async () => {
+    await as(ALICE, `insert into invites (project_id, email, role, token_hash, created_by) values ($1, 'Hal@Example.com', 'editor', invite_token_hash('tok-hal'), $2)`, [projectId, ALICE])
+    await db.query(`insert into auth.users (id, email, email_confirmed_at) values ($1, 'hal@example.com', null)`, [HAL])
+    expect(await as(HAL, `select claim_email_invites() as p`)).toEqual([])
+    await db.query(`update auth.users set email_confirmed_at = now() where id = $1`, [HAL])
+    expect(await as(HAL, `select claim_email_invites() as p`)).toEqual([{ p: projectId }])
+    expect(await as(HAL, `select role from project_members where project_id = $1 and user_id = $2`, [projectId, HAL])).toEqual([{ role: 'editor' }])
+    // Claimed once: the invite is used, and the link no longer works.
+    expect(await as(HAL, `select claim_email_invites() as p`)).toEqual([])
+    expect(await fails(HAL, `select accept_invite('tok-hal')`)).toMatch(/invite_invalid/)
+    expect(await fails(null, `select claim_email_invites()`)).toMatch(/permission denied/)
   })
 })
 

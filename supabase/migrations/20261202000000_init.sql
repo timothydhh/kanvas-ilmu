@@ -374,6 +374,28 @@ $$;
 create trigger op_batches_append_only before update or delete on public.op_batches
   for each row execute function public.op_batches_append_only();
 
+-- Archiving, trashing, and restoring a project is for owners. Editors may update other
+-- details, so this is a trigger rather than a column grant. The server (service_role,
+-- no auth.uid()) enforces its own rules.
+create or replace function public.check_project_lifecycle()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is not null
+     and (new.archived_at is distinct from old.archived_at or new.trashed_at is distinct from old.trashed_at)
+     and not public.has_project_role(old.id, 'owner') then
+    raise exception 'only the owner can archive, trash, or restore a project' using errcode = '42501';
+  end if;
+  return new;
+end
+$$;
+
+create trigger projects_lifecycle_owner before update of archived_at, trashed_at on public.projects
+  for each row execute function public.check_project_lifecycle();
+
 -- ---------------------------------------------------------------- functions called by the server
 
 -- Atomically append one op batch: bump the version (optimistic lock), store the
@@ -424,6 +446,45 @@ begin
           (p_batch ->> 'schemaVersion')::integer, p_batch -> 'ops', p_fingerprint);
 
   return new_version;
+end
+$$;
+
+-- Accept every pending email invite addressed to the caller's verified sign-in
+-- email. The server calls this after sign-in, so an invited person sees the
+-- project without opening the link. Returns the project ids joined.
+-- Unverified addresses (auth.users.email_confirmed_at is null) claim nothing.
+create or replace function public.claim_email_invites()
+returns setof uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  me uuid := auth.uid();
+  my_email text;
+  inv public.invites;
+begin
+  if me is null then
+    raise exception 'unauthorized' using errcode = '42501';
+  end if;
+  select email into my_email from auth.users where id = me and email_confirmed_at is not null;
+  if my_email is null then
+    return;
+  end if;
+  for inv in
+    select * from public.invites
+     where email is not null and lower(email) = lower(my_email)
+       and accepted_at is null and (expires_at is null or expires_at > now())
+     for update
+  loop
+    insert into public.project_members (project_id, user_id, role)
+    values (inv.project_id, me, inv.role)
+    on conflict (project_id, user_id) do update
+      set role = case when public.role_rank(excluded.role) > public.role_rank(project_members.role)
+                      then excluded.role else project_members.role end;
+    update public.invites set accepted_by = me, accepted_at = now() where id = inv.id;
+    return next inv.project_id;
+  end loop;
 end
 $$;
 
@@ -535,9 +596,14 @@ create policy projects_delete on public.projects for delete to authenticated
 -- project_members: everyone in a project sees the member list; only owners change it.
 create policy project_members_select on public.project_members for select to authenticated
   using (public.has_project_role(project_id, 'viewer'));
+-- Owners manage everyone else. Owner rows can't be changed or removed by clients, so
+-- a project can never lose its owner (ownership transfer would be a server function).
 create policy project_members_write on public.project_members for all to authenticated
-  using (public.has_project_role(project_id, 'owner'))
-  with check (public.has_project_role(project_id, 'owner'));
+  using (public.has_project_role(project_id, 'owner') and role <> 'owner')
+  with check (public.has_project_role(project_id, 'owner') and role <> 'owner');
+-- Anyone but the owner can leave a project (remove their own membership).
+create policy project_members_leave on public.project_members for delete to authenticated
+  using (user_id = auth.uid() and role <> 'owner');
 
 -- project_pins
 create policy project_pins_own on public.project_pins for all to authenticated
@@ -632,7 +698,7 @@ grant insert (project_id, name, mime_type, size_bytes, page_count, storage_path,
 grant execute on function
   public.role_rank(text), public.project_role(uuid), public.has_project_role(uuid, text),
   public.has_workspace_role(uuid, text), public.board_project(uuid), public.shares_project_with(uuid),
-  public.invite_token_hash(text), public.accept_invite(text)
+  public.invite_token_hash(text), public.accept_invite(text), public.claim_email_invites()
   to authenticated;
 -- Not granted to clients: append_op_batch (server-only, see above) and
 -- project_role_of (would reveal other users' roles).
