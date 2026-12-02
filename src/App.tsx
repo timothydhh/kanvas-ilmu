@@ -5,13 +5,21 @@ import RadialWheel, { type WheelTarget } from './RadialWheel'
 import SubCanvas, { layoutItems } from './SubCanvas'
 import NodeBrief, { type Connection, type SpawnKind } from './NodeBrief'
 import ZoomControls from './ZoomControls'
-import { buildSubItems, initialGraph, WORLD } from './data'
+import { buildSubItems, demoComments, demoProgress, demoTeamProgress, WORLD } from './data'
+import { demoBoard } from './shared/fixtures/demoBoard'
+import type { Op } from './shared/ops'
+import type { EdgeLabel, MasteryStatus as SharedMastery } from './shared/types'
+import { loadBoardStore, type BoardApi, type BoardStore } from './store/boardStore'
+import { createProgressStore, type ProgressStore } from './store/progressStore'
+import { createLocalBoardApi } from './store/localBoardApi'
+import { setActiveBoardStore, useBoardSnapshot, useProgress } from './store/activeBoard'
+import { toViewGraph } from './store/view'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
 import type {
-  Cluster,
+  ViewCluster,
   CollabLayer,
-  GraphEdge,
-  GraphNode,
+  NodeComment,
+  ViewNode,
   MasteryStatus,
   MaterialKind,
   SubCanvasItem,
@@ -40,8 +48,14 @@ interface WheelState {
 
 const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
+const VOCAB: readonly EdgeLabel[] = ['prerequisite of', 'used in', 'example of', 'part of', 'contrasts with', 'blocks']
+/** Shared edge label for display text: vocabulary labels as-is, anything else as a custom label. */
+const edgeLabelFor = (text: string) =>
+  (VOCAB as readonly string[]).includes(text) ? { label: text as EdgeLabel } : { label: 'custom' as const, customLabel: text }
+const newId = () => crypto.randomUUID()
+
 /** Grow a cluster box so a node placed inside it stays inside it. */
-function fitClusterToNode(clusters: Cluster[], node: GraphNode): Cluster[] {
+function fitClusterToNode(clusters: ViewCluster[], node: ViewNode): ViewCluster[] {
   const pad = 50
   return clusters.map((c) => {
     if (c.id !== node.clusterId) return c
@@ -54,7 +68,7 @@ function fitClusterToNode(clusters: Cluster[], node: GraphNode): Cluster[] {
 }
 
 /** Cubic Bézier between two nodes, attached to the facing sides. */
-function edgeGeometry(a: GraphNode, b: GraphNode) {
+function edgeGeometry(a: ViewNode, b: ViewNode) {
   let x1: number, y1: number, x2: number, y2: number, c1x: number, c1y: number, c2x: number, c2y: number
   if (b.x > a.x + NODE_W + 20 || b.x + NODE_W + 20 < a.x) {
     const right = b.x > a.x
@@ -79,7 +93,7 @@ function edgeGeometry(a: GraphNode, b: GraphNode) {
   }
 }
 
-function clusterBounds(clusters: Cluster[]): Bounds {
+function clusterBounds(clusters: ViewCluster[]): Bounds {
   const minX = Math.min(...clusters.map((c) => c.x))
   const minY = Math.min(...clusters.map((c) => c.y))
   const maxX = Math.max(...clusters.map((c) => c.x + c.w))
@@ -87,8 +101,20 @@ function clusterBounds(clusters: Cluster[]): Bounds {
   return { x: minX, y: minY, w: maxX - minX, h: maxY - minY }
 }
 
-export default function App() {
-  const [graph, setGraph] = useState(initialGraph)
+interface CanvasProps {
+  store: BoardStore
+  progressStore: ProgressStore
+  team: Record<string, SharedMastery>
+  initialComments: Record<string, NodeComment[]>
+}
+
+function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProps) {
+  const snapshot = useBoardSnapshot(store)
+  const progress = useProgress(progressStore)
+  const [comments, setComments] = useState(initialComments)
+  /** Live positions while a node is dragged. Committed as one move_nodes batch on release. */
+  const [dragPos, setDragPos] = useState<ReadonlyMap<string, { x: number; y: number }>>(new Map())
+  const graph = useMemo(() => toViewGraph(snapshot, progress, team, comments, dragPos), [snapshot, progress, team, comments, dragPos])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [briefNodeId, setBriefNodeId] = useState<string | null>(null)
   const [layer, setLayer] = useState<CollabLayer>('personal')
@@ -100,24 +126,39 @@ export default function App() {
   const toastTimer = useRef<number>()
 
   // Latest state for event listeners registered once.
-  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId })
-  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId }
+  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos })
+  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos }
 
   const camera = useCanvasCamera({
     initial: { x: 40, y: 60, scale: 0.5 },
     enabled: () => !live.current.sub && !live.current.wheel,
     onItemDrag: (id, dx, dy) =>
-      setGraph((g) => ({
-        ...g,
-        nodes: g.nodes.map((n) =>
-          n.id === id ? { ...n, x: clamp(n.x + dx, 40, 2920), y: clamp(n.y + dy, 40, 2060) } : n,
-        ),
-      })),
+      setDragPos((prev) => {
+        const cur = prev.get(id) ?? live.current.graph.nodes.find((n) => n.id === id)
+        if (!cur) return prev
+        return new Map(prev).set(id, { x: clamp(cur.x + dx, 40, 2920), y: clamp(cur.y + dy, 40, 2060) })
+      }),
+    onItemDragEnd: (id, moved) => {
+      const pos = live.current.dragPos.get(id)
+      const node = snapshot0.current.nodes.find((n) => n.id === id)
+      if (moved && pos && node && (pos.x !== node.x || pos.y !== node.y)) {
+        const r = store.commit([{ op: 'move_nodes', moves: [{ id, x: pos.x, y: pos.y }] }])
+        if (!r.ok) showToastRef.current(`Couldn't move it: ${r.errors[0]?.message}`)
+      }
+      setDragPos((prev) => {
+        if (!prev.has(id)) return prev
+        const next = new Map(prev)
+        next.delete(id)
+        return next
+      })
+    },
   })
   const { focusOn, fitBounds } = camera
+  const snapshot0 = useRef(snapshot)
+  snapshot0.current = snapshot
 
   useEffect(() => {
-    fitBounds(clusterBounds(initialGraph.clusters), { snap: true, pad: 90 })
+    if (snapshot0.current.clusters.length) fitBounds(clusterBounds(live.current.graph.clusters), { snap: true, pad: 90 })
   }, [fitBounds])
 
   const showToast = useCallback((msg: string) => {
@@ -125,9 +166,12 @@ export default function App() {
     window.clearTimeout(toastTimer.current)
     toastTimer.current = window.setTimeout(() => setToast(null), 2400)
   }, [])
+  const showToastRef = useRef(showToast)
+  showToastRef.current = showToast
+  useEffect(() => store.onError((m) => showToastRef.current(m)), [store])
 
   const effectiveStatus = useCallback(
-    (n: GraphNode): MasteryStatus => (layer === 'team' ? n.teamStatus ?? 'new' : n.status),
+    (n: ViewNode): MasteryStatus => (layer === 'team' ? n.teamStatus ?? 'new' : n.status),
     [layer],
   )
 
@@ -136,33 +180,20 @@ export default function App() {
     window.setTimeout(() => setBloomId((b) => (b === id ? null : b)), 450)
   }
 
-  // ---- mastery & fog of war ----
-  const markLearning = useCallback((id: string) => {
-    setGraph((g) => {
-      const node = g.nodes.find((n) => n.id === id)
-      if (!node) return g
-      return {
-        ...g,
-        nodes: g.nodes.map((n) => (n.id === id && n.status === 'new' ? { ...n, status: 'learning' } : n)),
-        clusters: g.clusters.map((c) => (c.id === node.clusterId ? { ...c, unlocked: true } : c)),
-      }
-    })
-  }, [])
+  // ---- mastery (private progress; fog of war is derived from it) ----
+  const markLearning = useCallback(
+    (id: string) => {
+      if ((progressStore.get()[id] ?? 'new') === 'new') progressStore.set(id, 'learning')
+    },
+    [progressStore],
+  )
 
   const setNodeStatus = useCallback(
     (id: string, status: MasteryStatus) => {
-      setGraph((g) => {
-        let clusters = g.clusters
-        if (status === 'mastered') {
-          const downstream = new Set(g.edges.filter((e) => e.from === id).map((e) => e.to))
-          const unlock = new Set(g.nodes.filter((n) => downstream.has(n.id)).map((n) => n.clusterId))
-          clusters = g.clusters.map((c) => (unlock.has(c.id) ? { ...c, unlocked: true } : c))
-        }
-        const field = layer === 'team' ? 'teamStatus' : 'status'
-        return { ...g, clusters, nodes: g.nodes.map((n) => (n.id === id ? { ...n, [field]: status } : n)) }
-      })
+      if (layer === 'team') return showToast('The team layer is read-only. Switch to Personal to change your status.')
+      progressStore.set(id, status)
     },
-    [layer],
+    [layer, progressStore, showToast],
   )
 
   const openBrief = useCallback(
@@ -175,31 +206,43 @@ export default function App() {
     [markLearning],
   )
 
-  /** Add a node linked from `parentId`, placed to its right. */
+  /** Add a node linked from `parentId`, placed to its right, as one batch (node + edge + box growth). */
   const addChildNode = useCallback(
-    (parentId: string, make: (parent: GraphNode) => Omit<GraphNode, 'id' | 'x' | 'y' | 'clusterId' | 'comments'>, label: string) => {
+    (parentId: string, content: (parent: ViewNode) => { title: string; type: string; takeaway: string; content: string }, label: string) => {
       const g = live.current.graph
       const parent = g.nodes.find((n) => n.id === parentId)
       if (!parent) return null
       const siblings = g.edges.filter((e) => e.from === parentId).length
-      const child: GraphNode = {
-        ...make(parent),
-        id: `${parentId}-${Date.now().toString(36)}`,
-        clusterId: parent.clusterId,
+      const c = content(parent)
+      const child = {
+        id: newId(),
+        title: c.title,
         x: clamp(parent.x + 265, 40, 2920),
         y: clamp(parent.y - 60 + (siblings % 4) * 120, 40, 2060),
-        comments: [],
       }
-      const edge: GraphEdge = { id: `e-${child.id}`, from: parentId, to: child.id, label }
-      setGraph((cur) => ({
-        ...cur,
-        nodes: [...cur.nodes, child],
-        edges: [...cur.edges, edge],
-        clusters: fitClusterToNode(cur.clusters, child),
-      }))
+      const ops: Op[] = [
+        {
+          op: 'add_node', id: child.id, clusterId: parent.clusterId || null, kind: 'concept', title: c.title, x: child.x, y: child.y,
+          data: { type: c.type, takeaway: c.takeaway, content: c.content },
+        },
+        { op: 'add_edge', id: newId(), from: parentId, to: child.id, ...edgeLabelFor(label) },
+      ]
+      const box = g.clusters.find((cl) => cl.id === parent.clusterId)
+      if (box) {
+        const grown = fitClusterToNode([box], { ...parent, ...child })[0]
+        if (grown.x !== box.x || grown.y !== box.y || grown.w !== box.w || grown.h !== box.h) {
+          ops.push({ op: 'update_cluster', id: box.id, patch: { x: grown.x, y: grown.y, w: grown.w, h: grown.h } })
+        }
+      }
+      const r = store.commit(ops)
+      if (!r.ok) {
+        showToast(`Couldn't add it: ${r.errors[0]?.message}`)
+        return null
+      }
+      progressStore.set(child.id, 'learning')
       return child
     },
-    [],
+    [store, progressStore, showToast],
   )
 
   const spawnChild = useCallback(
@@ -212,7 +255,6 @@ export default function App() {
           return {
             title: `${meta.title}: ${subject}`,
             type: meta.type,
-            status: 'learning',
             takeaway: `${meta.title} for ${subject}.`,
             content: `Placeholder answer for ${subject}. Connect a model to generate this from the subgraph context of "${p.title}" (the node, its direct neighbours, and its cluster).`,
           }
@@ -231,7 +273,7 @@ export default function App() {
     (item: SubCanvasItem) => {
       const child = addChildNode(
         item.sourceNodeId,
-        () => ({ title: item.title, type: 'Material', status: 'learning', takeaway: item.desc, content: `${item.badge}. ${item.desc}` }),
+        () => ({ title: item.title, type: 'Material', takeaway: item.desc, content: `${item.badge}. ${item.desc}` }),
         'material of',
       )
       setSub(null)
@@ -284,7 +326,7 @@ export default function App() {
   )
 
   // ---- radial wheel ----
-  const wheelTargetForNode = (n: GraphNode): WheelTarget => {
+  const wheelTargetForNode = (n: ViewNode): WheelTarget => {
     const c = live.current.graph.clusters.find((cl) => cl.id === n.clusterId)!
     return { scope: 'node', id: n.id, label: n.title, sublabel: n.type, theme: c.theme }
   }
@@ -333,8 +375,8 @@ export default function App() {
   // ---- guided path (spec 5.1) ----
   const continueLearning = () => {
     const g = graph
-    const st = (n: GraphNode) => effectiveStatus(n)
-    const prereqsMet = (n: GraphNode) =>
+    const st = (n: ViewNode) => effectiveStatus(n)
+    const prereqsMet = (n: ViewNode) =>
       g.edges
         .filter((e) => e.to === n.id && e.label === 'prerequisite of')
         .every((e) => {
@@ -357,7 +399,7 @@ export default function App() {
   const nodeById = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph.nodes])
 
   const coverage = useMemo(() => {
-    const pct = (nodes: GraphNode[]) =>
+    const pct = (nodes: ViewNode[]) =>
       nodes.length ? Math.round((nodes.filter((n) => effectiveStatus(n) === 'mastered').length / nodes.length) * 100) : 0
     return {
       total: pct(graph.nodes),
@@ -564,12 +606,7 @@ export default function App() {
             onSetStatus={(s) => setNodeStatus(briefNode.id, s)}
             onSpawn={(kind, snippet) => spawnChild(briefNode.id, kind, snippet)}
             onAddComment={(text) =>
-              setGraph((g) => ({
-                ...g,
-                nodes: g.nodes.map((n) =>
-                  n.id === briefNode.id ? { ...n, comments: [...n.comments, { author: 'You', text }] } : n,
-                ),
-              }))
+              setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { author: 'You', text }] }))
             }
             onFocusNode={(id) => {
               const n = nodeById.get(id)
@@ -596,4 +633,68 @@ export default function App() {
       {toast && <div className="toast panel">{toast}</div>}
     </div>
   )
+}
+
+interface BoardViewProps {
+  boardId: string
+  /** A full KanvasApi works; the canvas only uses api.boards. */
+  api: BoardApi
+}
+
+/**
+ * The canvas for one board (seam with the app shell: rendered at /board/:id).
+ * Loads the board, keeps it in a BoardStore, and saves every edit as an op batch.
+ */
+export function BoardView({ boardId, api }: BoardViewProps) {
+  const [state, setState] = useState<
+    { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; store: BoardStore; progress: ProgressStore }
+  >({ status: 'loading' })
+
+  useEffect(() => {
+    let cancelled = false
+    let store: BoardStore | undefined
+    setState({ status: 'loading' })
+    loadBoardStore(api, boardId)
+      .then(({ store: s, progress }) => {
+        store = s
+        if (cancelled) return s.dispose()
+        setActiveBoardStore(s)
+        setState({ status: 'ready', store: s, progress: createProgressStore(api, boardId, progress) })
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) setState({ status: 'error', message: err instanceof Error ? err.message : (err as { message?: string })?.message ?? 'Could not load the board' })
+      })
+    return () => {
+      cancelled = true
+      if (store) {
+        setActiveBoardStore(null)
+        store.dispose()
+      }
+    }
+  }, [api, boardId])
+
+  if (state.status === 'loading') return <div className="board-status">Loading board…</div>
+  if (state.status === 'error') return <div className="board-status">Couldn't open this board: {state.message}</div>
+  return (
+    <BoardCanvas
+      key={boardId}
+      store={state.store}
+      progressStore={state.progress}
+      team={boardId === DEMO_BOARD_ID ? demoTeamProgress : {}}
+      initialComments={boardId === DEMO_BOARD_ID ? demoComments : {}}
+    />
+  )
+}
+
+export const DEMO_BOARD_ID = 'demo'
+
+let demoApi: BoardApi | undefined
+/** In-memory demo board, used when the canvas runs without the app shell. */
+export function getDemoBoardApi(): BoardApi {
+  return (demoApi ??= createLocalBoardApi({ [DEMO_BOARD_ID]: { snapshot: demoBoard, progress: demoProgress } }))
+}
+
+/** Standalone canvas on the demo board (what main.tsx renders until the app shell swaps in BoardView). */
+export default function App() {
+  return <BoardView boardId={DEMO_BOARD_ID} api={getDemoBoardApi()} />
 }
