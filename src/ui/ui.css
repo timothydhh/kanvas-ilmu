@@ -1,0 +1,20 @@
+.ui-dialog {
+  width: min(440px, calc(100vw - 32px)); padding: 0; border-radius: var(--radius);
+  border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); box-shadow: var(--shadow);
+}
+.ui-dialog::backdrop { background: rgba(2, 6, 23, 0.6); }
+.ui-dialog-body { padding: 20px 22px 22px; }
+.ui-dialog header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.ui-dialog h2 { margin: 0; font-size: 17px; }
+.ui-icon-btn { width: 28px; height: 28px; border-radius: 8px; border: 1px solid var(--border); background: transparent; cursor: pointer; font-size: 18px; line-height: 1; color: var(--muted); }
+.ui-field { display: block; margin-bottom: 14px; }
+.ui-field > span { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.ui-field input, .ui-field select {
+  width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--border-strong);
+  background: var(--bg-2); color: var(--text); font: inherit;
+}
+.ui-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
+.ui-btn { padding: 8px 14px; border-radius: 10px; cursor: pointer; border: 1px solid var(--border-strong); background: var(--surface-2); font-weight: 600; }
+.ui-btn.primary { background: var(--indigo); border-color: transparent; color: #0a0f1e; }
+.ui-btn:disabled { opacity: 0.55; cursor: default; }
+.ui-dialog :focus-visible, .ui-btn:focus-visible, .ui-icon-btn:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }

@@ -1,0 +1,284 @@
+import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import { useT } from '../i18n/useT'
+import type { StringKey } from '../i18n'
+import { useAuth } from '../auth/AuthProvider'
+import type { Folder, KanvasApi, Project, Workspace } from '../shared/api'
+import type { Id } from '../shared/types'
+import { can } from '../settings/permissions'
+import { ProjectSettingsDialog } from '../settings/ProjectSettingsDialog'
+import { ShareDialog } from '../settings/ShareDialog'
+import { apiErrorKey } from '../ui/apiErrorKey'
+import { NameDialog, NewProjectDialog } from './dialogs'
+import { buildFolderTree, dropZone, folderPath, planFolderDrop, type DropZone, type FolderNode } from './model'
+import { ProjectCard, type CardAction } from './ProjectCard'
+import './dashboard.css'
+
+type View = { kind: 'folder'; id: Id | null } | { kind: 'archive' } | { kind: 'trash' } | { kind: 'shared' }
+type Drag = { type: 'folder' | 'project'; id: Id } | null
+type DialogState =
+  | { kind: 'newProject' }
+  | { kind: 'newFolder' }
+  | { kind: 'rename'; folder: Folder }
+  | { kind: 'settings'; project: Project }
+  | { kind: 'share'; project: Project }
+  | null
+
+export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (boardId: Id) => void }) {
+  const t = useT()
+  const { session, signOut, busy } = useAuth()
+  const [workspace, setWorkspace] = useState<Workspace | null>(null)
+  const [view, setView] = useState<View>({ kind: 'folder', id: null })
+  const [folders, setFolders] = useState<Folder[]>([])
+  const [projects, setProjects] = useState<Project[]>([])
+  const [shared, setShared] = useState<Project[]>([])
+  const [extra, setExtra] = useState<{ folders: Folder[]; projects: Project[] }>({ folders: [], projects: [] })
+  const [loaded, setLoaded] = useState(false)
+  const [error, setError] = useState<StringKey | null>(null)
+  const [dialog, setDialog] = useState<DialogState>(null)
+  const [hint, setHint] = useState<{ id: Id | 'root'; zone: DropZone } | null>(null)
+  const drag = useRef<Drag>(null)
+
+  const viewKey = view.kind === 'folder' ? 'folder' : view.kind
+  const load = useCallback(async () => {
+    try {
+      const all = await api.workspaces.list()
+      const ws = workspace ?? all.find((w) => w.role === 'owner') ?? null
+      if (!ws) return
+      setWorkspace(ws)
+      const include = viewKey === 'archive' ? 'archived' : viewKey === 'trash' ? 'trashed' : undefined
+      const [fs, ps, xf, xp, sh] = await Promise.all([
+        api.folders.list(ws.id),
+        api.projects.list(ws.id),
+        include ? api.folders.list(ws.id, include) : [],
+        include ? api.projects.list(ws.id, { include }) : [],
+        Promise.all(all.filter((w) => w.id !== ws.id).map((w) => api.projects.list(w.id))).then((l) => l.flat()),
+      ])
+      setShared(sh)
+      setFolders(fs)
+      setProjects(ps)
+      setExtra({ folders: xf, projects: xp })
+      setLoaded(true)
+    } catch (e) {
+      setError(apiErrorKey(e))
+      setLoaded(true)
+    }
+  }, [api, workspace, viewKey])
+  useEffect(() => { void load() }, [load])
+
+  /** Run a change, report failures, and refresh. */
+  const act = async (fn: () => Promise<unknown>) => {
+    setError(null)
+    try { await fn() } catch (e) { setError(apiErrorKey(e)) }
+    await load()
+  }
+
+  const currentId = view.kind === 'folder' ? view.id : null
+  const path = folderPath(folders, currentId)
+  const tree = buildFolderTree(folders)
+  const subfolders = folders.filter((f) => f.parentId === currentId).sort((a, b) => a.order - b.order)
+  const here = projects.filter((p) => p.folderId === currentId)
+  const countIn = (id: Id) => projects.filter((p) => p.folderId === id).length + folders.filter((f) => f.parentId === id).length
+
+  // ---- drag and drop
+  const startDrag = (type: 'folder' | 'project', id: Id) => () => { drag.current = { type, id } }
+  const endDrag = () => { drag.current = null; setHint(null) }
+
+  const dropOnFolder = (targetId: Id | null, zone: DropZone) => {
+    const d = drag.current
+    endDrag()
+    if (!d) return
+    if (d.type === 'project') {
+      void act(() => api.projects.update(d.id, { folderId: targetId }))
+    } else if (targetId === null) {
+      const top = folders.filter((f) => f.parentId === null && f.id !== d.id)
+      void act(() => api.folders.update(d.id, { parentId: null, order: Math.max(-1, ...top.map((f) => f.order)) + 1 }))
+    } else {
+      const plan = planFolderDrop(folders, d.id, targetId, zone)
+      if (plan?.length) void act(async () => { for (const u of plan) await api.folders.update(u.id, { parentId: u.parentId, order: u.order }) })
+    }
+  }
+  const over = (id: Id | 'root', allowZones: boolean) => (e: DragEvent<HTMLElement>) => {
+    if (!drag.current) return
+    e.preventDefault()
+    const r = e.currentTarget.getBoundingClientRect()
+    const zone: DropZone = allowZones && drag.current.type === 'folder' ? dropZone(e.clientY - r.top, r.height) : 'inside'
+    setHint((h) => (h?.id === id && h.zone === zone ? h : { id, zone }))
+  }
+
+  // ---- rows
+  const renderNode = (n: FolderNode) => (
+    <li key={n.folder.id}>
+      <div
+        className={`nav-row${view.kind === 'folder' && view.id === n.folder.id ? ' active' : ''}${hint?.id === n.folder.id ? ` drop-${hint.zone}` : ''}`}
+        style={{ paddingLeft: 10 + n.depth * 14 }}
+        draggable
+        onDragStart={startDrag('folder', n.folder.id)}
+        onDragEnd={endDrag}
+        onDragOver={over(n.folder.id, true)}
+        onDragLeave={() => setHint(null)}
+        onDrop={(e) => { e.preventDefault(); dropOnFolder(n.folder.id, hint?.id === n.folder.id ? hint.zone : 'inside') }}
+      >
+        <button type="button" onClick={() => setView({ kind: 'folder', id: n.folder.id })}>📁 {n.folder.name}</button>
+      </div>
+      {n.children.length > 0 && <ul>{n.children.map(renderNode)}</ul>}
+    </li>
+  )
+
+  const projectActions = (p: Project): CardAction[] => {
+    const out: CardAction[] = []
+    if (view.kind === 'folder' || view.kind === 'shared') {
+      if (can(p.role, 'edit')) out.push({ label: p.pinned ? t('dashboard.project.unpin') : t('dashboard.project.pin'), run: () => void act(() => api.projects.update(p.id, { pinned: !p.pinned })) })
+      out.push({ label: t('dashboard.project.settings'), run: () => setDialog({ kind: 'settings', project: p }) })
+      out.push({ label: t('dashboard.project.share'), run: () => setDialog({ kind: 'share', project: p }) })
+      if (can(p.role, 'manage')) {
+        out.push({ label: t('dashboard.project.archive'), run: () => void act(() => api.projects.archive(p.id)) })
+        out.push({ label: t('dashboard.project.trash'), run: () => void act(() => api.projects.trash(p.id)) })
+      }
+    } else if (can(p.role, 'manage')) {
+      out.push({ label: t('common.restore'), run: () => void act(() => api.projects.restore(p.id)) })
+    }
+    return out
+  }
+
+  const shownProjects = view.kind === 'folder' ? here : view.kind === 'shared' ? shared : extra.projects
+  const shownFolders = view.kind === 'folder' ? subfolders : view.kind === 'shared' ? [] : extra.folders
+  const empty = loaded && !shownProjects.length && !shownFolders.length
+
+  return (
+    <div className="dash">
+      <aside className="dash-side">
+        <div className="brand">Kanvas Ilmu</div>
+        <nav aria-label={t('dashboard.nav.label')}>
+          <div
+            className={`nav-row${view.kind === 'folder' && view.id === null ? ' active' : ''}${hint?.id === 'root' ? ' drop-inside' : ''}`}
+            onDragOver={over('root', false)}
+            onDragLeave={() => setHint(null)}
+            onDrop={(e) => { e.preventDefault(); dropOnFolder(null, 'inside') }}
+          >
+            <button type="button" onClick={() => setView({ kind: 'folder', id: null })}>🗂 {t('dashboard.nav.all')}</button>
+          </div>
+          <ul>{tree.map(renderNode)}</ul>
+          <div className="nav-sep" />
+          {shared.length > 0 && (
+            <div className={`nav-row${view.kind === 'shared' ? ' active' : ''}`}><button type="button" onClick={() => setView({ kind: 'shared' })}>👥 {t('dashboard.nav.shared')}</button></div>
+          )}
+          <div className={`nav-row${view.kind === 'archive' ? ' active' : ''}`}><button type="button" onClick={() => setView({ kind: 'archive' })}>🗄 {t('dashboard.nav.archive')}</button></div>
+          <div className={`nav-row${view.kind === 'trash' ? ' active' : ''}`}><button type="button" onClick={() => setView({ kind: 'trash' })}>🗑 {t('dashboard.nav.trash')}</button></div>
+        </nav>
+        <p className="nav-hint">{t('dashboard.folder.dropHint')}</p>
+        <div className="side-foot">
+          <span>{session?.user.email}</span>
+          <button type="button" className="ui-btn" disabled={busy} onClick={() => void signOut()}>{t('auth.signOut')}</button>
+        </div>
+      </aside>
+
+      <main className="dash-main">
+        <header className="dash-head">
+          <div>
+            <h1>
+              {view.kind === 'archive' ? t('dashboard.nav.archive') : view.kind === 'trash' ? t('dashboard.nav.trash') : view.kind === 'shared' ? t('dashboard.nav.shared') : path.length ? path[path.length - 1].name : t('dashboard.title')}
+            </h1>
+            {view.kind === 'folder' && path.length > 0 && (
+              <nav className="crumbs" aria-label={t('dashboard.breadcrumb.label')}>
+                <button type="button" onClick={() => setView({ kind: 'folder', id: null })}>{t('dashboard.nav.all')}</button>
+                {path.slice(0, -1).map((f) => (
+                  <span key={f.id}> / <button type="button" onClick={() => setView({ kind: 'folder', id: f.id })}>{f.name}</button></span>
+                ))}
+              </nav>
+            )}
+            {loaded && <p className="count">{t('dashboard.projectCount', { count: shownProjects.length })}</p>}
+          </div>
+          {view.kind === 'folder' && (
+            <div className="head-actions">
+              {currentId && (
+                <>
+                  <button type="button" className="ui-btn" onClick={() => setDialog({ kind: 'rename', folder: path[path.length - 1] })}>{t('dashboard.folder.rename')}</button>
+                  <button type="button" className="ui-btn" onClick={() => void act(async () => { await api.folders.archive(currentId); setView({ kind: 'folder', id: path[path.length - 1].parentId }) })}>{t('dashboard.folder.archive')}</button>
+                  <button type="button" className="ui-btn" onClick={() => void act(async () => { await api.folders.trash(currentId); setView({ kind: 'folder', id: path[path.length - 1].parentId }) })}>{t('dashboard.folder.trash')}</button>
+                </>
+              )}
+              <button type="button" className="ui-btn" onClick={() => setDialog({ kind: 'newFolder' })}>{t('dashboard.newFolder')}</button>
+              <button type="button" className="ui-btn primary" onClick={() => setDialog({ kind: 'newProject' })}>{t('dashboard.newProject')}</button>
+            </div>
+          )}
+        </header>
+
+        {error && (
+          <div className="banner" role="alert">
+            <span>{t(error)}</span>
+            <button type="button" className="ui-icon-btn" aria-label={t('common.dismiss')} onClick={() => setError(null)}>×</button>
+          </div>
+        )}
+
+        {empty && <p className="empty">{t(view.kind === 'archive' ? 'dashboard.empty.archive' : view.kind === 'trash' ? 'dashboard.empty.trash' : view.kind === 'shared' ? 'dashboard.empty.shared' : 'dashboard.empty')}</p>}
+
+        <div className="grid">
+          {shownFolders.map((f) => (
+            <div
+              key={f.id}
+              className={`folder-tile${hint?.id === f.id ? ' drop-inside' : ''}`}
+              onDragOver={view.kind === 'folder' ? over(f.id, false) : undefined}
+              onDragLeave={() => setHint(null)}
+              onDrop={(e) => { e.preventDefault(); dropOnFolder(f.id, 'inside') }}
+            >
+              <button type="button" onClick={() => view.kind === 'folder' && setView({ kind: 'folder', id: f.id })}>
+                <span>📁 {f.name}</span>
+                <small>{t('dashboard.folder.itemCount', { count: countIn(f.id) })}</small>
+              </button>
+              {view.kind !== 'folder' && <button type="button" className="ui-btn" onClick={() => void act(() => api.folders.restore(f.id))}>{t('common.restore')}</button>}
+            </div>
+          ))}
+          {shownProjects.map((p) => (
+            <ProjectCard
+              key={p.id}
+              api={api}
+              project={p}
+              draggable={view.kind === 'folder' && can(p.role, 'edit')}
+              actions={projectActions(p)}
+              onOpen={onOpenBoard}
+              onDragStart={startDrag('project', p.id)}
+              onDragEnd={endDrag}
+            />
+          ))}
+        </div>
+      </main>
+
+      {dialog?.kind === 'newProject' && workspace && (
+        <NewProjectDialog
+          onClose={() => setDialog(null)}
+          onSubmit={(input) => {
+            setDialog(null)
+            void act(async () => {
+              const p = await api.projects.create({ workspaceId: workspace.id, folderId: currentId, ...input })
+              const [b] = await api.boards.list(p.id)
+              if (b) onOpenBoard(b.id)
+            })
+          }}
+        />
+      )}
+      {dialog?.kind === 'newFolder' && workspace && (
+        <NameDialog
+          title={t('dashboard.dialog.newFolder')}
+          submitLabel={t('common.create')}
+          onClose={() => setDialog(null)}
+          onSubmit={(name) => { setDialog(null); void act(() => api.folders.create({ workspaceId: workspace.id, parentId: currentId, name })) }}
+        />
+      )}
+      {dialog?.kind === 'settings' && (
+        <ProjectSettingsDialog api={api} project={dialog.project} onClose={() => setDialog(null)} onSaved={() => void load()} />
+      )}
+      {dialog?.kind === 'share' && (
+        <ShareDialog api={api} project={dialog.project} onClose={() => setDialog(null)} onChanged={() => void load()} />
+      )}
+      {dialog?.kind === 'rename' && (
+        <NameDialog
+          title={t('dashboard.dialog.renameFolder')}
+          initial={dialog.folder.name}
+          submitLabel={t('common.rename')}
+          onClose={() => setDialog(null)}
+          onSubmit={(name) => { const id = dialog.folder.id; setDialog(null); void act(() => api.folders.update(id, { name })) }}
+        />
+      )}
+    </div>
+  )
+}
