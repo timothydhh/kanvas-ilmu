@@ -1,0 +1,279 @@
+/**
+ * C-2 API client interface (shared contract).
+ *
+ * Author: Track B (Backend & AI). Reviewer: Track A (Canvas & UX).
+ *
+ * Every backend call the app makes goes through `KanvasApi`. There are two
+ * implementations:
+ *   - mock (Track A): in-memory + localStorage, selected with VITE_API=mock
+ *   - real (Track B): Supabase Auth + the Kanvas server
+ * Components never call Supabase, providers, or fetch() directly.
+ *
+ * Errors: every method rejects with an `ApiError` (see `isApiError`).
+ */
+
+import type { AiJobOutcome, AiJobRequest, AiStreamEvent } from './ai'
+import type { BatchError, OpBatch } from './ops'
+import type { BoardSnapshot, Id, IsoDate, MasteryStatus } from './types'
+
+// ---------------------------------------------------------------- errors
+
+export type ApiErrorCode =
+  | 'unauthorized' // not logged in or session expired
+  | 'forbidden' // logged in, but role doesn't allow it
+  | 'not_found'
+  | 'invalid_input' // request failed schema validation
+  | 'invalid_batch' // op batch failed validateBatch; see batchErrors
+  | 'conflict'
+  | 'rate_limited'
+  | 'quota_exceeded' // AI quota used up
+  | 'offline'
+  | 'internal'
+
+export interface ApiError {
+  kind: 'api_error'
+  code: ApiErrorCode
+  message: string
+  /** Present when code is 'invalid_batch'. */
+  batchErrors?: BatchError[]
+  /** Safe to retry the same call. */
+  retryable: boolean
+}
+
+export function isApiError(e: unknown): e is ApiError {
+  return typeof e === 'object' && e !== null && (e as { kind?: unknown }).kind === 'api_error'
+}
+
+// ---------------------------------------------------------------- entities
+
+export type Role = 'owner' | 'editor' | 'commenter' | 'viewer'
+
+export interface User {
+  id: Id
+  email: string
+  name: string
+  avatarUrl?: string
+}
+
+export interface Session {
+  user: User
+  expiresAt: IsoDate
+}
+
+export interface Workspace {
+  id: Id
+  name: string
+  role: Role
+}
+
+export interface Folder {
+  id: Id
+  workspaceId: Id
+  /** null = top level. */
+  parentId: Id | null
+  name: string
+  /** Sort key within the parent. */
+  order: number
+  archivedAt?: IsoDate
+  trashedAt?: IsoDate
+}
+
+export type ProjectType = 'study' | 'project'
+
+export interface MemberPreview {
+  userId: Id
+  name: string
+  avatarUrl?: string
+}
+
+export interface Project {
+  id: Id
+  workspaceId: Id
+  folderId: Id | null
+  name: string
+  type: ProjectType
+  /** Study projects. */
+  examDate?: IsoDate
+  /** Work projects. */
+  deadline?: IsoDate
+  pinned: boolean
+  /** 0–1. Coverage for study projects, task completion for work projects. */
+  progress: number
+  thumbnailUrl?: string
+  members: MemberPreview[]
+  /** Caller's role in this project. */
+  role: Role
+  updatedAt: IsoDate
+  archivedAt?: IsoDate
+  trashedAt?: IsoDate
+}
+
+export interface Board {
+  id: Id
+  projectId: Id
+  name: string
+  /** Increments with every applied batch. */
+  version: number
+  updatedAt: IsoDate
+}
+
+export interface BoardWithContent extends Board {
+  snapshot: BoardSnapshot
+  /** Caller's private mastery for nodes on this board. */
+  progress: Record<Id, MasteryStatus>
+}
+
+export interface Member {
+  userId: Id
+  email: string
+  name: string
+  avatarUrl?: string
+  role: Role
+  /** Invited but hasn't joined yet. */
+  pending: boolean
+}
+
+export interface InviteLink {
+  url: string
+  role: Role
+  expiresAt?: IsoDate
+}
+
+export type FileStatus = 'uploading' | 'processing' | 'ready' | 'failed'
+
+export interface FileRef {
+  id: Id
+  projectId: Id
+  name: string
+  mimeType: string
+  sizeBytes: number
+  pageCount?: number
+  status: FileStatus
+  url: string
+}
+
+/** Drives the save indicator (PRD F5). */
+export type SaveStatus = 'saved' | 'saving' | 'offline' | 'error'
+
+export type Unsubscribe = () => void
+
+// ---------------------------------------------------------------- inputs
+
+export interface ProjectQuery {
+  folderId?: Id | null
+  pinned?: boolean
+  include?: 'active' | 'archived' | 'trashed'
+  /** Most recently updated first. */
+  limit?: number
+}
+
+export interface CreateProjectInput {
+  workspaceId: Id
+  folderId: Id | null
+  name: string
+  type: ProjectType
+  examDate?: IsoDate
+  deadline?: IsoDate
+}
+
+export type UpdateProjectInput = Partial<Pick<Project, 'name' | 'folderId' | 'examDate' | 'deadline' | 'pinned'>>
+
+export interface CreateFolderInput {
+  workspaceId: Id
+  parentId: Id | null
+  name: string
+}
+
+export type UpdateFolderInput = Partial<Pick<Folder, 'name' | 'parentId' | 'order'>>
+
+export interface SubmitOpsResult {
+  /** Board version after this batch. */
+  version: number
+  /** True when the batch id had already been applied (re-send). */
+  duplicate: boolean
+}
+
+// ---------------------------------------------------------------- the API
+
+export interface KanvasApi {
+  auth: {
+    getSession(): Promise<Session | null>
+    /** Sends a magic link. Resolves once the email is sent. */
+    signInWithEmail(email: string): Promise<void>
+    /** Redirects to Google; the session arrives via onSessionChange. */
+    signInWithGoogle(): Promise<void>
+    signOut(): Promise<void>
+    onSessionChange(cb: (session: Session | null) => void): Unsubscribe
+  }
+
+  workspaces: {
+    list(): Promise<Workspace[]>
+  }
+
+  folders: {
+    list(workspaceId: Id, include?: 'active' | 'archived' | 'trashed'): Promise<Folder[]>
+    create(input: CreateFolderInput): Promise<Folder>
+    /** Rename, move (parentId) or reorder (order). */
+    update(id: Id, patch: UpdateFolderInput): Promise<Folder>
+    archive(id: Id): Promise<void>
+    /** Restorable for 30 days. */
+    trash(id: Id): Promise<void>
+    restore(id: Id): Promise<void>
+  }
+
+  projects: {
+    list(workspaceId: Id, query?: ProjectQuery): Promise<Project[]>
+    get(id: Id): Promise<Project>
+    /** Also creates the project's first board. */
+    create(input: CreateProjectInput): Promise<Project>
+    update(id: Id, patch: UpdateProjectInput): Promise<Project>
+    archive(id: Id): Promise<void>
+    trash(id: Id): Promise<void>
+    restore(id: Id): Promise<void>
+  }
+
+  boards: {
+    list(projectId: Id): Promise<Board[]>
+    get(boardId: Id): Promise<BoardWithContent>
+    create(projectId: Id, name: string): Promise<Board>
+    rename(boardId: Id, name: string): Promise<Board>
+    /**
+     * Persist one batch (state 'applied'). Idempotent by batchId.
+     * Rejects with 'invalid_batch' if validation fails, 'forbidden' for viewers/commenters.
+     */
+    submitOps(batch: OpBatch): Promise<SubmitOpsResult>
+    /** Private mastery; never visible to other members. */
+    setProgress(boardId: Id, nodeId: Id, status: MasteryStatus): Promise<void>
+  }
+
+  sharing: {
+    listMembers(projectId: Id): Promise<Member[]>
+    invite(projectId: Id, email: string, role: Exclude<Role, 'owner'>): Promise<Member>
+    createInviteLink(projectId: Id, role: Exclude<Role, 'owner'>): Promise<InviteLink>
+    acceptInvite(token: string): Promise<Project>
+    updateRole(projectId: Id, userId: Id, role: Role): Promise<Member>
+    removeMember(projectId: Id, userId: Id): Promise<void>
+  }
+
+  files: {
+    upload(projectId: Id, file: File, onProgress?: (fraction: number) => void): Promise<FileRef>
+    get(fileId: Id): Promise<FileRef>
+  }
+
+  ai: {
+    /**
+     * Start an AI job and stream its events (see ./ai.ts). Pass an AbortSignal to cancel.
+     * Ops arrive as a 'proposed' batch; nothing touches the board until the client
+     * submits the accepted ops through boards.submitOps with author { type: 'ai' }.
+     */
+    run(request: AiJobRequest, signal?: AbortSignal): AsyncIterable<AiStreamEvent>
+    /** Report what the user accepted. Feeds the acceptance-rate metric (PRD §12). */
+    reportOutcome(jobId: Id, outcome: AiJobOutcome): Promise<void>
+  }
+
+  /** Save state across all pending writes. */
+  status: {
+    get(): SaveStatus
+    subscribe(cb: (status: SaveStatus) => void): Unsubscribe
+  }
+}
