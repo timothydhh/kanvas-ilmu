@@ -67,10 +67,16 @@ function rank(haystack: string, words: string[]): number {
   return 1
 }
 
+const escapeRegExp = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+/**
+ * Where the first word matches, as an index into the ORIGINAL text. Matching case-insensitively on the original
+ * (not on a lowercased copy) keeps the index right for characters whose lowercase form has a different length,
+ * like Turkish İ, which lowercases to two code units.
+ */
 function span(text: string, words: string[]): { start: number; length: number } {
-  const h = norm(text)
-  const i = h.indexOf(words[0])
-  return i >= 0 ? { start: i, length: words[0].length } : { start: 0, length: 0 }
+  const m = new RegExp(escapeRegExp(words[0]), 'iu').exec(text)
+  return m ? { start: m.index, length: m[0].length } : { start: 0, length: 0 }
 }
 
 /** A short window of `text` around the match, with an ellipsis where it was cut. */

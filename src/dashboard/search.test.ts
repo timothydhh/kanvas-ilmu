@@ -51,6 +51,16 @@ describe('search', () => {
   })
 })
 
+describe('highlight offsets', () => {
+  it('points at the match in the original text even where lowercasing changes the length (İ)', () => {
+    expect('İ'.toLocaleLowerCase().length).toBeGreaterThan(1) // the premise: a lowercased copy would shift the offsets
+    const d = buildDocs([{ id: 'p', name: 'P' }], [{ projectId: 'p', projectName: 'P', boardId: 'b', snapshot: { clusters: [], edges: [], nodes: [{ id: 'n', clusterId: null, kind: 'note', title: 'Trip', takeaway: 'İstanbul İzmir notes', x: 0, y: 0 }] } }])
+    const [hit] = search(d, 'notes')
+    expect(hit.where).toBe('body') // matched in the takeaway, not the title
+    expect(hit.text.slice(hit.start, hit.start + hit.length)).toBe('notes')
+  })
+})
+
 describe('helpers', () => {
   it('splits the query into lowercase words', () => expect(tokens('  Foo  BAR ')).toEqual(['foo', 'bar']))
   it('cuts a long text around the match', () => {
