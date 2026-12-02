@@ -23,6 +23,8 @@ interface Options {
   initial?: { x: number; y: number; scale: number }
   /** Called while an item (node/card) is dragged. Deltas are in world units. */
   onItemDrag?: (id: string, dx: number, dy: number) => void
+  /** Called once when an item drag ends (pointer up or cancel). `moved` is false for a plain click. */
+  onItemDragEnd?: (id: string, moved: boolean) => void
   /** Return false to ignore Space-pan and wheel zoom (e.g. a modal is open). */
   enabled?: () => boolean
 }
@@ -226,7 +228,9 @@ export function useCanvasCamera(opts: Options = {}) {
     if (!d.active || e.pointerId !== d.pointerId) return
     d.active = false
     setDragging(false)
-    if (!d.itemId && d.moved) {
+    if (d.itemId) {
+      optsRef.current.onItemDragEnd?.(d.itemId, d.moved)
+    } else if (d.moved) {
       applyFling(camRef.current, d.vx, d.vy, performance.now() - d.lastMoveT)
     }
   }, [])
