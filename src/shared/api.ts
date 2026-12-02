@@ -238,8 +238,17 @@ export interface KanvasApi {
     create(projectId: Id, name: string): Promise<Board>
     rename(boardId: Id, name: string): Promise<Board>
     /**
-     * Persist one batch (state 'applied'). Idempotent by batchId.
-     * Rejects with 'invalid_batch' if validation fails, 'forbidden' for viewers/commenters.
+     * Persist one batch (state 'applied').
+     *
+     * - Idempotent by batchId: a re-send resolves with `duplicate: true`. Reusing a batchId
+     *   for different ops rejects with 'invalid_input'; always make a new id per batch.
+     * - Last write wins per op in phase 0: a batch made at an older `baseVersion` is applied
+     *   if it is still valid. If the result's `version !== batch.baseVersion + 1`, other
+     *   edits landed in between: refetch the board (boards.get) to see them.
+     * - Rejects with 'conflict' (retryable) when the batch only fails because the board moved
+     *   (missing ids, duplicate ids, a new cycle): refetch, rebase or drop the batch, retry.
+     * - Rejects with 'invalid_batch' (not retryable, see ApiError.batchErrors) when the batch
+     *   itself is wrong, and 'forbidden' for viewers and commenters.
      */
     submitOps(batch: OpBatch): Promise<SubmitOpsResult>
     /** Private mastery; never visible to other members. */
