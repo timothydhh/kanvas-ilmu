@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Folder, Project } from '../shared/api'
 import { sampleBoard } from '../shared/fixtures/sampleBoard'
 import { pinnedProjects, recentProjects, upcomingDates, buildFolderTree, folderOptions, dropZone, folderPath, initials, planFolderDrop, relativeTime, thumbnail } from './model'
@@ -99,17 +99,27 @@ describe('pinned and recent', () => {
 })
 
 describe('upcomingDates', () => {
-  const now = new Date(2026, 11, 2, 15, 30).getTime() // 2 Dec 2026, afternoon
-  const at = (y: number, m: number, d: number) => new Date(y, m, d, 9).toISOString()
+  const now = new Date(2026, 11, 2, 15, 30).getTime() // 2 Dec 2026, afternoon, local time
   it('counts calendar days, includes overdue, drops far dates, sorts', () => {
     const list = upcomingDates([
-      proj('far', { examDate: at(2027, 2, 1) }),
-      proj('soon', { examDate: at(2026, 11, 5) }),
-      proj('today', { type: 'project', deadline: at(2026, 11, 2) }),
-      proj('late', { type: 'project', deadline: at(2026, 11, 1) }),
+      proj('far', { examDate: '2027-03-01' }),
+      proj('soon', { examDate: '2026-12-05' }),
+      proj('today', { type: 'project', deadline: '2026-12-02' }),
+      proj('late', { type: 'project', deadline: '2026-12-01' }),
       proj('none'),
     ], now)
     expect(list.map((u) => [u.project.id, u.kind, u.days])).toEqual([['late', 'deadline', -1], ['today', 'deadline', 0], ['soon', 'exam', 3]])
   })
-  it('ignores bad dates', () => expect(upcomingDates([proj('x', { examDate: 'nope' })], now)).toEqual([]))
+  it('ignores bad dates and reads older timestamp data by its day', () => {
+    expect(upcomingDates([proj('x', { examDate: 'nope' })], now)).toEqual([])
+    expect(upcomingDates([proj('y', { examDate: '2026-12-05T00:00:00.000Z' })], now)[0].days).toBe(3)
+  })
+  // The same calendar day must mean the same number of days everywhere, in any time zone.
+  it.each(['UTC', 'Asia/Jakarta', 'America/New_York', 'Pacific/Kiritimati', 'Pacific/Pago_Pago'])('is the same in %s', (tz) => {
+    vi.stubEnv('TZ', tz)
+    const localNow = new Date(2026, 11, 8, 12).getTime() // 8 Dec, noon where the user is
+    expect(upcomingDates([proj('e', { examDate: '2026-12-10' })], localNow)[0].days).toBe(2)
+    expect(upcomingDates([proj('e', { examDate: '2026-12-08' })], new Date(2026, 11, 8, 23, 59).getTime())[0].days).toBe(0)
+    vi.unstubAllEnvs()
+  })
 })

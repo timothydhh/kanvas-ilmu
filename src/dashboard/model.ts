@@ -165,16 +165,27 @@ export interface Upcoming {
   days: number
 }
 
-const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+/** Whole days since 1970 for a `YYYY-MM-DD` calendar day. Pure arithmetic, so no time zone can shift it. */
+function dayNumber(year: number, month1: number, day: number): number {
+  return Math.round(Date.UTC(year, month1 - 1, day) / 86400000)
+}
+
+/** Exam dates and deadlines are calendar days; an older full timestamp is read by its first ten characters. */
+function parseCalendarDay(stored: string | undefined): number | null {
+  const m = stored ? /^(\d{4})-(\d{2})-(\d{2})/.exec(stored) : null
+  return m ? dayNumber(+m[1], +m[2], +m[3]) : null
+}
 
 /** Exam dates and deadlines that are overdue or within `horizonDays`, soonest first. */
 export function upcomingDates(projects: readonly Project[], now: number, horizonDays = 14): Upcoming[] {
-  const today = dayStart(new Date(now))
+  const d = new Date(now)
+  const today = dayNumber(d.getFullYear(), d.getMonth() + 1, d.getDate()) // today's date where the user is
   const out: Upcoming[] = []
   for (const project of projects) {
-    for (const [kind, iso] of [['exam', project.examDate], ['deadline', project.deadline]] as const) {
-      if (!iso || Number.isNaN(Date.parse(iso))) continue
-      const days = Math.round((dayStart(new Date(iso)) - today) / 86400000)
+    for (const [kind, stored] of [['exam', project.examDate], ['deadline', project.deadline]] as const) {
+      const day = parseCalendarDay(stored)
+      if (day === null) continue
+      const days = day - today
       if (days <= horizonDays) out.push({ project, kind, days })
     }
   }
