@@ -59,6 +59,27 @@ describe('review fixes (#54)', () => {
     expect((await call(BO, 'GET', `/projects/${p}`)).status).toBe(404)
   })
 
+  it('concurrent invites to one address make one invite; unverified users cannot accept email invites (review on #54)', async () => {
+    const ws = (await call<Workspace[]>(ANA, 'GET', '/workspaces')).body[0].id
+    const p = (await call<Project>(ANA, 'POST', '/projects', { workspaceId: ws, folderId: null, name: 'Race', type: 'study' })).body.id
+    const results = await Promise.all([1, 2, 3].map(() => call(ANA, 'POST', `/projects/${p}/invites`, { email: 'race@x.co', role: 'viewer' })))
+    expect(results.map((r) => r.status).sort()).toEqual([201, 409, 409])
+    expect((await t.sql.query(`select 1 from invites where project_id = $1 and email = 'race@x.co'`, [p])).rows.length).toBe(1)
+
+    const EVE = '00000000-0000-0000-0000-0000000000e1'
+    await t.addUser(EVE, 'eve@x.co')
+    USERS.push(EVE)
+    const token = 'unverified-token-0123456789'
+    await t.sql.query(
+      `insert into invites (project_id, email, role, token_hash, created_by) values ($1, 'eve@x.co', 'editor', public.invite_token_hash($2), $3)`,
+      [p, token, ANA],
+    )
+    await t.sql.query(`update auth.users set email_confirmed_at = null where id = $1`, [EVE])
+    expect((await call(EVE, 'POST', '/invites/accept', { token })).status).toBe(403)
+    await t.sql.query(`update auth.users set email_confirmed_at = now() where id = $1`, [EVE])
+    expect((await call(EVE, 'POST', '/invites/accept', { token })).status).toBe(200)
+  })
+
   it('a malformed pending id is 404, not 500', async () => {
     const ws = (await call<Workspace[]>(ANA, 'GET', '/workspaces')).body[0].id
     const p = (await call<Project>(ANA, 'POST', '/projects', { workspaceId: ws, folderId: null, name: 'Ids', type: 'study' })).body.id
