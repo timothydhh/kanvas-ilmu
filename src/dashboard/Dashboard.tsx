@@ -16,7 +16,7 @@ type DialogState = { kind: 'newProject' } | { kind: 'newFolder' } | { kind: 'ren
 
 export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (boardId: Id) => void }) {
   const t = useT()
-  const { session, signOut } = useAuth()
+  const { session, signOut, busy } = useAuth()
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
   const [view, setView] = useState<View>({ kind: 'folder', id: null })
   const [folders, setFolders] = useState<Folder[]>([])
@@ -145,7 +145,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
         <p className="nav-hint">{t('dashboard.folder.dropHint')}</p>
         <div className="side-foot">
           <span>{session?.user.email}</span>
-          <button type="button" className="ui-btn" onClick={() => void signOut()}>{t('auth.signOut')}</button>
+          <button type="button" className="ui-btn" disabled={busy} onClick={() => void signOut()}>{t('auth.signOut')}</button>
         </div>
       </aside>
 
