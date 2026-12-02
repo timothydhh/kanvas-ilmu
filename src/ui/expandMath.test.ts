@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cssTransform, expandedSize, flipTransform } from './expandMath'
+import { cssTransform, expandedSize, flipTransform, isEditableTarget } from './expandMath'
 
 describe('flipTransform', () => {
   it('maps the expanded rect back onto the origin rect', () => {
@@ -27,5 +27,20 @@ describe('expandedSize', () => {
     expect(expandedSize(1280, 800)).toEqual({ width: 960, height: 672 })
     expect(expandedSize(400, 600)).toEqual({ width: 368, height: 504 })
     expect(expandedSize(3000, 2000)).toEqual({ width: 960, height: 760 })
+  })
+})
+
+describe('isEditableTarget', () => {
+  it('is true where the user types', () => {
+    expect(isEditableTarget({ tagName: 'INPUT' })).toBe(true)
+    expect(isEditableTarget({ tagName: 'TEXTAREA' })).toBe(true)
+    expect(isEditableTarget({ tagName: 'SELECT' })).toBe(true)
+    expect(isEditableTarget({ tagName: 'DIV', isContentEditable: true })).toBe(true)
+  })
+  it('is false elsewhere, and for nothing', () => {
+    expect(isEditableTarget({ tagName: 'DIV', isContentEditable: false })).toBe(false)
+    expect(isEditableTarget({ tagName: 'BUTTON' })).toBe(false)
+    expect(isEditableTarget(null)).toBe(false)
+    expect(isEditableTarget(undefined)).toBe(false)
   })
 })

@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { useT } from '../i18n/useT'
-import { cssTransform, flipTransform, type Rect } from './expandMath'
+import { cssTransform, flipTransform, isEditableTarget, type Rect } from './expandMath'
 import './expand-card.css'
 
 const DURATION = 280
@@ -12,7 +12,7 @@ const prefersReducedMotion = () => typeof window !== 'undefined' && !!window.mat
  * so a caller can step through neighbours. It's a native modal <dialog>, so focus stays inside and the page
  * behind is inert. With reduced motion it appears and disappears without the animation.
  */
-export function ExpandCard({ from, label, children, onClose, onPrev, onNext }: {
+export function ExpandCard({ from, label, children, onClose, onPrev, onNext, returnFocus }: {
   /** Where to grow from: the element's `getBoundingClientRect()`. */
   from: Rect | null
   /** Accessible name of the card. */
@@ -21,10 +21,14 @@ export function ExpandCard({ from, label, children, onClose, onPrev, onNext }: {
   onClose: () => void
   onPrev?: () => void
   onNext?: () => void
+  /** Where focus goes when the card closes. Default: what had focus when it opened (which may be gone by then). */
+  returnFocus?: () => HTMLElement | null
 }) {
   const t = useT()
   const ref = useRef<HTMLDialogElement>(null)
   const closing = useRef(false)
+  /** What had focus when the card opened, so keyboard users land back there. */
+  const opener = useRef<HTMLElement | null>(null)
 
   const motion = useCallback((el: HTMLElement, forward: boolean) => {
     if (!from || prefersReducedMotion()) return null
@@ -43,6 +47,8 @@ export function ExpandCard({ from, label, children, onClose, onPrev, onNext }: {
   useLayoutEffect(() => {
     const el = ref.current
     if (!el) return
+    closing.current = false // a reopened card must be closable again
+    if (!opener.current) opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     if (!el.open) el.showModal()
     el.focus()
     motion(el, true)
@@ -52,14 +58,24 @@ export function ExpandCard({ from, label, children, onClose, onPrev, onNext }: {
     const el = ref.current
     if (!el || closing.current) return
     closing.current = true
+    const finish = () => {
+      el.close() // lets the browser restore focus as well
+      const back = returnFocus?.() ?? opener.current
+      opener.current = null
+      if (back?.isConnected) back.focus() // belt and braces: the opener may have re-rendered
+      onClose()
+    }
     const anim = motion(el, false)
-    if (anim) anim.finished.then(onClose, onClose)
-    else onClose()
-  }, [motion, onClose])
+    if (anim) anim.finished.then(finish, finish)
+    else finish()
+  }, [motion, onClose, returnFocus])
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === 'Escape') { e.preventDefault(); close(); return }
+    // Where the user is typing, Space and the arrows belong to the field (a node card will hold editable text).
+    if (isEditableTarget(e.target)) return
     if (e.key === ' ' && (e.target as HTMLElement).tagName === 'BUTTON') return // let a focused button use Space
-    if (e.key === ' ' || e.key === 'Escape') { e.preventDefault(); close() }
+    if (e.key === ' ') { e.preventDefault(); close() }
     else if (e.key === 'ArrowLeft' && onPrev) { e.preventDefault(); onPrev() }
     else if (e.key === 'ArrowRight' && onNext) { e.preventDefault(); onNext() }
   }

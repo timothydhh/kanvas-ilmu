@@ -307,6 +307,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
             from={preview.from}
             label={current.name}
             onClose={() => setPreview(null)}
+            returnFocus={() => document.querySelector<HTMLElement>(`[data-project-id="${CSS.escape(current.id)}"] .card-main`)}
             onPrev={i > 0 ? () => openPreview(shownProjects[i - 1]) : undefined}
             onNext={i < shownProjects.length - 1 ? () => openPreview(shownProjects[i + 1]) : undefined}
           >
