@@ -44,6 +44,28 @@ beforeAll(async () => {
   projectId = (await call<Project>(ANA, 'POST', '/projects', { workspaceId: ws, folderId: null, name: 'NLP', type: 'study' })).body.id
 })
 
+describe('review fixes (#54)', () => {
+  it('removing or demoting a member sticks: open links are revoked and existing roles never change on accept', async () => {
+    const ws = (await call<Workspace[]>(ANA, 'GET', '/workspaces')).body[0].id
+    const p = (await call<Project>(ANA, 'POST', '/projects', { workspaceId: ws, folderId: null, name: 'Fix', type: 'study' })).body.id
+    const link = (await call<InviteLink>(ANA, 'POST', `/projects/${p}/invite-links`, { role: 'editor' })).body
+    expect((await call<Project>(BO, 'POST', '/invites/accept', { token: tokenOf(link) })).body.role).toBe('editor')
+    await call(ANA, 'PATCH', `/projects/${p}/members/${BO}`, { role: 'viewer' })
+    expect((await call(BO, 'POST', '/invites/accept', { token: tokenOf(link) })).status).toBe(404) // link revoked
+    const link2 = (await call<InviteLink>(ANA, 'POST', `/projects/${p}/invite-links`, { role: 'editor' })).body
+    expect((await call<Project>(BO, 'POST', '/invites/accept', { token: tokenOf(link2) })).body.role).toBe('viewer') // role kept
+    await call(ANA, 'DELETE', `/projects/${p}/members/${BO}`)
+    expect((await call(BO, 'POST', '/invites/accept', { token: tokenOf(link2) })).status).toBe(404)
+    expect((await call(BO, 'GET', `/projects/${p}`)).status).toBe(404)
+  })
+
+  it('a malformed pending id is 404, not 500', async () => {
+    const ws = (await call<Workspace[]>(ANA, 'GET', '/workspaces')).body[0].id
+    const p = (await call<Project>(ANA, 'POST', '/projects', { workspaceId: ws, folderId: null, name: 'Ids', type: 'study' })).body.id
+    expect((await call(ANA, 'DELETE', `/projects/${p}/members/invite_${'a'.repeat(36)}`)).status).toBe(404)
+  })
+})
+
 describe('sharing', () => {
   it('owner invites by email: shown as pending, duplicates rejected, only owners may invite', async () => {
     const r = await call<Member>(ANA, 'POST', `/projects/${projectId}/invites`, { email: ' Bo@X.co ', role: 'editor' })
