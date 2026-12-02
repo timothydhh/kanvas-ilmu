@@ -21,9 +21,12 @@ export const en = {
   'auth.email.placeholder': 'you@example.com',
   'auth.email.submit': 'Continue with email',
   'auth.email.invalid': 'Enter a valid email address.',
+  'auth.email.sending': 'Sending…',
+  'auth.checkEmail': 'Check {email} for your sign-in link.',
   'auth.google': 'Continue with Google',
   'auth.or': 'or',
   'auth.signOut': 'Sign out',
+  'auth.error.unauthorized': 'That sign-in did not work. Please try again.',
   'auth.signedInAs': 'Signed in as {email}',
 
   'save.saved': 'Saved',

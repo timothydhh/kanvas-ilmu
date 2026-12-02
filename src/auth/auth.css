@@ -1,0 +1,41 @@
+.login { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px; overflow: auto; }
+.login-card {
+  width: min(400px, 100%);
+  padding: 32px 28px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(12px);
+}
+.login-card h1 { margin: 0 0 6px; font-size: 22px; }
+.login-sub { margin: 0 0 22px; color: var(--muted); font-size: 14px; }
+.login-card label { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.login-card input {
+  width: 100%; padding: 10px 12px; margin-bottom: 12px;
+  border-radius: 10px; border: 1px solid var(--border-strong);
+  background: var(--surface); color: var(--text); font: inherit;
+}
+.login-card input:focus-visible, .login-btn:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }
+.login-card input[aria-invalid='true'] { border-color: var(--rose); }
+.login-btn {
+  width: 100%; padding: 10px 14px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--border-strong); background: var(--surface-2); font-weight: 600;
+}
+.login-btn:disabled { opacity: 0.55; cursor: default; }
+.login-primary { background: var(--indigo); border-color: transparent; color: #0a0f1e; }
+.login-or { display: flex; align-items: center; gap: 12px; margin: 18px 0; color: var(--muted); font-size: 12px; }
+.login-or::before, .login-or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.login-msg { min-height: 20px; margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.login-error { color: var(--rose); }
+
+.account-chip {
+  position: fixed; left: 50%; top: 22px; transform: translateX(-50%); z-index: 50;
+  display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px;
+  border-radius: 999px; background: var(--panel); border: 1px solid var(--border-strong);
+  font-size: 12px; color: var(--muted); backdrop-filter: blur(10px);
+}
+.account-chip button {
+  padding: 4px 10px; border-radius: 999px; cursor: pointer;
+  border: 1px solid var(--border-strong); background: var(--surface-2); font-size: 12px;
+}
