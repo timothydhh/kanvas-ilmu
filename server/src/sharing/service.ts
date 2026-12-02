@@ -69,7 +69,7 @@ export async function invite(sql: Sql, userId: string, projectId: unknown, email
   const { id } = await requireProject(sql, projectId, userId, 'owner')
   const clean = email.trim().toLowerCase()
   const taken = await sql.query(`select 1 from project_members pm join profiles pr on pr.id = pm.user_id where pm.project_id = $1 and lower(pr.email) = $2`, [id, clean])
-  if (taken.rows.length) throw new HttpError('conflict', 'already invited or a member')
+  if (taken.rows.length) throw new HttpError('conflict', 'already invited or a member', undefined, undefined, false)
   // An expired pending invite no longer counts. The unique index covers the rest, even under concurrency.
   await sql.query(`delete from invites where project_id = $1 and lower(email) = $2 and accepted_at is null and expires_at <= now()`, [id, clean])
   // Email invites also get a token, so the invitation email can carry a link.
@@ -79,7 +79,7 @@ export async function invite(sql: Sql, userId: string, projectId: unknown, email
      returning id`,
     [id, clean, role, newToken(), userId],
   )
-  if (!rows[0]) throw new HttpError('conflict', 'already invited or a member')
+  if (!rows[0]) throw new HttpError('conflict', 'already invited or a member', undefined, undefined, false)
   return { userId: `invite_${rows[0].id}`, email: clean, name: clean.split('@')[0], role, pending: true }
 }
 
