@@ -22,6 +22,10 @@ create function auth.uid() returns uuid language sql stable as
   $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 grant usage on schema public, auth to anon, authenticated, service_role;
 grant execute on function auth.uid() to anon, authenticated, service_role;
+-- Supabase grants everything in public to its API roles by default. Migrations must undo this.
+alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
+alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
 `
 
 const ALICE = '00000000-0000-0000-0000-00000000000a'
@@ -132,8 +136,10 @@ describe('projects and sharing', () => {
   })
 
   it('a link invite grants its role', async () => {
-    await as(ALICE, `insert into invites (project_id, role, token_hash, created_by) values ($1, 'viewer', 'hash-link', $2)`, [projectId, ALICE])
-    const [{ accept_invite }] = await as<{ accept_invite: string }>(BOB, `select accept_invite('hash-link')`)
+    await as(ALICE, `insert into invites (project_id, role, token_hash, created_by) values ($1, 'viewer', invite_token_hash('tok-link'), $2)`, [projectId, ALICE])
+    // Knowing the stored hash is not enough: accept_invite hashes what it is given.
+    expect(await fails(BOB, `select accept_invite(invite_token_hash('tok-link'))`)).toMatch(/invite_invalid/)
+    const [{ accept_invite }] = await as<{ accept_invite: string }>(BOB, `select accept_invite('tok-link')`)
     expect(accept_invite).toBe(projectId)
     expect(await as(BOB, `select name from projects`)).toEqual([{ name: 'NLP' }])
     // Members can now see each other's profiles.
@@ -141,11 +147,11 @@ describe('projects and sharing', () => {
   })
 
   it('an email invite only works for that email, once', async () => {
-    await as(ALICE, `insert into invites (project_id, email, role, token_hash, created_by) values ($1, 'carol@example.com', 'editor', 'hash-carol', $2)`, [projectId, ALICE])
-    expect(await fails(BOB, `select accept_invite('hash-carol')`)).toMatch(/invite_wrong_user/)
-    await as(CAROL, `select accept_invite('hash-carol')`)
+    await as(ALICE, `insert into invites (project_id, email, role, token_hash, created_by) values ($1, 'carol@example.com', 'editor', invite_token_hash('tok-carol'), $2)`, [projectId, ALICE])
+    expect(await fails(BOB, `select accept_invite('tok-carol')`)).toMatch(/invite_wrong_user/)
+    await as(CAROL, `select accept_invite('tok-carol')`)
     expect(await as(CAROL, `select role from project_members where user_id = $1`, [CAROL])).toEqual([{ role: 'editor' }])
-    expect(await fails(CAROL, `select accept_invite('hash-carol')`)).toMatch(/invite_invalid/)
+    expect(await fails(CAROL, `select accept_invite('tok-carol')`)).toMatch(/invite_invalid/)
   })
 
   it("viewers can't edit the project or create boards", async () => {
@@ -190,6 +196,64 @@ describe('board content', () => {
 
   it("users can't look up other users' roles", async () => {
     expect(await fails(BOB, `select project_role_of($1, $2)`, [projectId, CAROL])).toMatch(/permission denied/)
+  })
+})
+
+describe('review fixes (#12)', () => {
+  const EVE = '00000000-0000-0000-0000-0000000000ee'
+  const FRANK = '00000000-0000-0000-0000-0000000000ff'
+
+  it('viewers cannot write board content, directly or through append_op_batch', async () => {
+    expect(await fails(BOB, ...append(CAROL, 1, batch('viewer-1')))).toMatch(/permission denied/)
+    expect(await fails(BOB, `update boards set snapshot = '{"junk": true}'::jsonb where id = $1`, [boardId])).toMatch(/permission denied/)
+    expect(await as(BOB, `update boards set name = 'x' where id = $1 returning id`, [boardId])).toEqual([])
+  })
+
+  it('board inserts cannot set version or snapshot', async () => {
+    expect(await fails(CAROL, `insert into boards (project_id, name, version, snapshot) values ($1, 'x', 500, '{}')`, [projectId])).toMatch(/permission denied/)
+    expect(await as(CAROL, `insert into boards (project_id, name) values ($1, 'ok') returning version`, [projectId])).toEqual([{ version: 0 }])
+  })
+
+  it('editing your profile email does not let you accept an invite for that email', async () => {
+    await db.query(`insert into auth.users (id, email) values ($1, 'eve@example.com')`, [EVE])
+    await as(ALICE, `insert into invites (project_id, email, role, token_hash, created_by) values ($1, 'zed@example.com', 'editor', invite_token_hash('tok-zed'), $2)`, [projectId, ALICE])
+    expect(await fails(EVE, `update profiles set email = 'zed@example.com' where id = $1`, [EVE])).toMatch(/permission denied/)
+    expect(await fails(EVE, `select accept_invite('tok-zed')`)).toMatch(/invite_wrong_user/)
+    expect(await as(EVE, `update profiles set name = 'Eve' where id = $1 returning name`, [EVE])).toEqual([{ name: 'Eve' }])
+  })
+
+  it('projects cannot move into another workspace or a foreign folder', async () => {
+    const aliceWs = await workspaceOf(ALICE)
+    const carolWs = await workspaceOf(CAROL)
+    const [{ id: carolFolder }] = await as<{ id: string }>(CAROL, `insert into folders (workspace_id, name) values ($1, 'Mine') returning id`, [carolWs])
+    expect(await fails(CAROL, `update projects set workspace_id = $1 where id = $2`, [carolWs, projectId])).toMatch(/permission denied/)
+    expect(await fails(CAROL, `update projects set folder_id = $1 where id = $2`, [carolFolder, projectId])).toMatch(/not in workspace/)
+    const [{ id: aliceFolder }] = await as<{ id: string }>(ALICE, `insert into folders (workspace_id, name) values ($1, 'Courses') returning id`, [aliceWs])
+    expect(await as(ALICE, `update projects set folder_id = $1 where id = $2 returning folder_id`, [aliceFolder, projectId])).toEqual([{ folder_id: aliceFolder }])
+    expect(await fails(CAROL, `insert into folders (workspace_id, parent_id, name) values ($1, $2, 'x')`, [carolWs, aliceFolder])).toMatch(/not in workspace/)
+  })
+
+  it('the op log is append-only, even for the server, but goes away with its board', async () => {
+    expect(await serverFails(`update op_batches set ops = '[]' where board_id = $1`, [boardId])).toMatch(/append-only/)
+    expect(await serverFails(`delete from op_batches where board_id = $1`, [boardId])).toMatch(/append-only/)
+    const [{ id: tmp }] = await as<{ id: string }>(CAROL, `insert into boards (project_id, name) values ($1, 'tmp') returning id`, [projectId])
+    await asServer(`select append_op_batch($1, $2, 0, $3::jsonb, 'fp', '{}'::jsonb)`, [CAROL, tmp, batch('tmp-1')])
+    await as(ALICE, `delete from boards where id = $1`, [tmp])
+    expect(await asServer(`select count(*)::int as n from op_batches where board_id = $1`, [tmp])).toEqual([{ n: 0 }])
+  })
+
+  it('deleting a user keeps the projects, invites, and files they created', async () => {
+    await db.query(`insert into auth.users (id, email) values ($1, 'frank@example.com')`, [FRANK])
+    const ws = await workspaceOf(FRANK)
+    const [{ id: p }] = await as<{ id: string }>(FRANK, `insert into projects (workspace_id, name, type, created_by) values ($1, 'Frank', 'study', $2) returning id`, [ws, FRANK])
+    await db.query(`delete from auth.users where id = $1`, [FRANK])
+    expect((await db.query(`select created_by from projects where id = $1`, [p])).rows).toEqual([{ created_by: null }])
+  })
+
+  it('tables added by later migrations start closed to clients', async () => {
+    await db.exec(`create table public.later_table (id int); insert into public.later_table values (1);`)
+    expect(await fails(ALICE, `select * from later_table`)).toMatch(/permission denied/)
+    expect(await fails(null, `select * from later_table`)).toMatch(/permission denied/)
   })
 })
 

@@ -24,6 +24,15 @@ Schema and access rules for Kanvas Ilmu. Why Supabase, and how we use it: [`docs
 
 Board content (`boards.snapshot`, `boards.version`, `op_batches`) can't be written directly by any browser, even an editor's. It only changes through `append_op_batch`, which the server calls after validating the batch with the shared `checkBatch`.
 
+Hardening details:
+
+- **Privileges start closed.** Supabase grants everything in `public` to `anon`, `authenticated`, and `service_role` by default. The migration revokes all of it from clients, grants back per table and per column, and changes the default privileges so tables from later migrations also start closed. Every new table needs explicit grants.
+- **Column-level grants.** Clients can't set `boards.version` / `snapshot`, `projects.workspace_id` / `created_by` after creation, or `profiles.email`.
+- **Invites.** Links carry a random token; only `invite_token_hash(token)` is stored. `accept_invite(token)` hashes it itself and checks email invites against the verified sign-in email (`auth.users.email`), not the editable profile.
+- **Op log is append-only** for every role, including the server. Rows disappear only when their board is deleted.
+- **Workspace consistency.** A project's folder and a folder's parent must be in the same workspace (trigger).
+- Deleting a user keeps what they created (`created_by` becomes null).
+
 ## Tests
 
 `server/src/db/schema.test.ts` runs every migration against PGlite (Postgres compiled to WASM) with a small stand-in for Supabase's `auth` schema and roles, then checks the rules above by acting as different users. Runs with `cd server && npm test`. No Docker or Supabase account needed.

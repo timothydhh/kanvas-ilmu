@@ -32,7 +32,7 @@ create table public.profiles (
 create table public.workspaces (
   id uuid primary key default gen_random_uuid(),
   name text not null check (length(name) between 1 and 200),
-  created_by uuid not null references auth.users (id),
+  created_by uuid references auth.users (id) on delete set null,
   created_at timestamptz not null default now()
 );
 
@@ -67,7 +67,7 @@ create table public.projects (
   exam_date date,
   deadline date,
   thumbnail_path text,
-  created_by uuid not null references auth.users (id),
+  created_by uuid references auth.users (id) on delete set null,
   archived_at timestamptz,
   trashed_at timestamptz,
   created_at timestamptz not null default now(),
@@ -98,11 +98,11 @@ create table public.invites (
   -- null = shareable link; otherwise only this email can accept.
   email text,
   role text not null check (role in ('editor', 'commenter', 'viewer')),
-  -- sha256 of the token. The token itself is only ever shown once, in the link.
+  -- sha256 hex of the token (see invite_token_hash). The token itself is only ever shown once, in the link.
   token_hash text not null unique,
-  created_by uuid not null references auth.users (id),
+  created_by uuid references auth.users (id) on delete set null,
   expires_at timestamptz,
-  accepted_by uuid references auth.users (id),
+  accepted_by uuid references auth.users (id) on delete set null,
   accepted_at timestamptz,
   created_at timestamptz not null default now()
 );
@@ -160,7 +160,7 @@ create table public.files (
   page_count integer,
   status text not null default 'uploading' check (status in ('uploading', 'processing', 'ready', 'failed')),
   storage_path text not null,
-  created_by uuid not null references auth.users (id),
+  created_by uuid references auth.users (id) on delete set null,
   created_at timestamptz not null default now()
 );
 create index files_project_idx on public.files (project_id);
@@ -185,6 +185,15 @@ create table public.ai_jobs (
   finished_at timestamptz
 );
 create index ai_jobs_user_idx on public.ai_jobs (user_id, created_at desc);
+
+-- Foreign keys used by policies, joins, and cascades.
+create index workspace_members_user_idx on public.workspace_members (user_id);
+create index folders_parent_idx on public.folders (parent_id);
+create index projects_folder_idx on public.projects (folder_id);
+create index project_pins_project_idx on public.project_pins (project_id);
+create index invites_project_idx on public.invites (project_id);
+create index progress_board_idx on public.user_node_progress (board_id);
+create index ai_jobs_board_idx on public.ai_jobs (board_id);
 
 -- BYOK keys (PRD v0.2 §9.1). Server-only; encrypted before they reach this table.
 create table public.provider_connections (
@@ -323,6 +332,48 @@ $$;
 
 create trigger on_project_created after insert on public.projects for each row execute function public.handle_new_project();
 
+-- A project's folder, and a folder's parent, must be in the same workspace.
+create or replace function public.check_same_workspace()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  ref uuid := (to_jsonb(new) ->> (case tg_table_name when 'projects' then 'folder_id' else 'parent_id' end))::uuid;
+begin
+  if ref is not null and not exists (select 1 from public.folders f where f.id = ref and f.workspace_id = new.workspace_id) then
+    raise exception 'folder % is not in workspace %', ref, new.workspace_id using errcode = '23514';
+  end if;
+  return new;
+end
+$$;
+
+create trigger projects_same_workspace before insert or update of folder_id, workspace_id on public.projects
+  for each row execute function public.check_same_workspace();
+create trigger folders_same_workspace before insert or update of parent_id, workspace_id on public.folders
+  for each row execute function public.check_same_workspace();
+
+-- The op log is append-only, for every role including service_role. Rows only go
+-- away together with their board (ON DELETE CASCADE runs after the board row is gone).
+create or replace function public.op_batches_append_only()
+returns trigger
+language plpgsql
+as $$
+begin
+  if tg_op = 'UPDATE' then
+    raise exception 'op_batches is append-only' using errcode = '42501';
+  end if;
+  if exists (select 1 from public.boards b where b.id = old.board_id) then
+    raise exception 'op_batches is append-only; delete the board instead' using errcode = '42501';
+  end if;
+  return old;
+end
+$$;
+
+create trigger op_batches_append_only before update or delete on public.op_batches
+  for each row execute function public.op_batches_append_only();
+
 -- ---------------------------------------------------------------- functions called by the server
 
 -- Atomically append one op batch: bump the version (optimistic lock), store the
@@ -376,8 +427,18 @@ begin
 end
 $$;
 
--- Accept an invite by its token. Returns the project id.
-create or replace function public.accept_invite(p_token_hash text)
+-- How invite tokens are stored. The server creates invites with this hash;
+-- clients send the raw token to accept_invite, never the hash.
+create or replace function public.invite_token_hash(p_token text)
+returns text
+language sql
+immutable
+as $$
+  select encode(sha256(convert_to(p_token, 'UTF8')), 'hex')
+$$;
+
+-- Accept an invite by its raw token (from the link). Returns the project id.
+create or replace function public.accept_invite(p_token text)
 returns uuid
 language plpgsql
 security definer
@@ -391,11 +452,12 @@ begin
   if me is null then
     raise exception 'unauthorized' using errcode = '42501';
   end if;
-  select * into inv from public.invites where token_hash = p_token_hash for update;
+  select * into inv from public.invites where token_hash = public.invite_token_hash(p_token) for update;
   if inv.id is null or inv.accepted_at is not null or (inv.expires_at is not null and inv.expires_at < now()) then
     raise exception 'invite_invalid' using errcode = 'P0001';
   end if;
-  select email into my_email from public.profiles where id = me;
+  -- auth.users.email is the verified sign-in address. profiles.email is display data.
+  select email into my_email from auth.users where id = me;
   if inv.email is not null and lower(inv.email) <> lower(coalesce(my_email, '')) then
     raise exception 'invite_wrong_user' using errcode = '42501';
   end if;
@@ -520,28 +582,61 @@ create policy ai_jobs_select_own on public.ai_jobs for select to authenticated
 -- provider_connections: no policies, so no access for anon/authenticated. Server (service_role) only.
 
 -- ---------------------------------------------------------------- privileges
+-- Supabase grants ALL on new objects in public to anon, authenticated, and
+-- service_role by default, and Postgres grants EXECUTE on functions to PUBLIC.
+-- Start from nothing for clients, then grant back exactly what each table needs.
 
-revoke all on all tables in schema public from anon;
-revoke all on all functions in schema public from anon, public;
+revoke all on all tables in schema public from anon, authenticated;
+revoke all on all sequences in schema public from anon, authenticated;
+revoke all on all functions in schema public from anon, authenticated, public;
 
-grant select, insert, update, delete on
-  public.workspaces, public.workspace_members, public.folders, public.projects,
-  public.project_members, public.project_pins, public.invites, public.user_node_progress, public.files
-  to authenticated;
-grant select, update on public.profiles to authenticated;
-grant select, insert, delete on public.boards to authenticated;
--- Only metadata columns are directly updatable; content goes through append_op_batch().
+-- Objects created by later migrations start closed too; each must grant explicitly.
+alter default privileges in schema public revoke all on tables from anon, authenticated;
+alter default privileges in schema public revoke all on sequences from anon, authenticated;
+alter default privileges in schema public revoke all on functions from anon, authenticated, public;
+
+-- profiles: email mirrors the sign-in address and is not editable.
+grant select on public.profiles to authenticated;
+grant update (name, avatar_url) on public.profiles to authenticated;
+
+grant select on public.workspaces to authenticated;
+grant update (name) on public.workspaces to authenticated;
+grant select, insert, update, delete on public.workspace_members to authenticated;
+
+grant select, delete on public.folders to authenticated;
+grant insert (workspace_id, parent_id, name, sort_order) on public.folders to authenticated;
+grant update (parent_id, name, sort_order, archived_at, trashed_at) on public.folders to authenticated;
+
+-- projects: workspace_id and created_by are fixed after creation.
+grant select, delete on public.projects to authenticated;
+grant insert (workspace_id, folder_id, name, type, exam_date, deadline, created_by) on public.projects to authenticated;
+grant update (folder_id, name, exam_date, deadline, thumbnail_path, archived_at, trashed_at) on public.projects to authenticated;
+
+grant select, insert, update, delete on public.project_members to authenticated;
+grant select, insert, delete on public.project_pins to authenticated;
+
+grant select, delete on public.invites to authenticated;
+grant insert (project_id, email, role, token_hash, created_by, expires_at) on public.invites to authenticated;
+
+-- boards: content (version, snapshot) only changes through append_op_batch().
+grant select, delete on public.boards to authenticated;
+grant insert (project_id, name) on public.boards to authenticated;
 grant update (name) on public.boards to authenticated;
+
 grant select on public.op_batches, public.ai_jobs to authenticated;
-revoke all on public.provider_connections from authenticated;
+grant select, insert, update, delete on public.user_node_progress to authenticated;
+grant select on public.files to authenticated;
+grant insert (project_id, name, mime_type, size_bytes, page_count, storage_path, created_by) on public.files to authenticated;
+-- provider_connections: nothing for clients.
 
 grant execute on function
   public.role_rank(text), public.project_role(uuid), public.has_project_role(uuid, text),
   public.has_workspace_role(uuid, text), public.board_project(uuid), public.shares_project_with(uuid),
-  public.accept_invite(text)
+  public.invite_token_hash(text), public.accept_invite(text)
   to authenticated;
--- Not granted to authenticated: append_op_batch (server-only, see above) and
+-- Not granted to clients: append_op_batch (server-only, see above) and
 -- project_role_of (would reveal other users' roles).
 
 grant all on all tables in schema public to service_role;
+grant all on all sequences in schema public to service_role;
 grant execute on all functions in schema public to service_role;
