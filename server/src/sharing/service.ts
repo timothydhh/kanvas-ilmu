@@ -16,7 +16,7 @@ import { getProject } from '../projects/service'
 
 const RANK: Record<Role, number> = { viewer: 1, commenter: 2, editor: 3, owner: 4 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-const PENDING = /^invite_([0-9a-f-]{36})$/i
+const PENDING = /^invite_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i
 /** Invite links stay valid for 7 days, like the mock. */
 const LINK_DAYS = 7
 
@@ -126,6 +126,8 @@ export async function updateRole(sql: Sql, userId: string, projectId: unknown, m
     if (!rows[0]) throw notFound('member')
     if (rows[0].role === 'owner') throw new HttpError('invalid_input', "the owner's role can't be changed")
     await sql.query(`update project_members set role = $3 where project_id = $1 and user_id = $2`, [id, memberId, role])
+    // A demotion must stick: open links could otherwise be reused. The owner makes a new link if needed.
+    if (RANK[role] < RANK[rows[0].role]) await revokeOpenLinks(sql, id)
   }
   const member = (await listMembers(sql, userId, id)).find((m) => m.userId === memberId)
   if (!member) throw notFound('member')
@@ -148,4 +150,17 @@ export async function removeMember(sql: Sql, userId: string, projectId: unknown,
   if (rows[0].role === 'owner') throw new HttpError('invalid_input', "the owner can't be removed")
   if (memberId !== userId && role !== 'owner') throw new HttpError('forbidden', 'only the owner can remove other members')
   await sql.query(`delete from project_members where project_id = $1 and user_id = $2`, [id, memberId])
+  if (memberId !== userId) {
+    // A removal must stick: drop open links and any pending email invite for that person.
+    await revokeOpenLinks(sql, id)
+    await sql.query(
+      `delete from invites where project_id = $1 and accepted_at is null and lower(email) = (select lower(email) from auth.users where id = $2)`,
+      [id, memberId],
+    )
+  }
+}
+
+/** Delete a project's open link invites (email is null), so a removed or demoted member can't reuse one. */
+async function revokeOpenLinks(sql: Sql, projectId: string) {
+  await sql.query(`delete from invites where project_id = $1 and email is null and accepted_at is null`, [projectId])
 }
