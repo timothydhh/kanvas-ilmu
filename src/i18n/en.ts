@@ -15,6 +15,7 @@ export const en = {
   'common.error.generic': 'Something went wrong. Please try again.',
   'common.error.offline': "You're offline. Check your connection and try again.",
 
+  'app.notConfigured': "The app isn't connected to a backend yet. Set VITE_API=mock to run it with local data.",
   'auth.title': 'Sign in to Kanvas',
   'auth.subtitle': 'Map what you learn and plan on one canvas.',
   'auth.email.label': 'Email',

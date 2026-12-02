@@ -146,3 +146,11 @@ export function relativeTime(iso: string, now: number): RelativeTime {
   if (s < 86400 * 30) return { unit: 'day', count: Math.floor(s / 86400) }
   return { unit: 'date', count: 0 }
 }
+
+/**
+ * Should the card fetch the board to draw its own thumbnail? Not when the server gave a `thumbnailUrl`
+ * (saves a `boards.list` and a `boards.get` per card), unless that image failed to load.
+ */
+export function needsSnapshot(thumbnailUrl: string | undefined, failedUrl: string | null): boolean {
+  return !thumbnailUrl || failedUrl === thumbnailUrl
+}
