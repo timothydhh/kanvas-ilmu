@@ -6,7 +6,7 @@ import { secureHeaders } from 'hono/secure-headers'
 import { requireUser, supabaseVerifier } from './auth'
 import type { AuthUser, VerifyToken } from './auth'
 import type { Config } from './config'
-import { HttpError } from './errors'
+import { HttpError, toHttpError } from './errors'
 
 export type AppEnv = { Variables: { requestId: string; user: AuthUser } }
 
@@ -44,7 +44,7 @@ export function createApp(config: Config, deps: AppDeps = {}) {
     bodyLimit({
       maxSize: config.MAX_BODY_BYTES,
       onError: () => {
-        throw new HttpError('invalid_input', `request body is larger than ${config.MAX_BODY_BYTES} bytes`)
+        throw new HttpError('invalid_input', `request body is larger than ${config.MAX_BODY_BYTES} bytes`, undefined, 413)
       },
     }),
   )
@@ -66,7 +66,8 @@ export function createApp(config: Config, deps: AppDeps = {}) {
   app.notFound((c) => c.json(new HttpError('not_found', `no route for ${c.req.method} ${c.req.path}`).toBody(), 404))
 
   app.onError((err, c) => {
-    if (err instanceof HttpError) return c.json(err.toBody(), err.status)
+    const known = toHttpError(err)
+    if (known) return c.json(known.toBody(), known.status)
     // Unexpected: log with the request id, never leak internals to the client.
     console.error(`[${c.get('requestId')}]`, err)
     return c.json(new HttpError('internal', 'something went wrong').toBody(), 500)
