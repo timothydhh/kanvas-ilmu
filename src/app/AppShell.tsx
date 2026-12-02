@@ -28,7 +28,7 @@ function Routes({ api, renderBoard }: { api: KanvasApi; renderBoard: (boardId: s
     return (
       <>
         {renderBoard(route.boardId, api)}
-        <AccountChip onBack={() => navigate('/')} />
+        <AccountChip api={api} onBack={() => navigate('/')} />
       </>
     )
   }
