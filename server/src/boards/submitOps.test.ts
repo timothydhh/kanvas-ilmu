@@ -71,14 +71,14 @@ describe('submitOps', () => {
 
   it('rejects invalid batches with the shared validation errors', async () => {
     const err = await rejects(submitOps(ctx(), BOARD, batch([{ op: 'delete_node', id: 'missing' }])), 'invalid_batch')
-    expect(err.issues).toEqual([expect.objectContaining({ code: 'missing_node', opIndex: 0 })])
+    expect(err.batchErrors).toEqual([expect.objectContaining({ code: 'missing_node', opIndex: 0 })])
     expect((await repo.getBoard(BOARD))?.version).toBe(0)
   })
 
   it('rejects a cycle among prerequisite edges', async () => {
     const cyc: Op = { op: 'add_edge', id: 'e3', from: 'c', to: 'a', label: 'prerequisite of' }
     const err = await rejects(submitOps(ctx(), BOARD, batch([cyc])), 'invalid_batch')
-    expect(err.issues).toEqual([expect.objectContaining({ code: 'cycle' })])
+    expect(err.batchErrors).toEqual([expect.objectContaining({ code: 'cycle' })])
   })
 
   it('accepts a stale batch that still applies', async () => {
@@ -115,13 +115,13 @@ describe('submitOps', () => {
     // First append attempt loses a race: someone else's batch lands in between.
     const realAppend = repo.append.bind(repo)
     let raced = false
-    repo.append = async (boardId, expected, b, snap) => {
+    repo.append = async (boardId, expected, b, fp, snap) => {
       if (!raced) {
         raced = true
-        await realAppend(boardId, expected, batch([addNode('other')]), { ...snap, nodes: [...sampleBoard.nodes, node('other')] })
+        await realAppend(boardId, expected, batch([addNode('other')]), 'other-fp', { ...snap, nodes: [...sampleBoard.nodes, node('other')] })
         throw new VersionConflictError(boardId, expected)
       }
-      return realAppend(boardId, expected, b, snap)
+      return realAppend(boardId, expected, b, fp, snap)
     }
     const res = await submitOps(ctx(), BOARD, batch([addNode('n1')]))
     expect(res).toEqual({ version: 2, duplicate: false })
@@ -134,6 +134,46 @@ describe('submitOps', () => {
       throw new VersionConflictError(boardId, expected)
     }
     await rejects(submitOps({ ...ctx(), maxAttempts: 2 }, BOARD, batch([addNode('n1')])), 'conflict')
+  })
+
+  it('rejects a batchId reused for different ops instead of dropping them', async () => {
+    await submitOps(ctx(), BOARD, batch([addNode('n1')], { batchId: 'k1' }))
+    const err = await rejects(submitOps(ctx(), BOARD, batch([addNode('n2')], { batchId: 'k1', baseVersion: 1 })), 'invalid_input')
+    expect(err.message).toMatch(/already used for different ops/)
+    expect((await repo.getBoard(BOARD))?.snapshot.nodes.map((n) => n.id)).not.toContain('n2')
+  })
+
+  it('treats the same ops with different key order or createdAt as the same batch', async () => {
+    const first = batch([{ op: 'update_node', id: 'a', patch: { title: 'A', kind: 'note' } }], { batchId: 'k1' })
+    await submitOps(ctx(), BOARD, first)
+    const again = batch([{ patch: { kind: 'note', title: 'A' }, id: 'a', op: 'update_node' } as Op], { batchId: 'k1', createdAt: '2026-12-02T11:00:00Z' })
+    expect(await submitOps(ctx(), BOARD, again)).toEqual({ version: 1, duplicate: true })
+  })
+
+  it('a stale batch with a structural error is invalid_batch, not a retryable conflict', async () => {
+    await submitOps(ctx(), BOARD, batch([addNode('n1')]))
+    // Repro from review: wrong schemaVersion at an old baseVersion.
+    const err = await rejects(submitOps(ctx(), BOARD, batch([addNode('n2')], { schemaVersion: 2, baseVersion: 0 })), 'invalid_batch')
+    expect(err.toBody().retryable).toBe(false)
+    // A stale batch whose ops apply but produce an invalid node is also invalid_batch.
+    const emptyTitle = batch([{ op: 'update_node', id: 'a', patch: { title: '' } }], { baseVersion: 0 })
+    await rejects(submitOps(ctx(), BOARD, emptyTitle), 'invalid_batch')
+  })
+
+  it('serializes validation errors as batchErrors', async () => {
+    const err = await rejects(submitOps(ctx(), BOARD, batch([{ op: 'delete_node', id: 'missing' }])), 'invalid_batch')
+    expect(err.toBody()).toEqual({
+      kind: 'api_error',
+      code: 'invalid_batch',
+      message: 'batch failed validation',
+      retryable: false,
+      batchErrors: [expect.objectContaining({ code: 'missing_node', opIndex: 0 })],
+    })
+  })
+
+  it('stores only known OpBatch fields in the op log', async () => {
+    await submitOps(ctx(), BOARD, { ...batch([addNode('n1')]), sneaky: 'x', __proto__extra: 1 })
+    expect(Object.keys(repo.log(BOARD)[0]).sort()).toEqual(['author', 'baseVersion', 'batchId', 'boardId', 'createdAt', 'ops', 'schemaVersion', 'state'])
   })
 
   it('treats a concurrent duplicate as a re-send', async () => {

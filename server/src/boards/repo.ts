@@ -31,6 +31,14 @@ export class DuplicateBatchError extends Error {
   }
 }
 
+/** An applied batch as recorded in the op log. */
+export interface StoredBatch {
+  /** Board version this batch produced. */
+  version: number
+  /** Hash of the batch's ops + author type, to catch a batchId reused for different content. */
+  fingerprint: string
+}
+
 /**
  * Storage for boards and their op log (PRD v0.2 F2/F3).
  *
@@ -38,21 +46,22 @@ export class DuplicateBatchError extends Error {
  *   - `append` = one transaction: `UPDATE boards SET version = version + 1, snapshot = $s
  *     WHERE id = $id AND version = $expected` (0 rows → VersionConflictError), then
  *     `INSERT INTO op_batches` with UNIQUE (board_id, batch_id) (violation → DuplicateBatchError).
+ *   - `findBatch` = `SELECT version, fingerprint FROM op_batches WHERE board_id = $1 AND batch_id = $2`.
  */
 export interface BoardRepo {
   getBoard(boardId: string): Promise<StoredBoard | null>
-  /** Version the board reached when this batch was applied, or null if it never was. */
-  findBatchVersion(boardId: string, batchId: string): Promise<number | null>
+  /** The op log entry for this batch id, or null if it was never applied. */
+  findBatch(boardId: string, batchId: string): Promise<StoredBatch | null>
   /**
-   * Atomically store `batch` in the op log, replace the snapshot, and bump the
-   * version from `expectedVersion` to `expectedVersion + 1`. Returns the new version.
+   * Atomically store `batch` (with its fingerprint) in the op log, replace the
+   * snapshot, and bump the version from `expectedVersion` to `expectedVersion + 1`.
+   * Returns the new version.
    */
-  append(boardId: string, expectedVersion: number, batch: OpBatch, snapshot: BoardSnapshot): Promise<number>
+  append(boardId: string, expectedVersion: number, batch: OpBatch, fingerprint: string, snapshot: BoardSnapshot): Promise<number>
 }
 
 interface MemoryBoard extends StoredBoard {
-  /** batchId → version it produced. */
-  batches: Map<string, number>
+  batches: Map<string, StoredBatch>
   log: OpBatch[]
 }
 
@@ -75,17 +84,18 @@ export class InMemoryBoardRepo implements BoardRepo {
     return b ? { id: b.id, version: b.version, snapshot: structuredClone(b.snapshot) } : null
   }
 
-  async findBatchVersion(boardId: string, batchId: string): Promise<number | null> {
-    return this.boards.get(boardId)?.batches.get(batchId) ?? null
+  async findBatch(boardId: string, batchId: string): Promise<StoredBatch | null> {
+    const found = this.boards.get(boardId)?.batches.get(batchId)
+    return found ? { ...found } : null
   }
 
-  async append(boardId: string, expectedVersion: number, batch: OpBatch, snapshot: BoardSnapshot): Promise<number> {
+  async append(boardId: string, expectedVersion: number, batch: OpBatch, fingerprint: string, snapshot: BoardSnapshot): Promise<number> {
     const b = this.boards.get(boardId)
     if (!b || b.version !== expectedVersion) throw new VersionConflictError(boardId, expectedVersion)
     if (b.batches.has(batch.batchId)) throw new DuplicateBatchError(boardId, batch.batchId)
     b.version += 1
     b.snapshot = structuredClone(snapshot)
-    b.batches.set(batch.batchId, b.version)
+    b.batches.set(batch.batchId, { version: b.version, fingerprint })
     b.log.push(structuredClone(batch))
     return b.version
   }
