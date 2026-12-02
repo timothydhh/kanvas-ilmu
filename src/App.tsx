@@ -14,6 +14,7 @@ import { createProgressStore, type ProgressStore } from './store/progressStore'
 import { createLocalBoardApi } from './store/localBoardApi'
 import { setActiveBoardStore, useBoardSnapshot, useProgress } from './store/activeBoard'
 import { toViewGraph } from './store/view'
+import { createHistory } from './store/history'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
 import type {
   ViewCluster,
@@ -169,6 +170,25 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
   const showToastRef = useRef(showToast)
   showToastRef.current = showToast
   useEffect(() => store.onError((m) => showToastRef.current(m)), [store])
+
+  // ---- undo / redo (A0.2): one action = one batch = one step ----
+  const history = useMemo(() => createHistory(store, { onDropped: (m) => showToastRef.current(m) }), [store])
+  useEffect(() => () => history.dispose(), [history])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return
+      const key = e.key.toLowerCase()
+      const isUndo = key === 'z' && !e.shiftKey
+      const isRedo = (key === 'z' && e.shiftKey) || (key === 'y' && e.ctrlKey && !e.metaKey)
+      if (!isUndo && !isRedo) return
+      // Let text fields keep their own undo; ignore while a drag, the wheel, or the sub-canvas is active.
+      if (isTyping() || live.current.sub || live.current.wheel || live.current.dragPos.size) return
+      e.preventDefault()
+      if (isUndo ? history.undo() : history.redo()) showToastRef.current(isUndo ? 'Undone' : 'Redone')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [history])
 
   const effectiveStatus = useCallback(
     (n: ViewNode): MasteryStatus => (layer === 'team' ? n.teamStatus ?? 'new' : n.status),
