@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useT } from '../i18n/useT'
 import type { KanvasApi, Project } from '../shared/api'
 import type { BoardSnapshot, Id } from '../shared/types'
-import { initials, relativeTime, thumbnail } from './model'
+import { initials, needsSnapshot, relativeTime, thumbnail } from './model'
 
 const THEME_FILL: Record<string, string> = { emerald: '#34d399', amber: '#fbbf24', indigo: '#818cf8', teal: '#2dd4bf' }
 
@@ -11,9 +11,16 @@ export interface CardAction {
   run: () => void
 }
 
-function Thumbnail({ snapshot }: { snapshot: BoardSnapshot | null }) {
+function Thumbnail({ snapshot, url, onImageError }: { snapshot: BoardSnapshot | null; url?: string; onImageError: () => void }) {
   const t = useT()
   const th = snapshot ? thumbnail(snapshot) : null
+  if (url) {
+    return (
+      <div className="card-thumb">
+        <img src={url} alt="" loading="lazy" onError={onImageError} />
+      </div>
+    )
+  }
   return (
     <div className="card-thumb">
       {th && (th.boxes.length || th.dots.length) ? (
@@ -49,15 +56,20 @@ export function ProjectCard({ api, project, actions, draggable, onOpen, onDragSt
   const t = useT()
   const [board, setBoard] = useState<{ id: Id; snapshot: BoardSnapshot } | null>(null)
   const [menu, setMenu] = useState(false)
+  /** The server thumbnail that failed to load, if any: then we draw our own from the board. */
+  const [failedUrl, setFailedUrl] = useState<string | null>(null)
+  const wantSnapshot = needsSnapshot(project.thumbnailUrl, failedUrl)
+  const serverThumb = wantSnapshot ? undefined : project.thumbnailUrl
 
   useEffect(() => {
+    if (!wantSnapshot) return // the server drew it: no board fetch per card
     let live = true
     api.boards.list(project.id)
       .then((bs) => (bs[0] ? api.boards.get(bs[0].id) : null))
       .then((b) => live && b && setBoard({ id: b.id, snapshot: b.snapshot }))
       .catch(() => {}) // the thumbnail is decoration; the card still works without it
     return () => { live = false }
-  }, [api, project.id, project.updatedAt])
+  }, [api, project.id, project.updatedAt, wantSnapshot])
 
   const open = async () => {
     if (board) return onOpen(board.id)
@@ -70,7 +82,7 @@ export function ProjectCard({ api, project, actions, draggable, onOpen, onDragSt
   return (
     <article className="card" draggable={draggable} onDragStart={(e) => { e.dataTransfer.setData('text/plain', project.id); onDragStart?.() }} onDragEnd={onDragEnd}>
       <button type="button" className="card-main" aria-label={t('dashboard.project.open', { name: project.name })} onClick={() => void open()}>
-        <Thumbnail snapshot={board?.snapshot ?? null} />
+        <Thumbnail snapshot={board?.snapshot ?? null} url={serverThumb} onImageError={() => setFailedUrl(project.thumbnailUrl ?? null)} />
         <div className="card-info">
           <h3>{project.pinned && <span title={t('dashboard.project.pinned')}>📌 </span>}{project.name}</h3>
           <div className="card-meta">

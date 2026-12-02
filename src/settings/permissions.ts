@@ -14,16 +14,19 @@ export function can(role: Role, action: ProjectAction): boolean {
 /** Roles an owner can hand out (ownership is not transferable yet). */
 export const ASSIGNABLE_ROLES: Exclude<Role, 'owner'>[] = ['editor', 'commenter', 'viewer']
 
-/** `<input type="date">` value (local day) from an ISO timestamp. */
-export function dateInputValue(iso: string | undefined): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+/**
+ * Exam dates and deadlines are calendar days (`YYYY-MM-DD`): no time, no time zone. The date input
+ * already speaks that format, so these never build a `Date`, which would shift the day outside UTC.
+ */
+const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/** The `<input type="date">` value for a stored day. A full timestamp from older data keeps its first ten characters. */
+export function dateInputValue(stored: string | undefined): string {
+  const day = stored?.slice(0, 10) ?? ''
+  return CALENDAR_DAY.test(day) ? day : ''
 }
 
-/** ISO timestamp at local midnight for a `<input type="date">` value. */
-export function isoFromDateInput(value: string): string {
-  return new Date(`${value}T00:00:00`).toISOString()
+/** The calendar day to send for an input value, or undefined when the field is empty or not a day. */
+export function toCalendarDate(value: string): string | undefined {
+  return CALENDAR_DAY.test(value) ? value : undefined
 }
