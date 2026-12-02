@@ -1,0 +1,16 @@
+.ai-form { display: flex; flex-direction: column; gap: 12px; }
+.ai-tabs { display: flex; gap: 4px; padding: 3px; border-radius: 10px; background: var(--bg-2); }
+.ai-tabs button { flex: 1; padding: 7px 8px; border: 0; border-radius: 8px; background: none; color: var(--muted); cursor: pointer; font: inherit; font-size: 13px; }
+.ai-tabs button.on { background: var(--surface-2); color: var(--text); }
+.ai-form input:not([type=file]), .ai-form textarea {
+  width: 100%; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--border-strong);
+  background: var(--bg-2); color: var(--text); font: inherit; resize: vertical;
+}
+.ai-stages { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--muted); }
+.ai-stages li::before { content: '○ '; }
+.ai-stages li.done { color: var(--emerald); }
+.ai-stages li.done::before { content: '✓ '; }
+.ai-stages li.now { color: var(--text); }
+.ai-stages li.now::before { content: '● '; color: var(--indigo); }
+.ai-form + *, progress { width: 100%; }
+.ai-summary { margin: 0 0 8px; font-size: 15px; font-weight: 600; }
