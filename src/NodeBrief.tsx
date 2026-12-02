@@ -1,0 +1,171 @@
+import { useEffect, useState } from 'react'
+import { STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
+import type { Cluster, GraphNode, MasteryStatus } from './types'
+
+export type SpawnKind = 'explain' | 'example' | 'analogy'
+
+export interface Connection {
+  node: GraphNode
+  label: string
+  direction: 'in' | 'out'
+}
+
+interface Props {
+  node: GraphNode
+  cluster: Cluster
+  status: MasteryStatus
+  layerLabel: string
+  connections: Connection[]
+  onClose: () => void
+  onSetStatus: (s: MasteryStatus) => void
+  onSpawn: (kind: SpawnKind, snippet?: string) => void
+  onAddComment: (text: string) => void
+  onFocusNode: (id: string) => void
+}
+
+export default function NodeBrief(props: Props) {
+  const { node, cluster, status, connections } = props
+  const [sel, setSel] = useState<{ text: string; x: number; y: number } | null>(null)
+  const [quizPick, setQuizPick] = useState<number | null>(null)
+  const [comment, setComment] = useState('')
+
+  useEffect(() => {
+    setSel(null)
+    setQuizPick(null)
+    setComment('')
+  }, [node.id])
+
+  const onTextMouseUp = () => {
+    const s = window.getSelection()
+    const text = s?.toString().trim()
+    if (!s || !text || s.rangeCount === 0) return setSel(null)
+    const r = s.getRangeAt(0).getBoundingClientRect()
+    setSel({ text, x: r.left + r.width / 2, y: r.top })
+  }
+
+  const spawnFromSelection = (kind: SpawnKind) => {
+    if (!sel) return
+    props.onSpawn(kind, sel.text)
+    window.getSelection()?.removeAllRanges()
+    setSel(null)
+  }
+
+  const pickQuiz = (i: number) => {
+    setQuizPick(i)
+    if (node.quiz && i === node.quiz.answer) props.onSetStatus('mastered')
+  }
+
+  return (
+    <aside className="brief panel" onPointerDown={(e) => e.stopPropagation()}>
+      <header className="brief-head">
+        <div>
+          <div className="brief-cluster" style={{ color: THEME_COLOR[cluster.theme] }}>{cluster.name}</div>
+          <h2>{node.title}</h2>
+          <span className="chip">{node.type}</span>
+        </div>
+        <button className="icon-btn" onClick={props.onClose} aria-label="Close brief">✕</button>
+      </header>
+
+      <div className="brief-body">
+        <p className="brief-takeaway">{node.takeaway}</p>
+        <p className="selectable-text" onMouseUp={onTextMouseUp} onMouseDown={() => setSel(null)}>
+          {node.content}
+        </p>
+        <p className="muted small">Highlight any phrase above to spawn a targeted node.</p>
+
+        <section>
+          <h4>Status <span className="muted">· {props.layerLabel}</span></h4>
+          <div className="status-row">
+            {STATUS_ORDER.map((s) => (
+              <button
+                key={s}
+                className={`status-btn ${status === s ? 'is-active' : ''}`}
+                style={{ ['--c' as string]: STATUS_COLOR[s] }}
+                onClick={() => props.onSetStatus(s)}
+              >
+                <span className="dot" />
+                {STATUS_LABEL[s]}
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section>
+          <h4>AI shortcuts</h4>
+          <div className="shortcut-row">
+            <button className="btn" onClick={() => props.onSpawn('explain')}>/explain deeper</button>
+            <button className="btn" onClick={() => props.onSpawn('example')}>/real example</button>
+            <button className="btn" onClick={() => props.onSpawn('analogy')}>/simple analogy</button>
+          </div>
+          <p className="muted small">Each answer becomes a new node linked to this one.</p>
+        </section>
+
+        {node.quiz && (
+          <section>
+            <h4>Quick check</h4>
+            <p className="quiz-q">{node.quiz.q}</p>
+            <div className="quiz-options">
+              {node.quiz.options.map((o, i) => {
+                const state = quizPick === null ? '' : i === node.quiz!.answer ? 'is-correct' : quizPick === i ? 'is-wrong' : ''
+                return (
+                  <button key={o} className={`quiz-opt ${state}`} onClick={() => pickQuiz(i)}>{o}</button>
+                )
+              })}
+            </div>
+            {quizPick !== null && (
+              <p className="small">
+                {quizPick === node.quiz.answer ? '✓ Correct. Marked as mastered.' : 'Not quite. The right answer is highlighted.'}
+              </p>
+            )}
+          </section>
+        )}
+
+        {connections.length > 0 && (
+          <section>
+            <h4>Connections</h4>
+            <ul className="conn-list">
+              {connections.map((c) => (
+                <li key={c.node.id + c.direction}>
+                  <button onClick={() => props.onFocusNode(c.node.id)}>
+                    <span className="conn-dir">{c.direction === 'in' ? '←' : '→'}</span>
+                    <span className="conn-title">{c.node.title}</span>
+                    <span className="conn-label">{c.label}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
+        <section>
+          <h4>Discussion <span className="muted">· {node.comments.length}</span></h4>
+          {node.comments.map((c, i) => (
+            <div key={i} className="comment">
+              <span className="comment-author">{c.author}</span> {c.text}
+            </div>
+          ))}
+          <form
+            className="comment-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              if (!comment.trim()) return
+              props.onAddComment(comment.trim())
+              setComment('')
+            }}
+          >
+            <input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Add a comment…" />
+            <button className="btn" type="submit">Post</button>
+          </form>
+        </section>
+      </div>
+
+      {sel && (
+        <div className="sel-toolbar" style={{ left: sel.x, top: sel.y }} onMouseDown={(e) => e.preventDefault()}>
+          <button onClick={() => spawnFromSelection('example')}>+ Example</button>
+          <button onClick={() => spawnFromSelection('explain')}>+ Explain</button>
+          <button onClick={() => spawnFromSelection('analogy')}>+ Analogy</button>
+        </div>
+      )}
+    </aside>
+  )
+}

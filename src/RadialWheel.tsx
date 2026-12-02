@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { THEME_COLOR } from './theme'
 import type { ClusterTheme, WheelDirection, WheelSlot } from './types'
 
 export const WHEEL_SLOTS: WheelSlot[] = [
-  { id: 'ppt', direction: 'up', label: 'PPT Slides', icon: '📊' },
-  { id: 'photo', direction: 'right', label: 'Diagram & Foto', icon: '🖼️' },
-  { id: 'notes', direction: 'down', label: 'Catatan PDF', icon: '📝' },
-  { id: 'shortcut', direction: 'left', label: 'Brief & Shortcut', icon: '⚡' },
+  { id: 'ppt', direction: 'up', label: 'Slides', icon: '📊' },
+  { id: 'photo', direction: 'right', label: 'Diagrams', icon: '🖼️' },
+  { id: 'notes', direction: 'down', label: 'Notes', icon: '📝' },
+  { id: 'shortcut', direction: 'left', label: 'Brief & AI', icon: '⚡' },
 ]
 
 const DIR_OFFSET: Record<WheelDirection, { dx: number; dy: number }> = {
@@ -15,113 +16,125 @@ const DIR_OFFSET: Record<WheelDirection, { dx: number; dy: number }> = {
   left: { dx: -1, dy: 0 },
 }
 
-const RADIUS = 92
+const KEY_DIR: Record<string, WheelDirection> = {
+  ArrowUp: 'up', w: 'up', W: 'up',
+  ArrowRight: 'right', d: 'right', D: 'right',
+  ArrowDown: 'down', s: 'down', S: 'down',
+  ArrowLeft: 'left', a: 'left', A: 'left',
+}
+
+const RADIUS = 96
 const EDGE_PAD = 175
+const DEAD_ZONE = 30
 
 export interface WheelTarget {
-  /** 'node' = unique content for one node; 'container' = aggregate of all nodes in a cluster. */
+  /** 'node' = that node's own material; 'container' = all nodes in the box combined. */
   scope: 'node' | 'container'
   id: string
   label: string
+  sublabel: string
   theme: ClusterTheme
 }
 
 interface Props {
   openAt: { x: number; y: number }
   target: WheelTarget
+  /** 'hold' = opened by holding Shift, confirmed on release. 'click' = opened from the HUD button. */
+  mode: 'hold' | 'click'
   onSelect: (direction: WheelDirection) => void
   onClose: () => void
 }
 
-/**
- * Hold-Shift radial wheel. Opens centered on the cursor (clamped to viewport),
- * and warps the OS pointer-feel by placing the hub under the cursor so the
- * cursor sits in the middle of the wheel when opened.
- */
-export default function RadialWheel({ openAt, target, onSelect, onClose }: Props) {
+export default function RadialWheel({ openAt, target, mode, onSelect, onClose }: Props) {
   const [selected, setSelected] = useState<WheelDirection | null>(null)
-  const hubRef = useRef({ x: openAt.x, y: openAt.y })
+  const selectedRef = useRef<WheelDirection | null>(null)
+  const cbRef = useRef({ onSelect, onClose })
+  cbRef.current = { onSelect, onClose }
 
-  // Clamp the hub so the whole wheel stays on screen; cursor is the center.
+  // The hub sits under the cursor, clamped so the wheel stays on screen.
   const cx = Math.min(window.innerWidth - EDGE_PAD, Math.max(EDGE_PAD, openAt.x))
   const cy = Math.min(window.innerHeight - EDGE_PAD, Math.max(EDGE_PAD, openAt.y))
-  hubRef.current = { x: cx, y: cy }
 
   useEffect(() => {
-    const pickByVector = (px: number, py: number) => {
-      const dx = px - hubRef.current.x
-      const dy = py - hubRef.current.y
-      if (Math.hypot(dx, dy) < 28) {
-        setSelected(null)
-        return
-      }
-      const angle = Math.atan2(dy, dx) // -pi..pi
-      // right=0, down=pi/2, left=pi, up=-pi/2
-      let dir: WheelDirection
-      if (angle >= -Math.PI / 4 && angle < Math.PI / 4) dir = 'right'
-      else if (angle >= Math.PI / 4 && angle < (3 * Math.PI) / 4) dir = 'down'
-      else if (angle >= -(3 * Math.PI) / 4 && angle < -Math.PI / 4) dir = 'up'
-      else dir = 'left'
+    const pick = (dir: WheelDirection | null) => {
+      selectedRef.current = dir
       setSelected(dir)
     }
-
-    const onMove = (e: MouseEvent) => pickByVector(e.clientX, e.clientY)
-
-    const onKey = (e: KeyboardEvent) => {
-      const map: Record<string, WheelDirection> = {
-        ArrowUp: 'up', w: 'up', W: 'up',
-        ArrowRight: 'right', d: 'right', D: 'right',
-        ArrowDown: 'down', s: 'down', S: 'down',
-        ArrowLeft: 'left', a: 'left', A: 'left',
-      }
-      if (map[e.key]) {
+    const confirm = () => {
+      if (selectedRef.current) cbRef.current.onSelect(selectedRef.current)
+      cbRef.current.onClose()
+    }
+    const onMove = (e: MouseEvent) => {
+      const dx = e.clientX - cx
+      const dy = e.clientY - cy
+      if (Math.hypot(dx, dy) < DEAD_ZONE) return pick(null)
+      const angle = Math.atan2(dy, dx)
+      const q = Math.PI / 4
+      if (angle >= -q && angle < q) pick('right')
+      else if (angle >= q && angle < 3 * q) pick('down')
+      else if (angle >= -3 * q && angle < -q) pick('up')
+      else pick('left')
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (KEY_DIR[e.key]) {
         e.preventDefault()
-        setSelected(map[e.key])
+        pick(KEY_DIR[e.key])
+      } else if (e.key === 'Enter') {
+        e.preventDefault()
+        confirm()
+      } else if (e.key === 'Escape') {
+        cbRef.current.onClose()
       }
     }
-
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'Shift') {
-        if (selected) onSelect(selected)
-        onClose()
-      }
-      if (e.key === 'Escape') onClose()
+      if (mode === 'hold' && e.key === 'Shift') confirm()
     }
-
     window.addEventListener('mousemove', onMove)
-    window.addEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKeyDown)
     window.addEventListener('keyup', onKeyUp)
     return () => {
       window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('keydown', onKeyDown)
       window.removeEventListener('keyup', onKeyUp)
     }
-  }, [selected, onSelect, onClose])
+  }, [cx, cy, mode])
+
+  const style = {
+    left: cx,
+    top: cy,
+    '--wheel': THEME_COLOR[target.theme],
+  } as CSSProperties
 
   return (
-    <div className="wheel-overlay" onContextMenu={(e) => e.preventDefault()}>
-      <div
-        className={`wheel theme-${target.theme} scope-${target.scope}`}
-        style={{ left: cx, top: cy }}
-      >
+    <div
+      className="wheel-overlay"
+      style={{ '--cx': `${cx}px`, '--cy': `${cy}px` } as CSSProperties}
+      onMouseDown={() => cbRef.current.onClose()}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <div className={`wheel scope-${target.scope}`} style={style} onMouseDown={(e) => e.stopPropagation()}>
+        <div className="wheel-ring" />
+        {selected && <div className={`wheel-sector dir-${selected}`} />}
         <div className="wheel-hub">
-          <span className="wheel-hub-scope">{target.scope === 'container' ? 'KOTAK' : 'NODE'}</span>
+          <span className="wheel-hub-scope">{target.scope === 'container' ? 'Box · combined' : 'Node'}</span>
           <span className="wheel-hub-label">{target.label}</span>
+          <span className="wheel-hub-sub">{target.sublabel}</span>
         </div>
         {WHEEL_SLOTS.map((slot) => {
           const off = DIR_OFFSET[slot.direction]
-          const isSel = selected === slot.direction
           return (
             <button
               key={slot.id}
               type="button"
-              className={`wheel-bubble ${isSel ? 'is-selected' : ''}`}
-              style={{
-                left: off.dx * RADIUS,
-                top: off.dy * RADIUS,
+              className={`wheel-bubble ${selected === slot.direction ? 'is-selected' : ''}`}
+              style={{ left: off.dx * RADIUS, top: off.dy * RADIUS }}
+              onMouseEnter={() => {
+                selectedRef.current = slot.direction
+                setSelected(slot.direction)
               }}
               onMouseDown={(e) => {
                 e.preventDefault()
+                e.stopPropagation()
                 onSelect(slot.direction)
                 onClose()
               }}
@@ -131,6 +144,9 @@ export default function RadialWheel({ openAt, target, onSelect, onClose }: Props
             </button>
           )
         })}
+      </div>
+      <div className="wheel-help" style={{ left: cx, top: cy + RADIUS + 78 }}>
+        {mode === 'hold' ? 'Point or use WASD · release Shift to open' : 'Click an option · Esc to close'}
       </div>
     </div>
   )
