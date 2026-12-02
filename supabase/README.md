@@ -9,6 +9,7 @@ Schema and access rules for Kanvas Ilmu. Why Supabase, and how we use it: [`docs
 | File | What |
 | --- | --- |
 | `20261202000000_init.sql` | All phase-0 tables, row-level security, sign-up trigger, `append_op_batch`, `accept_invite` |
+| `20261203000100_job_queue.sql` | `queue_jobs`: background jobs (B1.4), server only |
 
 ## Access model
 
