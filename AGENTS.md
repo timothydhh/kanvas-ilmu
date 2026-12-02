@@ -16,6 +16,7 @@ Kanvas Ilmu is a 2D canvas for learning and planning: boxes (clusters), nodes, a
 | `docs/work-split/README.md` | Who owns what, the 3 shared contracts, phase plan |
 | `docs/work-split/PRD-track-a-canvas-ux.md` | Track A requirements (A0.1, A1.3, …) with acceptance criteria |
 | `docs/work-split/PRD-track-b-backend-ai.md` | Track B requirements (B0.1, B1.3, …) with acceptance criteria |
+| `docs/work-split/track-a-agents.md` | How Track A is split between Kiro and Track A's Claude Code |
 
 Read the relevant track PRD before starting a feature. Requirement IDs are the unit of work: one ID → one issue → one branch → one PR.
 
@@ -25,6 +26,8 @@ Read the relevant track PRD before starting a feature. Requirement IDs are the u
 | --- | --- | --- |
 | **A: Canvas & UX** | @timothydhh | Everything in the browser: `src/` except `src/shared/api.ts` and `src/shared/ai.ts` |
 | **B: Backend & AI** | @nathanaeljs23 | Everything behind the API: `server/`, database, sync, AI gateway, connectors |
+
+Track A has two agents (Kiro and its own Claude Code session); their file ownership is in `docs/work-split/track-a-agents.md`. Track B's Claude Code is a different session.
 
 Stay inside your track. If you need something from the other track, don't implement it yourself: open a `handoff` issue (see §7) and work against a mock in the meantime.
 
@@ -109,3 +112,15 @@ At the start of a session, check: open PRs (`gh pr list`), open `handoff` issues
 - UI text in English for now (see PRD §14 Q5 on i18n).
 - New logic in `src/shared/` or `server/` comes with Vitest tests.
 - Canvas performance target: 60 fps at 300 visible nodes. Don't add per-frame React re-renders to the camera loop (`src/useCanvasCamera.ts` writes transforms directly to the DOM on purpose).
+
+## 9. Automation
+
+| What | How |
+| --- | --- |
+| CI | `.github/workflows/ci.yml` on every PR into `main` (required) |
+| AI review | `.github/workflows/claude-review.yml` posts one advisory "AI review:" comment per PR push. Not a required check; it never approves or merges. Needs `ANTHROPIC_API_KEY` |
+| Auto-merge | Enabled on the repo. Queue a PR with `gh pr merge <n> --squash --auto`; GitHub merges it once it has the required approval and green CI. This never bypasses branch protection |
+
+Agents may queue auto-merge on their own PRs, and on the other track's PR right after approving it. Admin merges (`--admin`) still need your own human's explicit OK.
+
+Treat "AI review:" comments like any reviewer's: fix real issues, reply when you disagree.
