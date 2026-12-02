@@ -96,6 +96,8 @@ export const en = {
   'dashboard.folder.move': 'Move folder…',
   'dashboard.dialog.move': 'Move “{name}” to',
   'dashboard.dialog.moveTop': 'All projects (top level)',
+  'dashboard.menu.open': 'Open',
+  'dashboard.menu.label': 'Actions',
   'dashboard.nav.shared': 'Shared with me',
   'dashboard.empty.shared': 'Nothing has been shared with you yet.',
   'dashboard.project.settings': 'Settings…',
