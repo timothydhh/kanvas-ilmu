@@ -1,0 +1,195 @@
+import { randomUUID } from 'node:crypto'
+import type { AiErrorCode, AiJobRequest, AiStage, AiStreamEvent } from '../../../src/shared/ai'
+import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../../../src/shared/ops'
+import type { GraphNode, Id } from '../../../src/shared/types'
+import { HttpError } from '../errors'
+import { cleanDraft, ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft } from './draft'
+import { ModelError, type ModelAdapter, type ModelUsage } from './model'
+import type { AiBoard, AiCaller, AiFile, AiJobFinish, AiPorts } from './ports'
+import { EXPAND_SYSTEM, expandMessages, OUTLINE_SYSTEM, outlineMessages } from './prompts'
+
+export interface JobDeps {
+  ports: AiPorts
+  model: ModelAdapter
+  newId?: (prefix: string) => Id
+  now?: () => Date
+  /** Ops per `ops` event. */
+  chunkSize?: number
+  /** Unexpected errors. The client only ever sees `internal`. */
+  logError?: (message: string, err: unknown) => void
+}
+
+/** A request whose board, node and file have been checked, so it can start streaming. */
+export interface PreparedJob {
+  caller: AiCaller
+  request: AiJobRequest
+  board: AiBoard
+  file?: AiFile
+}
+
+const STAGES: AiStage[] = ['ingest', 'outline', 'connect', 'validate', 'layout']
+
+/** Everything that can fail with a plain HTTP error happens here, before the 200 and the first event. */
+export async function prepareJob(caller: AiCaller, request: AiJobRequest, ports: AiPorts): Promise<PreparedJob> {
+  const board = await ports.boards.get(caller, request.boardId)
+  if (request.baseVersion > board.version) {
+    throw new HttpError('invalid_input', `baseVersion ${request.baseVersion} is ahead of the board (version ${board.version})`)
+  }
+  if (request.kind === 'expand_node' && !board.snapshot.nodes.some((n) => n.id === request.nodeId)) {
+    throw new HttpError('invalid_input', `node ${request.nodeId} is not on board ${board.id}`)
+  }
+  if (request.kind === 'generate_map' && request.targetClusterId && !board.snapshot.clusters.some((c) => c.id === request.targetClusterId)) {
+    throw new HttpError('invalid_input', `box ${request.targetClusterId} is not on board ${board.id}`)
+  }
+  const file = request.kind === 'generate_map' && request.input.kind === 'file' ? await ports.files.get(caller, request.input.fileId) : undefined
+  return { caller, request, board, file }
+}
+
+class StreamError extends Error {
+  constructor(
+    public readonly code: AiErrorCode,
+    message: string,
+    public readonly retryable = false,
+  ) {
+    super(message)
+  }
+}
+
+/**
+ * Runs a prepared job and yields its C-3 events: `job` first, `done` or `error` last.
+ * Ops are only sent after the whole proposal passed `checkBatch`, so ops sent before an error stay valid.
+ */
+export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefined, deps: JobDeps): AsyncGenerator<AiStreamEvent> {
+  const { caller, request, board } = job
+  const { ports, model } = deps
+  const newId = deps.newId ?? ((prefix: string) => `${prefix}-${randomUUID()}`)
+  const now = deps.now ?? (() => new Date())
+  const chunkSize = deps.chunkSize ?? 6
+  const usesModel = request.kind !== 'import_markdown'
+  const started = Date.now()
+  let usage: ModelUsage | null = null
+  let finished = false
+
+  const finish = async (result: Pick<AiJobFinish, 'status' | 'errorCode'>) => {
+    if (finished) return
+    finished = true
+    await ports.jobs.finish(jobId, {
+      ...result,
+      latencyMs: Date.now() - started,
+      ...(usage ? { model: usage.model, tokensIn: usage.tokensIn, tokensOut: usage.tokensOut, costUsd: usage.costUsd } : {}),
+      ...(usesModel && model.provider ? { provider: model.provider } : {}),
+    })
+  }
+
+  const { id: jobId } = await ports.jobs.start(caller, {
+    kind: request.kind,
+    boardId: board.id,
+    inputRef: inputRefOf(request),
+    ...(usesModel ? { model: model.model, ...(model.provider ? { provider: model.provider } : {}) } : {}),
+  })
+  const batchId = newId('batch')
+  const progress = (stage: AiStage): AiStreamEvent => ({ type: 'progress', stage, fraction: (STAGES.indexOf(stage) + 1) / STAGES.length })
+
+  try {
+    yield { type: 'job', jobId, batchId, kind: request.kind }
+
+    const material = ingest(job)
+    yield progress('ingest')
+
+    signal?.throwIfAborted()
+    let ops: Op[]
+    const warnings: string[] = []
+    if (request.kind === 'expand_node') {
+      const node = board.snapshot.nodes.find((n) => n.id === request.nodeId) as GraphNode
+      const res = await model.generate({ task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(node, request.mode), schema: ExpandDraftSchema, signal })
+      usage = res.usage
+      yield progress('outline')
+      yield progress('connect')
+      ops = placeExpandDraft(res.output, node, request.mode, newId)
+    } else {
+      let draft
+      if (request.kind === 'import_markdown') {
+        draft = markdownToDraft(request.markdown)
+        if (!draft.nodes.length) throw new StreamError('input_unreadable', 'No headings or bullet points to import.')
+      } else {
+        const res = await model.generate({ task: 'outline', system: OUTLINE_SYSTEM, messages: outlineMessages(material!), schema: MapDraftSchema, signal })
+        usage = res.usage
+        draft = res.output
+      }
+      yield progress('outline')
+      const cleaned = cleanDraft(draft)
+      warnings.push(...cleaned.warnings)
+      yield progress('connect')
+      ops = placeMapDraft(cleaned.draft, {
+        snapshot: board.snapshot,
+        newId,
+        anchor: request.kind === 'generate_map' ? request.anchor : undefined,
+        targetClusterId: request.kind === 'generate_map' ? request.targetClusterId : undefined,
+      })
+    }
+
+    signal?.throwIfAborted()
+    const batch: OpBatch = {
+      batchId,
+      schemaVersion: OP_SCHEMA_VERSION,
+      boardId: board.id,
+      author: { type: 'ai', id: jobId },
+      ops,
+      state: 'proposed',
+      baseVersion: board.version,
+      createdAt: now().toISOString(),
+    }
+    const checked = checkBatch(board.snapshot, batch)
+    if (!checked.ok) throw new StreamError('invalid_output', `The proposal failed validation: ${checked.errors[0]?.message ?? 'unknown error'}`)
+    yield progress('validate')
+    yield progress('layout')
+
+    if (request.baseVersion < board.version) warnings.push('The board changed since you asked; this proposal is based on the latest version.')
+    for (const message of warnings) yield { type: 'warning', message }
+
+    for (let i = 0; i < ops.length; i += chunkSize) {
+      signal?.throwIfAborted()
+      yield { type: 'ops', ops: ops.slice(i, i + chunkSize) }
+    }
+    if (usage) yield { type: 'usage', model: usage.model, tokensIn: usage.tokensIn, tokensOut: usage.tokensOut, ...(usage.costUsd !== undefined ? { costUsd: usage.costUsd } : {}) }
+    await finish({ status: 'done' })
+    yield { type: 'done', batch }
+  } catch (err) {
+    const event = toErrorEvent(err, signal, deps.logError)
+    await finish({ status: event.code === 'cancelled' ? 'cancelled' : 'error', errorCode: event.code })
+    yield event
+  } finally {
+    // The consumer stopped reading (the client went away) before a terminal event.
+    if (!finished) await finish({ status: 'cancelled', errorCode: 'cancelled' })
+  }
+}
+
+function ingest({ request, file }: PreparedJob): { topic: string } | { text: string } | null {
+  if (request.kind !== 'generate_map') return null
+  const input = request.input
+  if (input.kind === 'topic') return { topic: input.topic }
+  if (input.kind === 'text') return { text: input.text }
+  if (input.kind === 'url') throw new StreamError('input_unreadable', 'Reading web pages is not available yet.')
+  if (file && (file.mimeType.startsWith('text/') || file.mimeType === 'application/markdown')) {
+    const text = new TextDecoder().decode(file.bytes).trim()
+    if (text) return { text }
+  }
+  // PDF and slide extraction arrives with C1.2.
+  throw new StreamError('input_unreadable', `Can't read ${file?.name ?? 'this file'} yet.`)
+}
+
+function inputRefOf(request: AiJobRequest): Record<string, unknown> {
+  if (request.kind === 'generate_map') {
+    const i = request.input
+    return i.kind === 'file' ? { input: 'file', fileId: i.fileId } : { input: i.kind }
+  }
+  if (request.kind === 'expand_node') return { nodeId: request.nodeId, mode: request.mode }
+  return { input: 'markdown' }
+}
+
+function toErrorEvent(err: unknown, signal: AbortSignal | undefined, logError: JobDeps['logError']): Extract<AiStreamEvent, { type: 'error' }> {
+  if (signal?.aborted) return { type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false }
+  if (err instanceof StreamError || err instanceof ModelError) return { type: 'error', code: err.code, message: err.message, retryable: err.retryable }
+  ;(logError ?? ((m, e) => console.error(m, e)))('ai job failed', err)
+  return { type: 'error', code: 'internal', message: 'Something went wrong while making the proposal.', retryable: true }
+}

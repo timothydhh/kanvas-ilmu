@@ -1,0 +1,43 @@
+import { z } from 'zod'
+import type { AiJobRequest } from '../../../src/shared/ai'
+import { LIMITS } from '../../../src/shared/ops'
+
+const id = z.string().min(1).max(LIMITS.maxIdLength)
+
+const input = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('text'), text: z.string().trim().min(1).max(100_000) }),
+  z.strictObject({ kind: z.literal('file'), fileId: id }),
+  z.strictObject({ kind: z.literal('url'), url: z.url().max(LIMITS.maxUrlLength) }),
+  z.strictObject({ kind: z.literal('topic'), topic: z.string().trim().min(1).max(500) }),
+])
+
+const base = {
+  boardId: id,
+  baseVersion: z.number().int().min(0),
+  model: z
+    .strictObject({ provider: z.enum(['anthropic', 'openai', 'gemini', 'openrouter', 'ollama']), model: z.string().min(1).max(100) })
+    .optional(),
+}
+
+/** C-3 `AiJobRequest`, checked at the edge. Unknown keys are rejected, as everywhere else. */
+export const AiJobRequestSchema = z.discriminatedUnion('kind', [
+  z.strictObject({
+    ...base,
+    kind: z.literal('generate_map'),
+    input,
+    anchor: z.strictObject({ x: z.number(), y: z.number() }).optional(),
+    targetClusterId: id.optional(),
+  }),
+  z.strictObject({ ...base, kind: z.literal('expand_node'), nodeId: id, mode: z.enum(['deeper', 'example', 'analogy']) }),
+  z.strictObject({ ...base, kind: z.literal('import_markdown'), markdown: z.string().min(1).max(200_000) }),
+])
+
+// Fails to compile when C-3 and this schema drift apart, e.g. when a new job kind lands in ai.ts.
+type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
+type Assert<T extends true> = T
+export type SchemaMatchesC3 = Assert<Same<z.infer<typeof AiJobRequestSchema>, AiJobRequest>>
+
+/** One line per problem, e.g. "input.topic: Too small". */
+export function describeIssues(error: z.ZodError): string {
+  return error.issues.map((i) => `${i.path.join('.') || 'body'}: ${i.message}`).join('; ')
+}
