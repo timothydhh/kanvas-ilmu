@@ -113,15 +113,29 @@ describe('pinned and recent', () => {
 
 describe('upcomingDates', () => {
   const now = new Date(2026, 11, 2, 15, 30).getTime() // 2 Dec 2026, afternoon, local time
-  it('counts calendar days, includes overdue, drops far dates, sorts', () => {
+  const ids = (list: ReturnType<typeof upcomingDates>) => list.map((u) => `${u.project.id}:${u.kind}:${u.days}`)
+
+  it('counts calendar days and puts upcoming first, then overdue deadlines nearest-first', () => {
     const list = upcomingDates([
       proj('far', { examDate: '2027-03-01' }),
       proj('soon', { examDate: '2026-12-05' }),
       proj('today', { type: 'project', deadline: '2026-12-02' }),
       proj('late', { type: 'project', deadline: '2026-12-01' }),
+      proj('later', { type: 'project', deadline: '2026-11-28' }),
       proj('none'),
     ], now)
-    expect(list.map((u) => [u.project.id, u.kind, u.days])).toEqual([['late', 'deadline', -1], ['today', 'deadline', 0], ['soon', 'exam', 3]])
+    expect(ids(list)).toEqual(['today:deadline:0', 'soon:exam:3', 'late:deadline:-1', 'later:deadline:-4'])
+  })
+  it('never shows a finished exam, and last semester cannot push next week out of the first five rows', () => {
+    const old = ['2026-05-10', '2026-05-20', '2026-06-01', '2026-06-15', '2026-06-20'].map((d, i) => proj(`old${i}`, { examDate: d }))
+    const list = upcomingDates([...old, proj('NEXT-WEEK', { examDate: '2026-12-09' })], now)
+    expect(ids(list)).toEqual(['NEXT-WEEK:exam:7'])
+    expect(ids(list.slice(0, 5))).toContain('NEXT-WEEK:exam:7')
+  })
+  it('yesterday\'s exam is gone, but a deadline missed within a week still shows', () => {
+    expect(upcomingDates([proj('e', { examDate: '2026-12-01' })], now)).toEqual([])
+    expect(ids(upcomingDates([proj('d', { type: 'project', deadline: '2026-11-25' })], now))).toEqual(['d:deadline:-7'])
+    expect(upcomingDates([proj('d', { type: 'project', deadline: '2026-11-24' })], now)).toEqual([])
   })
   it('ignores bad dates and reads older timestamp data by its day', () => {
     expect(upcomingDates([proj('x', { examDate: 'nope' })], now)).toEqual([])

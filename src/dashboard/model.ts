@@ -176,7 +176,14 @@ function parseCalendarDay(stored: string | undefined): number | null {
   return m ? dayNumber(+m[1], +m[2], +m[3]) : null
 }
 
-/** Exam dates and deadlines that are overdue or within `horizonDays`, soonest first. */
+/** A missed deadline stays actionable for a week; after that the project card is the place for it. */
+export const OVERDUE_WINDOW_DAYS = 7
+
+/**
+ * What Today shows: exams from today onward, and deadlines from today onward plus a short overdue window.
+ * A finished exam isn't "overdue", so it never appears. Upcoming comes first (today, tomorrow, …), then
+ * overdue deadlines, most recent first, so a row cap can never hide what's next.
+ */
 export function upcomingDates(projects: readonly Project[], now: number, horizonDays = 14): Upcoming[] {
   const d = new Date(now)
   const today = dayNumber(d.getFullYear(), d.getMonth() + 1, d.getDate()) // today's date where the user is
@@ -186,10 +193,12 @@ export function upcomingDates(projects: readonly Project[], now: number, horizon
       const day = parseCalendarDay(stored)
       if (day === null) continue
       const days = day - today
-      if (days <= horizonDays) out.push({ project, kind, days })
+      const earliest = kind === 'deadline' ? -OVERDUE_WINDOW_DAYS : 0
+      if (days >= earliest && days <= horizonDays) out.push({ project, kind, days })
     }
   }
-  return out.sort((a, b) => a.days - b.days)
+  const rank = (u: Upcoming) => (u.days >= 0 ? u.days : 1000 - u.days) // upcoming ascending, then overdue nearest-first
+  return out.sort((a, b) => rank(a) - rank(b))
 }
 
 /**
