@@ -172,8 +172,17 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
   useEffect(() => store.onError((m) => showToastRef.current(m)), [store])
 
   // ---- undo / redo (A0.2): one action = one batch = one step ----
-  const history = useMemo(() => createHistory(store, { onDropped: (m) => showToastRef.current(m) }), [store])
-  useEffect(() => () => history.dispose(), [history])
+  // Created inside the effect so React StrictMode's mount, cleanup, mount cycle gets a live history
+  // (a useMemo'd one would be disposed by the first cleanup and never listen again).
+  const historyRef = useRef<ReturnType<typeof createHistory> | null>(null)
+  useEffect(() => {
+    const h = createHistory(store, { onDropped: (m) => showToastRef.current(m) })
+    historyRef.current = h
+    return () => {
+      h.dispose()
+      if (historyRef.current === h) historyRef.current = null
+    }
+  }, [store])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey) return
@@ -184,11 +193,12 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
       // Let text fields keep their own undo; ignore while a drag, the wheel, or the sub-canvas is active.
       if (isTyping() || live.current.sub || live.current.wheel || live.current.dragPos.size) return
       e.preventDefault()
-      if (isUndo ? history.undo() : history.redo()) showToastRef.current(isUndo ? 'Undone' : 'Redone')
+      const h = historyRef.current
+      if (h && (isUndo ? h.undo() : h.redo())) showToastRef.current(isUndo ? 'Undone' : 'Redone')
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [history])
+  }, [])
 
   const effectiveStatus = useCallback(
     (n: ViewNode): MasteryStatus => (layer === 'team' ? n.teamStatus ?? 'new' : n.status),
@@ -381,7 +391,7 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTyping() || live.current.sub || live.current.wheel) return
-      if (e.key === 'Shift' && !e.repeat) {
+      if (e.key === 'Shift' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
         openWheelAt(camera.mouseRef.current.x, camera.mouseRef.current.y, 'hold')
       } else if (e.key === 'Escape') {
         setBriefNodeId(null)
