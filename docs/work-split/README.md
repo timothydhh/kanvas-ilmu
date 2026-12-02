@@ -1,7 +1,7 @@
 # Work split: three tracks, four contracts
 
 Status: draft. Derived from [PRD v0.2](../PRD.md) §11, [Study Friend](../PRD-study-friend.md), and the two-track split it replaces.
-Owners: **Track A** = timothydhh · **Track B** = Nathanael Joshua · **Track C** = _TBD (third maintainer)_
+Owners: **Track A** = timothydhh · **Track B** = Nathanael Joshua · **Track C** = @nicklj22
 
 The work is split into three tracks. Each person owns one track, ships against its PRD, and reviews the PRs of the tracks they share a contract with.
 
@@ -87,8 +87,8 @@ The real handoffs:
 
 ## 4. Onboarding the third maintainer (Track C)
 
-1. Add their GitHub handle here, in `AGENTS.md` §2, and in `.github/CODEOWNERS` for `src/shared/ai.ts` and `server/src/ai/`.
-2. Create the label `track:ai` and move open AI issues to it (`track:backend-ai` becomes `track:backend`).
+1. ~~Add their GitHub handle here, in `AGENTS.md` §2, and in `.github/CODEOWNERS` for `src/shared/ai.ts` and `server/src/ai/`.~~ Done: @nicklj22.
+2. ~~Create the labels `track:ai` and `track:backend`.~~ Done. Move open AI issues to `track:ai`; `track:backend-ai` is retired.
 3. Hand over C-3 (`src/shared/ai.ts`): B stays a reviewer.
 4. Agree C-4 with B in week 1 and merge it with an in-memory fake.
 5. Their agent (if any) follows `AGENTS.md` like the others.

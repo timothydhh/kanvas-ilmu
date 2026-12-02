@@ -1,3 +1,10 @@
 # Shared contracts between Track A (Canvas & UX) and Track B (Backend & AI).
 # Changes here need review from the other maintainer. See src/shared/README.md.
 /src/shared/  @timothydhh @nathanaeljs23
+
+# Three-track split (docs/work-split/README.md). Later lines win for matching paths.
+# C-3 AI stream contract: Track C authors, Tracks A and B review.
+/src/shared/ai.ts      @nicklj22 @timothydhh @nathanaeljs23
+/src/shared/layout.ts  @nicklj22 @timothydhh @nathanaeljs23
+# Track C's AI module and the C-4 ports it runs on (Track B authors ports.ts).
+/server/src/ai/        @nicklj22 @nathanaeljs23

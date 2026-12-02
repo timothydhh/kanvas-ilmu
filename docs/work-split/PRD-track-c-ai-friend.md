@@ -1,7 +1,7 @@
 # PRD: Track C, AI & Friend
 
 Status: draft. Parent: [PRD v0.2](../PRD.md) §8–9 · [Study Friend](../PRD-study-friend.md) · Split overview: [README](./README.md)
-Owner: _TBD (third maintainer)_ · Reviewers: Nathanael Joshua (Track B, for C-4 and migrations), timothydhh (Track A, for C-3)
+Owner: @nicklj22 · Reviewers: Nathanael Joshua (Track B, for C-4 and migrations), timothydhh (Track A, for C-3)
 
 ## 1. Mission
 

@@ -27,7 +27,7 @@ Read the relevant track PRD before starting a feature. Requirement IDs are the u
 | --- | --- | --- |
 | **A: Canvas & UX** | @timothydhh | Everything in the browser: `src/` except `src/shared/api.ts`, `src/shared/ai.ts`, `src/shared/layout.ts`, and `src/api/real/` |
 | **B: Backend & Platform** | @nathanaeljs23 | The server and its data: `server/` except `server/src/ai/`, `supabase/`, the real C-2 client (`src/api/real/` except its `ai.ts`), sync, storage, deployment |
-| **C: AI & Friend** | _TBD (third maintainer)_ | Everything a model touches: `server/src/ai/`, `src/shared/ai.ts`, `src/shared/layout.ts`, `src/api/real/ai.ts`, `evals/`, the Friend engine, MCP |
+| **C: AI & Friend** | @nicklj22 | Everything a model touches: `server/src/ai/`, `src/shared/ai.ts`, `src/shared/layout.ts`, `src/api/real/ai.ts`, `evals/`, the Friend engine, MCP |
 
 Track A has two agents (Kiro and its own Claude Code session); their file ownership is in `docs/work-split/track-a-agents.md`. Track B's Claude Code is a different session. Track C's agent, if any, follows this file like the others.
 
