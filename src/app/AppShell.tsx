@@ -11,7 +11,7 @@ import { boardPath, navigate, useRoute } from './router'
  * The app around the canvas: login, then the dashboard at `/` and a board at `/board/:id`.
  * `renderBoard` is how the canvas plugs in (Kiro's `<BoardView boardId api />` once it exists).
  */
-export function AppShell({ api, renderBoard }: { api: KanvasApi; renderBoard: (boardId: string, api: KanvasApi) => ReactNode }) {
+export function AppShell({ api, renderBoard }: { api: KanvasApi; renderBoard: (boardId: string, api: KanvasApi, opts: { focusNodeId?: string }) => ReactNode }) {
   return (
     <AuthProvider api={api}>
       <RequireAuth login={<LoginScreen />}>
@@ -21,16 +21,16 @@ export function AppShell({ api, renderBoard }: { api: KanvasApi; renderBoard: (b
   )
 }
 
-function Routes({ api, renderBoard }: { api: KanvasApi; renderBoard: (boardId: string, api: KanvasApi) => ReactNode }) {
+function Routes({ api, renderBoard }: { api: KanvasApi; renderBoard: (boardId: string, api: KanvasApi, opts: { focusNodeId?: string }) => ReactNode }) {
   const route = useRoute()
   if (route.name === 'invite') return <InviteAccept api={api} token={route.token} />
   if (route.name === 'board') {
     return (
       <>
-        {renderBoard(route.boardId, api)}
+        {renderBoard(route.boardId, api, { focusNodeId: route.nodeId })}
         <AccountChip api={api} onBack={() => navigate('/')} />
       </>
     )
   }
-  return <Dashboard api={api} onOpenBoard={(id) => navigate(boardPath(id))} />
+  return <Dashboard api={api} onOpenBoard={(id, nodeId) => navigate(boardPath(id, nodeId))} />
 }

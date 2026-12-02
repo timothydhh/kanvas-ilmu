@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useT } from '../i18n/useT'
 import type { StringKey } from '../i18n'
 import { useAuth } from '../auth/AuthProvider'
@@ -11,6 +11,8 @@ import { apiErrorKey } from '../ui/apiErrorKey'
 import { MoveDialog, NameDialog, NewProjectDialog } from './dialogs'
 import { buildFolderTree, dropZone, folderOptions, folderPath, planFolderDrop, type DropZone, type FolderNode } from './model'
 import { ProjectCard, type CardAction } from './ProjectCard'
+import { SearchBox } from './SearchBox'
+import { useBoardIndex } from './useBoardIndex'
 import './dashboard.css'
 
 type View = { kind: 'folder'; id: Id | null } | { kind: 'archive' } | { kind: 'trash' } | { kind: 'shared' }
@@ -25,7 +27,7 @@ type DialogState =
   | { kind: 'share'; project: Project }
   | null
 
-export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (boardId: Id) => void }) {
+export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (boardId: Id, nodeId?: Id) => void }) {
   const t = useT()
   const { session, signOut, busy } = useAuth()
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
@@ -39,6 +41,8 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
   const [dialog, setDialog] = useState<DialogState>(null)
   const [hint, setHint] = useState<{ id: Id | 'root'; zone: DropZone } | null>(null)
   const drag = useRef<Drag>(null)
+  const searchable = useMemo(() => [...projects, ...shared], [projects, shared])
+  const index = useBoardIndex(api, searchable)
 
   const viewKey = view.kind === 'folder' ? 'folder' : view.kind
   const load = useCallback(async () => {
@@ -191,6 +195,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
             )}
             {loaded && <p className="count">{t('dashboard.projectCount', { count: shownProjects.length })}</p>}
           </div>
+          <SearchBox docs={index.docs} loading={index.loading} onFirstUse={() => void index.ensure()} onPick={onOpenBoard} />
           {view.kind === 'folder' && (
             <div className="head-actions">
               {currentId && (
