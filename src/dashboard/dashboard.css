@@ -63,3 +63,18 @@
 }
 
 .card-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.move-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 320px; overflow: auto; }
+.move-list .ui-btn { width: 100%; text-align: left; }
+.loading { color: var(--muted); }
+
+.card-menu li button.danger { color: var(--rose); }
+.section { margin-bottom: 28px; }
+.section > h2 { margin: 0 0 10px; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.today { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-width: 520px; }
+.today li button { width: 100%; display: flex; justify-content: space-between; gap: 12px; padding: 10px 14px; border-radius: 10px; cursor: pointer; text-align: left; border: 1px solid var(--border); background: var(--panel); color: var(--text); font-size: 13px; }
+.today li button:hover { border-color: var(--border-strong); }
+.today .when { color: var(--amber); white-space: nowrap; }
+.today .when.late { color: var(--rose); }
+.today-empty { margin: 0; font-size: 13px; color: var(--muted); }
+
+.all-h { margin: 0 0 10px; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
