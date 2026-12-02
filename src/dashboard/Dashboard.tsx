@@ -11,7 +11,7 @@ import { apiErrorKey } from '../ui/apiErrorKey'
 import { ExpandCard } from '../ui/ExpandCard'
 import type { Rect } from '../ui/expandMath'
 import { MoveDialog, NameDialog, NewProjectDialog } from './dialogs'
-import { buildFolderTree, dropZone, folderOptions, folderPath, planFolderDrop, type DropZone, type FolderNode } from './model'
+import { buildFolderTree, dropZone, folderOptions, folderPath, pinnedProjects, planFolderDrop, recentProjects, upcomingDates, type DropZone, type FolderNode } from './model'
 import { ProjectCard, type CardAction } from './ProjectCard'
 import { ProjectPreview } from './ProjectPreview'
 import './dashboard.css'
@@ -154,6 +154,20 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
     return out
   }
 
+  const onRoot = view.kind === 'folder' && view.id === null
+  const pinned = pinnedProjects(projects)
+  const recent = recentProjects(projects, 4, pinned)
+  const upcoming = upcomingDates(projects, Date.now())
+  const openProject = async (p: Project) => {
+    const [b] = await api.boards.list(p.id)
+    if (b) onOpenBoard(b.id)
+  }
+  const when = (days: number) =>
+    days < 0 ? t('dashboard.today.when.overdue', { count: -days }) : days === 0 ? t('dashboard.today.when.today') : days === 1 ? t('dashboard.today.when.tomorrow') : t('dashboard.today.when.inDays', { count: days })
+  const card = (p: Project, key = p.id) => (
+    <ProjectCard key={key} api={api} project={p} draggable={view.kind === 'folder' && can(p.role, 'edit')} actions={projectActions(p)} onOpen={onOpenBoard} onDragStart={startDrag('project', p.id)} onDragEnd={endDrag} />
+  )
+
   const shownProjects = view.kind === 'folder' ? here : view.kind === 'shared' ? shared : extra.projects
   const shownFolders = view.kind === 'folder' ? subfolders : view.kind === 'shared' ? [] : extra.folders
   const empty = loaded && !shownProjects.length && !shownFolders.length
@@ -228,6 +242,41 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
         {!loaded && <p className="loading" role="status">{t('common.loading')}</p>}
         {empty && <p className="empty">{t(view.kind === 'archive' ? 'dashboard.empty.archive' : view.kind === 'trash' ? 'dashboard.empty.trash' : view.kind === 'shared' ? 'dashboard.empty.shared' : 'dashboard.empty')}</p>}
 
+        {onRoot && loaded && (
+          <>
+            <section className="section" aria-labelledby="sec-today">
+              <h2 id="sec-today">{t('dashboard.section.today')}</h2>
+              {upcoming.length ? (
+                <ul className="today">
+                  {upcoming.slice(0, 5).map((u) => (
+                    <li key={`${u.project.id}-${u.kind}`}>
+                      <button type="button" onClick={() => void openProject(u.project)}>
+                        <span>{t(u.kind === 'exam' ? 'dashboard.today.exam' : 'dashboard.today.deadline', { name: u.project.name })}</span>
+                        <span className={u.days < 0 ? 'when late' : 'when'}>{when(u.days)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="today-empty">{t('dashboard.today.empty')}</p>
+              )}
+            </section>
+            {pinned.length > 0 && (
+              <section className="section" aria-labelledby="sec-pinned">
+                <h2 id="sec-pinned">{t('dashboard.section.pinned')}</h2>
+                <div className="grid">{pinned.map((p) => card(p, `pin-${p.id}`))}</div>
+              </section>
+            )}
+            {recent.length > 0 && (
+              <section className="section" aria-labelledby="sec-recent">
+                <h2 id="sec-recent">{t('dashboard.section.recent')}</h2>
+                <div className="grid">{recent.map((p) => card(p, `rec-${p.id}`))}</div>
+              </section>
+            )}
+          </>
+        )}
+
+        {onRoot && loaded && (pinned.length > 0 || recent.length > 0) && <h2 className="all-h">{t('dashboard.section.all')}</h2>}
         <div className="grid">
           {shownFolders.map((f) => (
             <div
@@ -244,18 +293,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
               {view.kind !== 'folder' && <button type="button" className="ui-btn" onClick={() => void act(() => api.folders.restore(f.id))}>{t('common.restore')}</button>}
             </div>
           ))}
-          {shownProjects.map((p) => (
-            <ProjectCard
-              key={p.id}
-              api={api}
-              project={p}
-              draggable={view.kind === 'folder' && can(p.role, 'edit')}
-              actions={projectActions(p)}
-              onOpen={onOpenBoard}
-              onDragStart={startDrag('project', p.id)}
-              onDragEnd={endDrag}
-            />
-          ))}
+          {shownProjects.map((p) => card(p))}
         </div>
       </main>
 

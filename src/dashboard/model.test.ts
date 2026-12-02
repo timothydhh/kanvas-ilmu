@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { Folder } from '../shared/api'
+import type { Folder, Project } from '../shared/api'
 import { sampleBoard } from '../shared/fixtures/sampleBoard'
-import { formatCalendarDay, buildFolderTree, dropZone, folderOptions, folderPath, initials, needsSnapshot, planFolderDrop, relativeTime, thumbnail } from './model'
+import { buildFolderTree, dropZone, folderOptions, folderPath, formatCalendarDay, initials, needsSnapshot, pinnedProjects, planFolderDrop, recentProjects, relativeTime, thumbnail, upcomingDates } from './model'
 
 const f = (id: string, parentId: string | null, order: number): Folder => ({ id, workspaceId: 'w', parentId, name: id, order })
 const folders = [f('a', null, 0), f('b', null, 1), f('c', null, 2), f('a1', 'a', 0), f('a2', 'a', 1)]
@@ -106,5 +106,58 @@ describe('formatCalendarDay', () => {
   })
   it('passes through anything that is not a day', () => {
     expect(formatCalendarDay('soon')).toBe('soon')
+  })
+})
+
+const proj = (id: string, extra: Partial<Project> = {}): Project => ({
+  id, workspaceId: 'w', folderId: null, name: id, type: 'study', pinned: false, progress: 0, members: [], role: 'owner', updatedAt: '2026-12-01T00:00:00.000Z', ...extra,
+})
+
+describe('pinned and recent', () => {
+  const ps = [proj('a', { updatedAt: '2026-12-01T10:00:00Z' }), proj('b', { pinned: true, updatedAt: '2026-11-01T10:00:00Z' }), proj('c', { updatedAt: '2026-12-02T10:00:00Z' }), proj('d', { pinned: true, updatedAt: '2026-12-02T09:00:00Z' })]
+  it('pinned newest first', () => expect(pinnedProjects(ps).map((p) => p.id)).toEqual(['d', 'b']))
+  it('recent skips excluded and respects the limit', () => {
+    expect(recentProjects(ps, 2).map((p) => p.id)).toEqual(['c', 'd'])
+    expect(recentProjects(ps, 5, pinnedProjects(ps)).map((p) => p.id)).toEqual(['c', 'a'])
+  })
+})
+
+describe('upcomingDates', () => {
+  const now = new Date(2026, 11, 2, 15, 30).getTime() // 2 Dec 2026, afternoon, local time
+  const ids = (list: ReturnType<typeof upcomingDates>) => list.map((u) => `${u.project.id}:${u.kind}:${u.days}`)
+
+  it('counts calendar days and puts upcoming first, then overdue deadlines nearest-first', () => {
+    const list = upcomingDates([
+      proj('far', { examDate: '2027-03-01' }),
+      proj('soon', { examDate: '2026-12-05' }),
+      proj('today', { type: 'project', deadline: '2026-12-02' }),
+      proj('late', { type: 'project', deadline: '2026-12-01' }),
+      proj('later', { type: 'project', deadline: '2026-11-28' }),
+      proj('none'),
+    ], now)
+    expect(ids(list)).toEqual(['today:deadline:0', 'soon:exam:3', 'late:deadline:-1', 'later:deadline:-4'])
+  })
+  it('never shows a finished exam, and last semester cannot push next week out of the first five rows', () => {
+    const old = ['2026-05-10', '2026-05-20', '2026-06-01', '2026-06-15', '2026-06-20'].map((d, i) => proj(`old${i}`, { examDate: d }))
+    const list = upcomingDates([...old, proj('NEXT-WEEK', { examDate: '2026-12-09' })], now)
+    expect(ids(list)).toEqual(['NEXT-WEEK:exam:7'])
+    expect(ids(list.slice(0, 5))).toContain('NEXT-WEEK:exam:7')
+  })
+  it('yesterday\'s exam is gone, but a deadline missed within a week still shows', () => {
+    expect(upcomingDates([proj('e', { examDate: '2026-12-01' })], now)).toEqual([])
+    expect(ids(upcomingDates([proj('d', { type: 'project', deadline: '2026-11-25' })], now))).toEqual(['d:deadline:-7'])
+    expect(upcomingDates([proj('d', { type: 'project', deadline: '2026-11-24' })], now)).toEqual([])
+  })
+  it('ignores bad dates and reads older timestamp data by its day', () => {
+    expect(upcomingDates([proj('x', { examDate: 'nope' })], now)).toEqual([])
+    expect(upcomingDates([proj('y', { examDate: '2026-12-05T00:00:00.000Z' })], now)[0].days).toBe(3)
+  })
+  // The same calendar day must mean the same number of days everywhere, in any time zone.
+  it.each(['UTC', 'Asia/Jakarta', 'America/New_York', 'Pacific/Kiritimati', 'Pacific/Pago_Pago'])('is the same in %s', (tz) => {
+    vi.stubEnv('TZ', tz)
+    const localNow = new Date(2026, 11, 8, 12).getTime() // 8 Dec, noon where the user is
+    expect(upcomingDates([proj('e', { examDate: '2026-12-10' })], localNow)[0].days).toBe(2)
+    expect(upcomingDates([proj('e', { examDate: '2026-12-08' })], new Date(2026, 11, 8, 23, 59).getTime())[0].days).toBe(0)
+    vi.unstubAllEnvs()
   })
 })
