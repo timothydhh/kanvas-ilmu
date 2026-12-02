@@ -4,6 +4,7 @@ import type { CreateProjectInput, ProjectType } from '../shared/api'
 import type { Id } from '../shared/types'
 import { Dialog } from '../ui/Dialog'
 import type { FolderOption } from './model'
+import { BLANK, templatesFor } from './templates'
 
 /** Ask for a single name (new folder, rename folder). */
 export function NameDialog({ title, initial = '', submitLabel, onSubmit, onClose }: {
@@ -36,18 +37,20 @@ export function NameDialog({ title, initial = '', submitLabel, onSubmit, onClose
 }
 
 export function NewProjectDialog({ onSubmit, onClose }: {
-  onSubmit: (input: Pick<CreateProjectInput, 'name' | 'type' | 'examDate' | 'deadline'>) => void
+  onSubmit: (input: Pick<CreateProjectInput, 'name' | 'type' | 'examDate' | 'deadline'>, templateId: string) => void
   onClose: () => void
 }) {
   const t = useT()
   const [name, setName] = useState('')
   const [type, setType] = useState<ProjectType>('study')
   const [date, setDate] = useState('')
+  const [template, setTemplate] = useState(BLANK)
+  const templates = templatesFor(type)
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (!name.trim()) return
     const iso = date ? new Date(`${date}T00:00:00`).toISOString() : undefined
-    onSubmit({ name: name.trim(), type, ...(iso ? (type === 'study' ? { examDate: iso } : { deadline: iso }) : {}) })
+    onSubmit({ name: name.trim(), type, ...(iso ? (type === 'study' ? { examDate: iso } : { deadline: iso }) : {}) }, template)
   }
   return (
     <Dialog title={t('dashboard.dialog.newProject')} onClose={onClose}>
@@ -58,9 +61,16 @@ export function NewProjectDialog({ onSubmit, onClose }: {
         </label>
         <label className="ui-field">
           <span>{t('dashboard.dialog.type')}</span>
-          <select value={type} onChange={(e) => setType(e.target.value as ProjectType)}>
+          <select value={type} onChange={(e) => { setType(e.target.value as ProjectType); setTemplate(BLANK) }}>
             <option value="study">{t('dashboard.dialog.type.study')}</option>
             <option value="project">{t('dashboard.dialog.type.project')}</option>
+          </select>
+        </label>
+        <label className="ui-field">
+          <span>{t('template.label')}</span>
+          <select value={template} onChange={(e) => setTemplate(e.target.value)}>
+            <option value={BLANK}>{t('template.blank')}</option>
+            {templates.map((tpl) => <option key={tpl.id} value={tpl.id}>{t(tpl.label)}</option>)}
           </select>
         </label>
         <label className="ui-field">
