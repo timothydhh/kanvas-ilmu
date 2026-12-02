@@ -140,6 +140,8 @@ export const en = {
   'dashboard.folder.move': 'Move folder…',
   'dashboard.dialog.move': 'Move “{name}” to',
   'dashboard.dialog.moveTop': 'All projects (top level)',
+  'dashboard.menu.open': 'Open',
+  'dashboard.menu.label': 'Actions',
   'dashboard.section.today': 'Today',
   'dashboard.section.pinned': 'Pinned',
   'dashboard.section.recent': 'Recently edited',
