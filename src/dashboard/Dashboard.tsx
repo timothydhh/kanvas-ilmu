@@ -12,7 +12,7 @@ import { ContextMenu, useContextMenu, type MenuItem } from '../ui/ContextMenu'
 import { MoveDialog, NameDialog, NewProjectDialog } from './dialogs'
 import { buildFolderTree, dropZone, folderOptions, folderPath, pinnedProjects, planFolderDrop, recentProjects, upcomingDates, type DropZone, type FolderNode } from './model'
 import { ProjectCard, type CardAction } from './ProjectCard'
-import { BLANK, TEMPLATES, templateBatch } from './templates'
+import { applyTemplate, BLANK, TEMPLATES, templateBatch } from './templates'
 import './dashboard.css'
 
 type View = { kind: 'folder'; id: Id | null } | { kind: 'archive' } | { kind: 'trash' } | { kind: 'shared' }
@@ -332,7 +332,8 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
               const [b] = await api.boards.list(p.id)
               if (!b) return
               const tpl = templateId === BLANK ? null : TEMPLATES.find((x) => x.id === templateId)
-              if (tpl && session) await api.boards.submitOps(templateBatch(tpl, b.id, session.user.id, newId, t))
+              // Open the board even if the template could not be saved: an empty board beats a stuck dialog.
+              if (tpl && session) await applyTemplate(api, templateBatch(tpl, b.id, session.user.id, newId, t))
               onOpenBoard(b.id)
             })
           }}

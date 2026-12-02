@@ -4,7 +4,7 @@
  */
 import type { StringKey } from '../i18n'
 import { OP_SCHEMA_VERSION, type Op, type OpBatch } from '../shared/ops'
-import type { ProjectType } from '../shared/api'
+import { isApiError, type KanvasApi, type ProjectType } from '../shared/api'
 import type { ClusterTheme, Id, NodeFields, NodeKind } from '../shared/types'
 
 type Translate = (key: StringKey) => string
@@ -86,4 +86,22 @@ export function templateBatch(tpl: TemplateDef, boardId: Id, userId: Id, newId: 
     batchId: newId('batch'), schemaVersion: OP_SCHEMA_VERSION, boardId, author: { type: 'user', id: userId },
     ops: templateOps(tpl, newId, t), state: 'applied', baseVersion: 0, createdAt: new Date().toISOString(),
   }
+}
+
+/**
+ * Save a template's batch, retrying once if the failure is retryable (e.g. a blip while offline). Safe to retry:
+ * it is the same batch with the same `batchId`, and `submitOps` is idempotent by it. Returns whether it was saved.
+ * The caller opens the board either way, so a failed template leaves an empty board, never a stuck dialog.
+ */
+export async function applyTemplate(api: KanvasApi, batch: OpBatch, wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await api.boards.submitOps(batch)
+      return true
+    } catch (e) {
+      if (!(isApiError(e) && e.retryable)) return false
+      if (attempt === 0) await wait(400)
+    }
+  }
+  return false
 }
