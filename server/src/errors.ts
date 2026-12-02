@@ -1,30 +1,9 @@
+import { HTTPException } from 'hono/http-exception'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
+import type { ApiError, ApiErrorCode } from '../../src/shared/api'
+import type { BatchError } from '../../src/shared/ops'
 
-/**
- * Error body for every failed request. Mirrors `ApiError` in
- * src/shared/api.ts (contract C-2, PR #4). Switch to importing it from
- * src/shared once that PR is merged.
- */
-export type ApiErrorCode =
-  | 'unauthorized'
-  | 'forbidden'
-  | 'not_found'
-  | 'invalid_input'
-  | 'invalid_batch'
-  | 'conflict'
-  | 'rate_limited'
-  | 'quota_exceeded'
-  | 'offline'
-  | 'internal'
-
-export interface ApiErrorBody {
-  kind: 'api_error'
-  code: ApiErrorCode
-  message: string
-  retryable: boolean
-  /** Extra detail, e.g. validation issues. */
-  issues?: unknown[]
-}
+export type { ApiError, ApiErrorCode }
 
 const STATUS: Record<ApiErrorCode, ContentfulStatusCode> = {
   unauthorized: 401,
@@ -41,24 +20,39 @@ const STATUS: Record<ApiErrorCode, ContentfulStatusCode> = {
 
 const RETRYABLE = new Set<ApiErrorCode>(['conflict', 'rate_limited', 'offline', 'internal'])
 
-/** Throw from a route handler; the error handler turns it into an ApiErrorBody. */
+/** Throw from a route handler; the error handler turns it into an ApiError body (C-2). */
 export class HttpError extends Error {
+  readonly status: ContentfulStatusCode
+
   constructor(
     public readonly code: ApiErrorCode,
     message: string,
-    public readonly issues?: unknown[],
+    public readonly batchErrors?: BatchError[],
+    /** Override the default status for this code (e.g. 413 for an oversized body). */
+    status?: ContentfulStatusCode,
   ) {
     super(message)
     this.name = 'HttpError'
+    this.status = status ?? STATUS[code]
   }
 
-  get status(): ContentfulStatusCode {
-    return STATUS[this.code]
-  }
-
-  toBody(): ApiErrorBody {
-    const body: ApiErrorBody = { kind: 'api_error', code: this.code, message: this.message, retryable: RETRYABLE.has(this.code) }
-    if (this.issues) body.issues = this.issues
+  toBody(): ApiError {
+    const body: ApiError = { kind: 'api_error', code: this.code, message: this.message, retryable: RETRYABLE.has(this.code) }
+    if (this.batchErrors) body.batchErrors = this.batchErrors
     return body
   }
+}
+
+/** Maps any thrown value to an HttpError. Returns null for unexpected errors (→ 500). */
+export function toHttpError(err: unknown): HttpError | null {
+  if (err instanceof HttpError) return err
+  // Request.json() on a malformed body. A client bug, not something to retry.
+  if (err instanceof SyntaxError) return new HttpError('invalid_input', 'request body is not valid JSON')
+  if (err instanceof HTTPException) {
+    const s = err.status
+    const code: ApiErrorCode =
+      s === 401 ? 'unauthorized' : s === 403 ? 'forbidden' : s === 404 ? 'not_found' : s === 429 ? 'rate_limited' : s >= 500 ? 'internal' : 'invalid_input'
+    return new HttpError(code, err.message || 'bad request', undefined, s as ContentfulStatusCode)
+  }
+  return null
 }

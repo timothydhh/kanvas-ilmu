@@ -28,11 +28,11 @@ npm run dev            # http://localhost:8787/health
 | `src/index.ts` | Process entry: loads config, starts the HTTP server |
 | `src/app.ts` | `createApp(config)`: middleware, routes, error handling. No `listen`, so tests call `app.request()` |
 | `src/config.ts` | Environment variables, validated with Zod at startup |
-| `src/errors.ts` | `HttpError` → the `ApiError` JSON body from contract C-2 |
+| `src/errors.ts` | `HttpError` → the C-2 `ApiError` body (types imported from `src/shared/api.ts`) |
 
 ## Conventions
 
-- Every error response is `{ kind: 'api_error', code, message, retryable }` (C-2, `src/shared/api.ts`). Throw `HttpError` in handlers; unexpected errors become `internal` without leaking details, and are logged with the request id.
+- Every error response is the C-2 `ApiError` (`src/shared/api.ts`): `{ kind: "api_error", code, message, retryable, batchErrors? }`. Throw `HttpError` in handlers. Malformed JSON and framework errors become 4xx; anything unexpected becomes `internal` (500) without leaking details and is logged with the request id.
 - Request bodies are capped by `MAX_BODY_BYTES` (default 5 MB).
 - CORS only allows origins in `CORS_ORIGINS`.
 - Shared logic (op validation, types) is imported from `../src/shared`, never copied.

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
+import { HTTPException } from 'hono/http-exception'
 import { createApp } from './app'
 import { loadConfig } from './config'
 import { HttpError } from './errors'
@@ -44,8 +45,38 @@ describe('app', () => {
     const app = createApp(config)
     app.post('/echo', async (c) => c.json(await c.req.json()))
     const res = await app.request('/echo', { method: 'POST', body: JSON.stringify({ x: 'a'.repeat(200) }), headers: { 'Content-Type': 'application/json' } })
-    expect(res.status).toBe(400)
-    expect(await res.json()).toMatchObject({ code: 'invalid_input' })
+    expect(res.status).toBe(413)
+    expect(await res.json()).toMatchObject({ code: 'invalid_input', retryable: false })
+  })
+
+  it('malformed JSON and framework errors are 4xx, not retryable 500s', async () => {
+    const app = createApp(config)
+    app.post('/echo', async (c) => c.json(await c.req.json()))
+    app.get('/teapot', () => {
+      throw new HTTPException(400, { message: 'bad thing' })
+    })
+    const bad = await app.request('/echo', { method: 'POST', body: '{not json', headers: { 'Content-Type': 'application/json' } })
+    expect(bad.status).toBe(400)
+    expect(await bad.json()).toEqual({ kind: 'api_error', code: 'invalid_input', message: 'request body is not valid JSON', retryable: false })
+    const t = await app.request('/teapot')
+    expect(t.status).toBe(400)
+    expect(await t.json()).toMatchObject({ code: 'invalid_input', message: 'bad thing', retryable: false })
+  })
+
+  it('validation errors are sent as batchErrors (C-2 ApiError)', async () => {
+    const app = createApp(config)
+    app.get('/bad-batch', () => {
+      throw new HttpError('invalid_batch', 'batch failed validation', [{ code: 'missing_node', opIndex: 0, message: 'node x not found' }])
+    })
+    const res = await app.request('/bad-batch')
+    expect(res.status).toBe(422)
+    expect(await res.json()).toEqual({
+      kind: 'api_error',
+      code: 'invalid_batch',
+      message: 'batch failed validation',
+      retryable: false,
+      batchErrors: [{ code: 'missing_node', opIndex: 0, message: 'node x not found' }],
+    })
   })
 
   it('maps HttpError and hides unexpected errors', async () => {
