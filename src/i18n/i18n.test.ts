@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { en } from './en'
-import { getLocale, registerLocale, setLocale, subscribeLocale, t, type StringKey } from './index'
+import { getLocale, getSnapshot, registerLocale, setLocale, subscribeLocale, t, type StringKey } from './index'
 
 afterEach(() => setLocale('en'))
 
@@ -34,6 +34,26 @@ describe('locales', () => {
     setLocale('xx')
     expect(getLocale()).toBe('en')
     off()
+  })
+})
+
+describe('robustness', () => {
+  it('changes the snapshot when strings for the active language are added', () => {
+    const before = getSnapshot()
+    registerLocale('en', { 'common.save': 'Save it' })
+    expect(getSnapshot()).not.toBe(before)
+    expect(t('common.save')).toBe('Save it')
+    registerLocale('en', { 'common.save': 'Save' })
+  })
+  it('changes the snapshot on a language switch', () => {
+    registerLocale('id', {})
+    const before = getSnapshot()
+    setLocale('id')
+    expect(getSnapshot()).not.toBe(before)
+  })
+  it('ignores keys that only exist on Object.prototype', () => {
+    expect(t('constructor' as StringKey)).toBe('constructor')
+    expect(t('toString' as StringKey, { count: 2 })).toBe('toString')
   })
 })
 

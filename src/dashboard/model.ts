@@ -191,3 +191,11 @@ export function upcomingDates(projects: readonly Project[], now: number, horizon
   }
   return out.sort((a, b) => a.days - b.days)
 }
+
+/**
+ * Should the card fetch the board to draw its own thumbnail? Not when the server gave a `thumbnailUrl`
+ * (saves a `boards.list` and a `boards.get` per card), unless that image failed to load.
+ */
+export function needsSnapshot(thumbnailUrl: string | undefined, failedUrl: string | null): boolean {
+  return !thumbnailUrl || failedUrl === thumbnailUrl
+}
