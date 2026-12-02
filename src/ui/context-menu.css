@@ -1,0 +1,14 @@
+.ctx-menu {
+  position: fixed; z-index: 100; min-width: 190px; margin: 0; padding: 5px; list-style: none; outline: none;
+  border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
+  box-shadow: var(--shadow);
+}
+.ctx-menu li.sep { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--border); }
+.ctx-menu button {
+  display: flex; align-items: center; justify-content: space-between; gap: 18px; width: 100%;
+  padding: 7px 10px; border: 0; border-radius: 8px; background: none; color: inherit; text-align: left; font: inherit; font-size: 13px; cursor: pointer;
+}
+.ctx-menu button.on { background: var(--surface-2); }
+.ctx-menu button.danger { color: var(--rose); }
+.ctx-menu button:disabled { opacity: 0.45; cursor: default; }
+.ctx-menu kbd { font-size: 11px; color: var(--muted); }

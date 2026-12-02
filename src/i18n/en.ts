@@ -109,6 +109,8 @@ export const en = {
   'preview.nodes_other': '{count} nodes',
   'preview.role': 'Your access',
   'preview.hint': 'Space or Esc to close, ← → for the neighbouring project',
+  'dashboard.menu.open': 'Open',
+  'dashboard.menu.label': 'Actions',
   'dashboard.section.today': 'Today',
   'dashboard.section.pinned': 'Pinned',
   'dashboard.section.recent': 'Recently edited',
