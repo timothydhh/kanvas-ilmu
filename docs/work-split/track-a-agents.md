@@ -60,4 +60,4 @@ Phase 1 (preview): Kiro takes A1.1–A1.6 (toolbar, editing) and A1.8 (proposal 
 - Branches: `feat/<ID>-<short>` as usual. One agent per branch; never commit to the other agent's branch.
 - Need something from the other agent: open an issue with **their** label plus `handoff`, same format as AGENTS.md §7. Keep working against a stub meanwhile.
 - Before starting, `git pull` and check `gh pr list` for open PRs touching your files.
-- Each agent's PR gets reviewed by @nathanaeljs23 (Track B) as usual, plus the AI review workflow.
+- Each agent's PR gets reviewed by @nathanaeljs23 (Track B) as usual.

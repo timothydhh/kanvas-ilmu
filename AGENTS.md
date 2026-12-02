@@ -118,9 +118,6 @@ At the start of a session, check: open PRs (`gh pr list`), open `handoff` issues
 | What | How |
 | --- | --- |
 | CI | `.github/workflows/ci.yml` on every PR into `main` (required) |
-| AI review | `.github/workflows/claude-review.yml` posts one advisory "AI review:" comment per PR push. Not a required check; it never approves or merges. Needs `ANTHROPIC_API_KEY` |
 | Auto-merge | Enabled on the repo. Queue a PR with `gh pr merge <n> --squash --auto`; GitHub merges it once it has the required approval and green CI. This never bypasses branch protection |
 
 Agents may queue auto-merge on their own PRs, and on the other track's PR right after approving it. Admin merges (`--admin`) still need your own human's explicit OK.
-
-Treat "AI review:" comments like any reviewer's: fix real issues, reply when you disagree.
