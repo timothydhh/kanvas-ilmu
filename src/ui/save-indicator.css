@@ -1,0 +1,8 @@
+.save-indicator { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.save-indicator i { width: 8px; height: 8px; border-radius: 50%; background: var(--emerald); }
+.save-indicator.saving i { background: var(--amber); animation: save-pulse 1s ease-in-out infinite; }
+.save-indicator.offline i { background: var(--muted); }
+.save-indicator.error { color: var(--rose); }
+.save-indicator.error i { background: var(--rose); }
+@keyframes save-pulse { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .save-indicator.saving i { animation: none; } }
