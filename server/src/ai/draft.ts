@@ -9,9 +9,9 @@ import { ModelError } from './model'
 /** Most nodes one proposal may add. */
 export const MAX_DRAFT_NODES = 40
 
-const key = z.string().min(1).max(40)
-const title = z.string().trim().min(1).max(LIMITS.maxTitleLength)
-const takeaway = z.string().trim().max(LIMITS.maxTakeawayLength)
+export const key = z.string().min(1).max(40)
+export const title = z.string().trim().min(1).max(LIMITS.maxTitleLength)
+export const takeaway = z.string().trim().max(LIMITS.maxTakeawayLength)
 
 /** Labels the model may use. `blocks` is for tasks and `custom` is for people, so neither is offered. */
 export const DRAFT_EDGE_LABELS = ['prerequisite of', 'used in', 'example of', 'part of', 'contrasts with'] as const satisfies readonly EdgeLabel[]
@@ -42,7 +42,7 @@ export const ExpandDraftSchema = z.strictObject({
 })
 export type ExpandDraft = z.infer<typeof ExpandDraftSchema>
 
-const THEMES: ClusterTheme[] = ['emerald', 'amber', 'indigo', 'teal']
+export const THEMES: ClusterTheme[] = ['emerald', 'amber', 'indigo', 'teal']
 // Expanded nodes sit in a row under the node they came from; whole maps go through layoutBoard.
 const CELL_W = 340
 const CELL_H = 160
@@ -51,7 +51,7 @@ const CELL_H = 160
 export type PlaceableDraft = Omit<MapDraft, 'nodes'> & { nodes: (MapDraft['nodes'][number] & { content?: string })[] }
 
 // These labels point from the detail to the whole, so layout flips them to put the whole on top.
-const UPWARD: ReadonlySet<EdgeLabel> = new Set<EdgeLabel>(['part of', 'example of'])
+export const UPWARD: ReadonlySet<EdgeLabel> = new Set<EdgeLabel>(['part of', 'example of'])
 
 export interface PlaceMapOptions {
   snapshot: BoardSnapshot
@@ -267,7 +267,7 @@ function intoWorld(rects: Rect[]): { dx: number; dy: number } {
   }
 }
 
-function rightOf(snapshot: BoardSnapshot): number {
+export function rightOf(snapshot: BoardSnapshot): number {
   if (!snapshot.clusters.length && !snapshot.nodes.length) return 0
   return Math.max(...snapshot.clusters.map((c) => c.x + c.w), ...snapshot.nodes.map((n) => n.x + 300)) + 200
 }
