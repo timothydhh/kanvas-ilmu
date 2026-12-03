@@ -118,7 +118,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const snapshot = useBoardSnapshot(store)
   const progress = useProgress(progressStore)
   const [comments, setComments] = useState(initialComments)
-  /** The proposal being reviewed: its ops (already placed beside the board), and counts for the outcome. */
+  /** The running expand job from a node brief shortcut, so closing the brief or leaving the board can cancel it. */
+  const expandCtrl = useRef<AbortController | null>(null)
+  const [expanding, setExpanding] = useState(false)
   /** A proposal started from this canvas (a node brief shortcut), reviewed like the shell's. */
   const [ownProposal, setOwnProposal] = useState<{ jobId: string; batch: OpBatch } | undefined>()
   const proposal = shellProposal ?? ownProposal
@@ -128,6 +130,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       void ai?.reportOutcome(jobId, outcome).catch(() => {})
     } else shellResolved?.(jobId, outcome)
   }
+  /** The proposal being reviewed: its ops (already placed beside the board), and counts for the outcome. */
   const [pending, setPending] = useState<{ jobId: string; ops: Op[]; proposedNodes: number; acceptedNodes: number } | null>(null)
   const ctx = useContextMenu<CtxTarget>()
   /** The node title or box name being edited in place. */
@@ -168,6 +171,16 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   useEffect(() => {
     setMulti((m) => (m.length > 1 && selectedNodeId && m.includes(selectedNodeId) ? m : m.length ? [] : m))
   }, [selectedNodeId])
+  // Closing the brief, opening another one, or leaving the board aborts a running expand job.
+  const briefIdForAbort = briefNodeId
+  useEffect(
+    () => () => {
+      expandCtrl.current?.abort()
+      expandCtrl.current = null
+      setExpanding(false)
+    },
+    [briefIdForAbort],
+  )
   const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection })
   live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection }
 
@@ -480,22 +493,35 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const expandNode = useCallback(
     async (nodeId: string, kind: SpawnKind) => {
       if (!ai) return spawnChild(nodeId, kind)
+      if (expandCtrl.current) return // one job at a time (the shortcut buttons are disabled meanwhile)
       const mode = { explain: 'deeper', example: 'example', analogy: 'analogy' }[kind] as 'deeper' | 'example' | 'analogy'
+      const ctrl = new AbortController()
+      expandCtrl.current = ctrl
+      setExpanding(true)
       showToastRef.current('The AI is working on it…')
+      const finish = () => {
+        if (expandCtrl.current === ctrl) expandCtrl.current = null
+        setExpanding(false)
+      }
       try {
         let jobId: string | undefined
         let batch: OpBatch | null = null
         let failure: string | undefined
-        for await (const ev of ai.run({ kind: 'expand_node', boardId: store.boardId, baseVersion: store.getVersion(), nodeId, mode })) {
+        for await (const ev of ai.run({ kind: 'expand_node', boardId: store.boardId, baseVersion: store.getVersion(), nodeId, mode }, ctrl.signal)) {
           if (ev.type === 'job') jobId = ev.jobId
           else if (ev.type === 'done') batch = ev.batch
           else if (ev.type === 'error') failure = ev.message
         }
+        // The brief was closed (or the board left) while it ran: drop the answer instead of opening a proposal nobody asked for.
+        if (ctrl.signal.aborted) return
+        finish()
         if (batch && jobId) {
           setBriefNodeId(null)
           setOwnProposal({ jobId, batch })
         } else showToastRef.current(failure ?? 'The AI had nothing to add.')
       } catch (err) {
+        if (ctrl.signal.aborted) return
+        finish()
         showToastRef.current((err as { message?: string })?.message ?? 'The AI could not be reached.')
       }
     },
@@ -1091,6 +1117,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             connections={briefConnections}
             onClose={() => setBriefNodeId(null)}
             onSetStatus={(s) => setNodeStatus(briefNode.id, s)}
+            busy={expanding}
             onSpawn={(kind, snippet) => (snippet ? spawnChild(briefNode.id, kind, snippet) : void expandNode(briefNode.id, kind))}
             onAddComment={(text) =>
               setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { author: 'You', text }] }))
