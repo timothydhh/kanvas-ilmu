@@ -24,7 +24,7 @@ export interface AppDeps {
   sql?: Sql | null
   /** File storage. Defaults to Supabase Storage when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; in-memory in development; null otherwise. */
   storage?: ObjectStorage | null
-  /** Background jobs. When set, saves schedule thumbnail renders (B1.7); the worker that runs them is started in index.ts. */
+  /** The one background job queue for this process (B1.4), built and started in index.ts; others (e.g. the C-4 ports) take this one instead of creating their own. With storage, saves schedule thumbnail renders on it (B1.7). */
   queue?: Queue | null
 }
 
@@ -86,7 +86,8 @@ export function createApp(config: Config, deps: AppDeps = {}) {
     return c.json({ id, email })
   })
 
-  registerBoardRoutes(app, auth, sql, queue)
+  // Thumbnail jobs only have a handler when storage exists (index.ts), so only schedule them then.
+  registerBoardRoutes(app, auth, sql, storage ? queue : null)
   registerProjectRoutes(app, auth, sql, storage)
   registerSharingRoutes(app, auth, sql, config.APP_ORIGIN)
   registerFileRoutes(app, auth, sql, storage, config.MAX_FILE_BYTES)

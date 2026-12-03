@@ -54,7 +54,7 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
 
 /** `storage` signs `Project.thumbnailUrl` (B1.7); without it, projects are listed without thumbnails. */
 export function registerProjectRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof requireUser>, sql: Sql | null, storage: ObjectStorage | null = null) {
-  const sign: svc.SignThumbnail = (path) => signThumbnail(storage, path)
+  const sign: svc.SignThumbnail = (projectId, path) => signThumbnail(storage, projectId, path)
   const db = () => {
     if (!sql) throw new HttpError('offline', 'the database is not configured on this server', undefined, 503)
     return sql

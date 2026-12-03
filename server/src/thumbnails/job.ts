@@ -32,6 +32,14 @@ export interface ThumbnailDeps {
 
 export const thumbnailPath = (projectId: string, boardId: string, version: number) => `thumbnails/${projectId}/${boardId}-v${version}.svg`
 
+/**
+ * Whether `path` is one of this project's own thumbnails. Thumbnails share the bucket with uploads,
+ * so the server only ever signs or deletes a stored `thumbnail_path` that passes this check, even
+ * though clients can no longer write the column (review on #103).
+ */
+export const isOwnThumbnail = (projectId: string, path: string) =>
+  path.startsWith(`thumbnails/${projectId}/`) && !path.split('/').some((seg) => seg === '..' || seg === '.' || seg === '')
+
 /** Queue a render for this board, `delayMs` from now. Returns the job id (an existing one if a render is already pending). */
 export function scheduleThumbnail(queue: Queue, boardId: string, delayMs = THUMBNAIL_DEBOUNCE_MS): Promise<string> {
   return queue.enqueue({ kind: THUMBNAIL_JOB, payload: { boardId }, dedupeKey: boardId, runAt: new Date(Date.now() + delayMs), maxAttempts: 3 })
@@ -82,7 +90,7 @@ export async function renderProjectThumbnail({ sql, storage }: ThumbnailDeps, bo
         returning id`,
       [b.project_id, path, boardId, b.version],
     )
-    if (updated.rows.length && b.thumbnail_path) {
+    if (updated.rows.length && b.thumbnail_path && isOwnThumbnail(b.project_id, b.thumbnail_path)) {
       await storage.remove(b.thumbnail_path).catch((e) => console.error('[thumbnail] could not delete', b.thumbnail_path, e))
     }
     if (!updated.rows.length) {
@@ -98,10 +106,15 @@ export async function renderProjectThumbnail({ sql, storage }: ThumbnailDeps, bo
 
 /**
  * C-2 `Project.thumbnailUrl` for a stored path: a signed URL, or nothing when there is no thumbnail,
- * no storage, or signing fails (the dashboard then draws its own fallback).
+ * no storage, the path is not this project's own thumbnail, or signing fails (the dashboard then
+ * draws its own fallback).
  */
-export async function signThumbnail(storage: ObjectStorage | null, path: string | null): Promise<string | undefined> {
+export async function signThumbnail(storage: ObjectStorage | null, projectId: string, path: string | null): Promise<string | undefined> {
   if (!storage || !path) return undefined
+  if (!isOwnThumbnail(projectId, path)) {
+    console.error('[thumbnail] refusing to sign a path outside the project', projectId, path)
+    return undefined
+  }
   try {
     return await storage.signedUrl(path, THUMBNAIL_URL_SEC)
   } catch (e) {

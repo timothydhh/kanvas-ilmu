@@ -9,7 +9,7 @@ import { HttpError } from '../errors'
 import { createTestDb, type TestDb } from '../db/testDb'
 import { memoryStorage, StorageError, type ObjectStorage } from '../files/storage'
 import { createQueue, type Queue } from '../queue/queue'
-import { registerThumbnailJob, renderProjectThumbnail, scheduleThumbnail, THUMBNAIL_JOB } from './job'
+import { registerThumbnailJob, renderProjectThumbnail, scheduleThumbnail, signThumbnail, THUMBNAIL_JOB } from './job'
 import { renderThumbnailSvg } from './render'
 
 /** B1.7: thumbnails rendered by a queued job after saves, stored privately, listed as signed URLs. PGlite + memory storage. */
@@ -211,6 +211,12 @@ describe('after a save', () => {
     expect(errors).toHaveLength(1)
   })
 
+  it('with the shared queue but no storage, saves schedule no render (it would have no handler)', async () => {
+    const { call } = harness({ storage: null })
+    expect((await call('POST', `/boards/${boardId}/ops`, batch([addNode('n1')], 0))).status).toBe(200)
+    expect((await t.sql.query(`select 1 from queue_jobs`)).rows).toHaveLength(0)
+  })
+
   it('without a queue, saves work and nothing is scheduled', async () => {
     const { call } = harness({ queue: null })
     expect((await call('POST', `/boards/${boardId}/ops`, batch([addNode('n1')], 0))).status).toBe(200)
@@ -239,5 +245,38 @@ describe('thumbnailUrl in listings', () => {
     await t.sql.query(`update projects set thumbnail_path = 'thumbnails/x.svg' where id = $1`, [projectId])
     const { call } = harness({ storage: null })
     expect((await call<Project[]>('GET', `/workspaces/${workspaceId}/projects`)).body[0].thumbnailUrl).toBeUndefined()
+  })
+})
+
+describe("a thumbnail_path outside the project's own prefix (review on #103)", () => {
+  // The column is server-only since 20261204000000, but the code checks too: thumbnails share the
+  // bucket with uploads, so a foreign path must never be signed or deleted.
+  const OTHER = '00000000-0000-0000-0000-00000000f00d'
+  const FOREIGN = `${OTHER}/secret.pdf`
+
+  beforeEach(async () => {
+    await storage.put(FOREIGN, new TextEncoder().encode('%PDF'), 'application/pdf')
+    await t.sql.query(`update projects set thumbnail_path = $2 where id = $1`, [projectId, FOREIGN])
+  })
+
+  it('is not signed in listings', async () => {
+    const { call } = harness()
+    expect((await call<Project[]>('GET', `/workspaces/${workspaceId}/projects`)).body[0].thumbnailUrl).toBeUndefined()
+    expect((await call<Project>('GET', `/projects/${projectId}`)).body.thumbnailUrl).toBeUndefined()
+  })
+
+  it("another project's thumbnail prefix, or a path that climbs out of ours, is foreign too", async () => {
+    await storage.put(`thumbnails/${OTHER}/b-v1.svg`, new TextEncoder().encode('<svg/>'), 'image/svg+xml')
+    expect(await signThumbnail(storage, projectId, `thumbnails/${OTHER}/b-v1.svg`)).toBeUndefined()
+    expect(await signThumbnail(storage, projectId, `thumbnails/${projectId}/../${OTHER}/b-v1.svg`)).toBeUndefined()
+    await storage.put(`thumbnails/${projectId}/b-v1.svg`, new TextEncoder().encode('<svg/>'), 'image/svg+xml')
+    expect(await signThumbnail(storage, projectId, `thumbnails/${projectId}/b-v1.svg`)).toMatch(/^memory:\/\//)
+  })
+
+  it('is not deleted when the render replaces it', async () => {
+    await setBoard(boardId, 1, SNAP)
+    await renderProjectThumbnail({ sql: t.sql, storage }, boardId)
+    expect(await thumbPath()).toBe(`thumbnails/${projectId}/${boardId}-v1.svg`)
+    expect(storage.objects.has(FOREIGN)).toBe(true)
   })
 })

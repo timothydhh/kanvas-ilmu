@@ -8,10 +8,12 @@ import { registerThumbnailJob } from './thumbnails/job'
 const config = loadConfig()
 const sql = config.DATABASE_URL ? createPgSql(config.DATABASE_URL) : null
 const storage = defaultStorage(config)
-// Background jobs (B1.4) run in this process. Thumbnails (B1.7) need both the database and storage.
-const queue = sql && storage ? createQueue(sql) : null
-if (queue && sql && storage) {
-  registerThumbnailJob(queue, { sql, storage })
+// One background job queue (B1.4) for the whole process, whenever there is a database: Track C's
+// C-4 tasks run on it too. createApp gets this instance through deps.queue and must not make its own.
+// Thumbnails (B1.7) also need storage, so only their handler depends on it.
+const queue = sql ? createQueue(sql) : null
+if (queue && sql) {
+  if (storage) registerThumbnailJob(queue, { sql, storage })
   queue.start()
 }
 const app = createApp(config, { sql, storage, queue })

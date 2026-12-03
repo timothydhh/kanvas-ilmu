@@ -263,11 +263,11 @@ const toProject = (r: ProjectRow): Project => ({
 })
 
 /** Turns a stored `thumbnail_path` into C-2 `thumbnailUrl` (a signed URL), or undefined (B1.7). */
-export type SignThumbnail = (path: string | null) => Promise<string | undefined>
+export type SignThumbnail = (projectId: string, path: string | null) => Promise<string | undefined>
 const noThumbnail: SignThumbnail = async () => undefined
 
 async function withThumbnail(r: ProjectRow, sign: SignThumbnail): Promise<Project> {
-  const thumbnailUrl = await sign(r.thumbnail_path)
+  const thumbnailUrl = await sign(r.id, r.thumbnail_path)
   return { ...toProject(r), ...(thumbnailUrl ? { thumbnailUrl } : {}) }
 }
 
