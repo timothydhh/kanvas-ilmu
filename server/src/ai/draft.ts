@@ -58,9 +58,6 @@ const CELL_H = 160
 /** A draft whose nodes may carry body text. Markdown import fills `content`; the model never does. */
 export type PlaceableDraft = Omit<MapDraft, 'nodes'> & { nodes: (MapDraft['nodes'][number] & { content?: string })[] }
 
-// These labels point from the detail to the whole, so layout flips them to put the whole on top.
-export const UPWARD: ReadonlySet<EdgeLabel> = new Set<EdgeLabel>(['part of', 'example of'])
-
 export interface PlaceMapOptions {
   snapshot: BoardSnapshot
   newId: (prefix: string) => Id
@@ -108,7 +105,7 @@ export async function placeMapDraft(draft: PlaceableDraft, o: PlaceMapOptions): 
       // A target box is laid out as if it were new, then the nodes go just below it; the user drags them in on accept.
       clusters: target ? [{ id: target.id }] : boxes,
       nodes: order.flatMap((item) => ('box' in item ? [] : [{ id: item.id, clusterId: item.clusterId }])),
-      edges: edges.map((e) => (UPWARD.has(e.label) ? { from: e.to, to: e.from } : e)),
+      edges,
     },
     { origin: target ? { x: target.x, y: target.y + target.h } : (o.anchor ?? { x: rightOf(o.snapshot), y: 0 }) },
   )
