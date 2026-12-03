@@ -60,7 +60,7 @@ export function createApp(config: Config, deps: AppDeps = {}) {
     cors({
       origin: (origin) => (config.CORS_ORIGINS.includes(origin) ? origin : null),
       allowHeaders: ['Authorization', 'Content-Type'],
-      allowMethods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+      allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       maxAge: 600,
     }),
   )

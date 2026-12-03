@@ -7,7 +7,7 @@ import type { OpBatch } from '../../shared/ops'
 import type { Id } from '../../shared/types'
 import { apiErrorKey } from '../../ui/apiErrorKey'
 import { Dialog } from '../../ui/Dialog'
-import { buildRequest, consumeStream, initialRun, reduceRun, summarize, validateSource, type AiSource } from './aiRun'
+import { buildRequest, consumeStream, initialRun, partialBatch, reduceRun, summarize, validateSource, type AiSource } from './aiRun'
 import './ai.css'
 
 type Tab = 'topic' | 'text' | 'url' | 'file'
@@ -40,6 +40,8 @@ export function AiPromptDialog({ api, boardId, onAccept, onClose }: {
   const [run, dispatch] = useReducer(reduceRun, initialRun)
   const [accepting, setAccepting] = useState(false)
   const abort = useRef<AbortController | null>(null)
+  /** The board version this run was based on, for a partial batch after a failure. */
+  const runVersion = useRef(0)
   useEffect(() => () => abort.current?.abort(), [])
 
   const start = useCallback(async (e?: FormEvent) => {
@@ -62,6 +64,7 @@ export function AiPromptDialog({ api, boardId, onAccept, onClose }: {
     abort.current = ctrl
     try {
       const board = await api.boards.get(boardId)
+      runVersion.current = board.version
       // A PDF is stored first and referenced by id.
       source ??= { kind: 'file', fileId: (await api.files.upload(board.projectId, file!)).id }
       await consumeStream(api.ai.run(buildRequest(source, boardId, board.version), ctrl.signal), dispatch, ctrl.signal)
@@ -74,6 +77,12 @@ export function AiPromptDialog({ api, boardId, onAccept, onClose }: {
   const running = run.phase === 'running'
   const canGenerate = tab === 'file' ? !!file : (tab === 'topic' ? topic : tab === 'text' ? text : url).trim() !== ''
 
+  const partial = partialBatch(run, boardId, runVersion.current)
+  const acceptPartial = async () => {
+    if (!partial) return
+    setAccepting(true)
+    try { await onAccept(partial, partial.author.id); onClose() } catch (err) { dispatch({ type: 'client_error', message: t(apiErrorKey(err)) }); setAccepting(false) }
+  }
   const accept = async () => {
     if (!run.batch || !run.jobId) return
     setAccepting(true)
@@ -143,6 +152,7 @@ export function AiPromptDialog({ api, boardId, onAccept, onClose }: {
           {run.ops.length > 0 && <p className="ui-note">{t('ai.proposal.partial', { count: run.ops.length })}</p>}
           <div className="ui-actions">
             <button type="button" className="ui-btn" onClick={onClose}>{t('common.close')}</button>
+            {partial && <button type="button" className="ui-btn" disabled={accepting} onClick={() => void acceptPartial()}>{t('ai.proposal.acceptPartial')}</button>}
             {run.error.retryable && <button type="button" className="ui-btn primary" onClick={() => void start()}>{t('common.retry')}</button>}
           </div>
         </div>

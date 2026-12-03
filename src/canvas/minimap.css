@@ -1,0 +1,5 @@
+.minimap { position: absolute; right: 16px; bottom: 76px; z-index: 18; cursor: crosshair; touch-action: none; padding: 0; }
+.mm-box { opacity: 0.22; }
+.mm-node { opacity: 0.9; }
+.mm-view { fill: color-mix(in srgb, var(--indigo) 12%, transparent); stroke: var(--indigo); stroke-width: 1.5; pointer-events: none; }
+@media (max-width: 900px) { .minimap { display: none; } }
