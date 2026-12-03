@@ -17,7 +17,7 @@ try {
   const api = createApi()
   root.render(
     <StrictMode>
-      <AppShell api={api} renderBoard={(boardId, boardApi) => <BoardView boardId={boardId} api={boardApi} />} />
+      <AppShell api={api} renderBoard={(boardId, boardApi, { focusNodeId }) => <BoardView boardId={boardId} api={boardApi} focusNodeId={focusNodeId} />} />
     </StrictMode>,
   )
 } catch (e) {

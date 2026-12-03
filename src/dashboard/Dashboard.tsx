@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { useT } from '../i18n/useT'
 import type { StringKey } from '../i18n'
 import { useAuth } from '../auth/AuthProvider'
@@ -15,6 +15,8 @@ import { ContextMenu, useContextMenu, type MenuItem } from '../ui/ContextMenu'
 import { MoveDialog, NameDialog, NewProjectDialog } from './dialogs'
 import { buildFolderTree, dropZone, folderOptions, folderPath, pinnedProjects, planFolderDrop, recentProjects, upcomingDates, type DropZone, type FolderNode } from './model'
 import { ProjectCard, type CardAction } from './ProjectCard'
+import { SearchBox } from './SearchBox'
+import { useBoardIndex } from './useBoardIndex'
 import { ProjectPreview } from './ProjectPreview'
 import { applyTemplate, BLANK, TEMPLATES, templateBatch } from './templates'
 import './dashboard.css'
@@ -34,7 +36,7 @@ type DialogState =
 
 const newId = (prefix: string) => `${prefix}_${globalThis.crypto.randomUUID()}`
 
-export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (boardId: Id) => void }) {
+export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (boardId: Id, nodeId?: Id) => void }) {
   const t = useT()
   const { session, signOut, busy } = useAuth()
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
@@ -48,6 +50,8 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
   const [dialog, setDialog] = useState<DialogState>(null)
   const [hint, setHint] = useState<{ id: Id | 'root'; zone: DropZone } | null>(null)
   const drag = useRef<Drag>(null)
+  const searchable = useMemo(() => [...projects, ...shared], [projects, shared])
+  const index = useBoardIndex(api, searchable)
   const [preview, setPreview] = useState<{ projectId: Id; from: Rect | null } | null>(null)
   const ctx = useContextMenu<CtxTarget>()
 
@@ -250,6 +254,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
             )}
             {loaded && <p className="count">{t('dashboard.projectCount', { count: shownProjects.length })}</p>}
           </div>
+          <SearchBox docs={index.docs} loading={index.loading} onFirstUse={() => void index.ensure()} onPick={onOpenBoard} />
           {view.kind === 'folder' && (
             <div className="head-actions">
               {currentId && (
