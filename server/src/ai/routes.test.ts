@@ -255,14 +255,12 @@ describe('POST /ai/jobs: errors before the stream', () => {
     expect((await post(app, { ...topicJob, targetClusterId: 'zz' })).status).toBe(400)
   })
 
-  it('accepts a well-formed chat job at the schema but refuses it until Friend lands', async () => {
+  it('rejects a malformed chat job or an unknown conversation before the stream', async () => {
     const { app, model } = setup()
     const chat = { kind: 'chat', boardId: 'b1', baseVersion: 2, conversationId: null, message: 'What is ATP?' }
-    const res = await post(app, chat)
-    expect(res.status).toBe(400)
-    expect(await res.json()).toMatchObject({ code: 'invalid_input', message: 'chat jobs are not supported yet' })
     expect((await post(app, { ...chat, message: '  ' })).status).toBe(400)
     expect((await post(app, { ...chat, conversationId: undefined })).status).toBe(400)
+    expect((await post(app, { ...chat, conversationId: 'nope' })).status).toBe(404)
     expect(model.calls).toHaveLength(0)
   })
 })

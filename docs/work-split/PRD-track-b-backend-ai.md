@@ -1,93 +1,115 @@
-# PRD: Track B, Backend & AI
+# PRD: Track B, Backend & Platform
 
 Status: draft. Parent: [PRD v0.2](../PRD.md) · Split overview: [README](./README.md)
-Owner: Nathanael Joshua · Reviewer: timothydhh
+Owner: Nathanael Joshua · Reviewers: timothydhh (Track A), Track C owner (for C-4)
+
+> This file used to be "Backend & AI". With the three-track split, the AI side moved to [Track C](./PRD-track-c-ai-friend.md). The file name stays so existing links keep working. Old IDs that moved are listed in §7.
 
 ## 1. Mission
 
-Make work persistent, shared, and AI-powered. Track B owns everything behind the API: accounts, the database, the sync server, the AI gateway and map generation pipeline, file ingest and imports, provider connectors (BYOK), and the MCP server.
+Make work **persistent, shared, and safe**. Track B owns the server and its data: accounts, the database and its access rules, saving edits, sharing, files and storage, the background job queue, real-time sync, comments, the search index, exports, and deployment. It also provides the ports the AI module runs on (C-4).
 
-**Success for this track:** edits survive refresh and sync between people (PRD G2); a student's uploaded slides become a valid, grounded map proposal that streams in within a minute, with > 70% of nodes accepted (G1, G4, §12); users can bring their own model and key (G5).
+**Success for this track:** edits survive refresh and sync between people (PRD G2); no user can read or write anything their role doesn't allow (RLS + server checks, tested); Track C's AI module runs on top of this without touching the database directly.
 
 ## 2. Owns / consumes
 
 | | Item |
 | --- | --- |
-| **Owns (author)** | C-2 `src/shared/api.ts` (API interface + real client), C-3 `src/shared/ai.ts` (AI request/stream types), `src/shared/layout.ts` (ELK), the `server/` directory, Supabase schema + migrations + RLS, deployment |
-| **Consumes** | C-1 graph types and ops (`applyOps`, `validateBatch`), authored by Track A. The server uses the same validator, so client and server can't disagree on what a valid batch is |
-| **Must not** | Store keys in the browser by default; let the AI write to a board without a `proposed` batch; let the model decide coordinates |
+| **Owns (author)** | C-2 `src/shared/api.ts` + the real client (`src/api/real/`, except its `ai.ts`, which is C's), C-4 `server/src/ai/ports.ts` and its implementation, `server/` (except `server/src/ai/`), `supabase/migrations/`, Storage buckets, deployment and secrets |
+| **Consumes** | C-1 graph types + ops (Track A), C-3 job and stream types (Track C) to mount `/ai/*` |
+| **Reviews** | C-1 changes (with C), C-3 changes (with A), every migration (including ones Track C asks for) |
+| **Must not** | Decide prompts, models, or ranking; let any client write board content except through `append_op_batch` after `checkBatch`; store API keys anywhere but encrypted server-side |
 
-## 3. Requirements by phase
+## 3. Status
 
-Feature IDs are from PRD §5, §8, §9. Each row is one issue.
+| ID | | State |
+| --- | --- | --- |
+| B0.1 | Server scaffold, health, errors, CI | **Merged** (#8) |
+| B0.2 | Verify Supabase sign-in on every request | **Merged** (#13) |
+| B0.3 | Schema + RLS, invites, owner rules | In review (#12) |
+| B0.4 / B0.5 | Op persistence (`submitOps`, idempotency, conflicts) | **Merged** (#11); HTTP routes + Postgres repo next (B1.2) |
+| C-2 | Calendar dates, `null` clears | In review (#40) |
+
+## 4. Requirements by phase
 
 ### Phase 0: Foundation
 
 | ID | Requirement | Acceptance criteria |
 | --- | --- | --- |
-| B0.1 | **Repo + infra**: `server/` (Node + Fastify or Hono + Zod), Supabase project, staging deploy (Fly.io or Railway), env/secrets setup, CI job for the server | `main` auto-deploys to staging. Server type-checks in CI |
-| B0.2 (F1) | **Auth**: email magic link + Google via Supabase Auth | Session usable from the C-2 client; server verifies JWT on every request |
-| B0.3 (F2) | **Schema**: users, workspaces, workspace_members(role), folders, projects, boards, user_node_progress, ai_jobs, provider_connections (PRD §7.2) with row-level security | RLS tests: a non-member can't read or write a project |
-| B0.4 (F3) | **Op persistence**: `POST /boards/:id/ops` accepts an `OpBatch`, validates with the shared validator, appends to an op log, updates the board snapshot | Invalid batches rejected with a readable error. Snapshot = `applyOps` over the log |
-| B0.5 (F5) | Autosave semantics: idempotent batch IDs, retry-safe, returns the saved version | Re-sending the same batch doesn't double-apply |
-| B0.6 (D1, D8) | Projects, folders (nested, order, archive, trash with 30-day restore), project settings API | Matches C-2; Track A's mock and the real API pass the same contract tests |
-| B0.7 (C1) | Sharing: invite by email or link; roles owner / editor / commenter / viewer, enforced server-side | Viewer's op batch is rejected |
-| B0.8 | Contract tests for C-2 that run against both the mock and the real API | Both green in CI |
+| B0.1 | Server scaffold: Hono + Zod, config, errors (C-2 `ApiError`), CORS, body cap, CI | Done |
+| B0.2 (F1) | Auth: verify Supabase access tokens; only `authenticated` sessions | Done |
+| B0.3 (F2) | Schema with RLS on every table, invites, roles, owner-only lifecycle | Tested against PGlite with Supabase's default grants |
+| B0.4 (F3) | Op persistence with the shared validator, op log, snapshot | Done (logic); HTTP in B1.2 |
+| B0.5 (F5) | Idempotent, retry-safe saves; reused batch ids rejected | Done |
+| B0.6 (D1, D8) | Projects, folders (nested, order, archive, trash, restore cascade), settings API; atomic `folders.reorder` | Same behaviour as Track A's mock; contract tests pass on both |
+| B0.7 (C1) | Sharing: email + link invites, roles, leave project, `claim_email_invites` on sign-in | Viewer's op batch is rejected; unverified emails claim nothing |
+| B0.8 | C-2 contract tests that run against the mock and the real API | Both green in CI |
+| B0.9 | Staging deploy (Fly.io or Railway) with secrets; `main` auto-deploys | `GET /health` on staging reports the commit |
+| B0.10 | **C-4 ports** (`server/src/ai/ports.ts`) agreed with Track C, with an in-memory fake | C's tests run on the fake; B's implementation passes the same tests on PGlite |
 
-### Phase 1: Make maps fast
+### Phase 1: Make maps fast (platform for the AI work)
 
 | ID | Requirement | Acceptance criteria |
 | --- | --- | --- |
-| B1.1 (§8.2) | **AI gateway**: auth + quota check, context builder, router, one provider adapter behind `ModelAdapter`, Zod-validated structured output | Swapping providers is a config change. Keys never reach the browser |
-| B1.2 (§8.3 steps 1) | **Ingest**: file upload to Supabase Storage, text extraction (pdf.js; OCR later), chunking with page refs. Long work runs on pg-boss | 50-page PDF ingested without blocking the request |
-| B1.3 (§8.3 steps 2–4) | **Outline → connect → validate**: hierarchical outline, typed edges from the fixed vocabulary, Zod check, drop bad edges, break prerequisite cycles, dedupe by embedding similarity, one retry with errors fed back | Output always passes `validateBatch` |
-| B1.4 (§8.3 step 5) | **Layout** with ELK (`src/shared/layout.ts`): layered inside each box, then pack boxes | Same input → same positions. No overlapping nodes |
-| B1.5 (§8.3 step 6) | **Streaming**: NDJSON or tool calls turned into ops on the fly, sent per C-3 as a `proposed` batch | First node visible in < 10 s on the sample PDF |
-| B1.6 (§8.3 step 7) | **Grounding**: every node carries `sources: [{fileId, page}]` | 100% of generated nodes have at least one source when input is a file |
-| B1.7 (§8.4) | **Expand node** endpoints (explain deeper, example, analogy) with subgraph context | Result arrives as a proposal |
-| B1.8 | Markdown import (headings → boxes, bullets → nodes) | Produces a valid proposed batch |
-| B1.9 (§8.5) | `ai_jobs` logging: model, tokens, cost, latency, accepted/rejected; caching outlines by file hash + prompt version | Regenerating the same PDF is free |
-| B1.10 (§8.5) | **Eval set v1**: ~20 real syllabi/decks/briefs, scored on schema validity, node count, duplicate rate, edge sanity | Runs with one command; used to pick the first provider (§14 Q3) |
+| B1.1 | **Real C-2 client** (`src/api/real/`): fetch wrapper, Supabase sign-in (magic link, Google, `emailRedirectTo` = current URL), drops the `INITIAL_SESSION` event, `status` = in-flight calls only | App runs against staging by flipping `VITE_API` |
+| B1.2 (F3) | **Board routes**: `GET /boards/:id` (snapshot + caller's private progress), `POST /boards/:id/ops` (role check → `submitOps` → `append_op_batch`) over a Postgres `BoardRepo` | Same results as the in-memory repo tests; non-members get `not_found` |
+| B1.3 (§8.3 step 1, storage half) | **Files**: upload to Supabase Storage via the server, signed URLs, size and type limits, `files` rows | 50 MB PDF uploads without blocking; viewers can read, editors can upload |
+| B1.4 | **Job queue** (pg-boss on the same Postgres) for long work; Track C registers its handlers | Jobs retry with backoff; a crashed worker's job is picked up again |
+| B1.5 | **AI tables for Track C**: `ai_jobs` (exists), `conversations`, `messages` (Friend §8.4), outline cache by file hash; migrations written to C's spec | RLS: users see only their own jobs and conversations |
+| B1.6 | **Mount `/ai/*`**: auth, per-user quota hook, request size limits, NDJSON streaming response plumbing | C's routes run behind the same auth and error shape |
+| B1.7 | **Thumbnails**: render 400×240, transparent background, theme-neutral colours, after saves; `Project.thumbnailUrl` as a signed URL | Dashboard needs no board fetch per card |
 
 ### Phase 2: Work together
 
 | ID | Requirement |
 | --- | --- |
-| B2.1 (C2) | Yjs documents per board on **Hocuspocus**, with auth hooks and periodic snapshot to Postgres (for search, dashboard, timeline). Provide the Yjs-backed `BoardStore` provider to Track A |
+| B2.1 (C2) | Yjs documents per board on **Hocuspocus**, auth hooks, periodic snapshot to Postgres; Yjs-backed `BoardStore` provider for Track A |
 | B2.2 (C3) | Presence / awareness channel for cursors and follow mode |
 | B2.3 (C4) | Comments, threads, @mentions, resolve; notification records |
-| B2.4 | Chat endpoint scoped to a node or box, with op tools (`add_node`, `connect`, …) returning proposals; history stored per node/box |
-| B2.5 (§9.1) | **BYOK**: encrypted key storage (envelope encryption via Supabase Vault/KMS), test-connection endpoint, per-task model routing, second provider adapter |
-| B2.6 (D5, D7) | Today queries (due reviews, tasks due, unread mentions); search index + embeddings across projects |
-| B2.7 (C6) | Team layer = aggregate of members' private progress |
+| B2.4 (§9.1, storage half) | BYOK key storage: envelope encryption (Supabase Vault / KMS), only decrypted through the `providerKey` port |
+| B2.5 (D7) | **Search**: index + `search.query` endpoint over projects, nodes, files, comments; embeddings come from Track C through a port |
+| B2.6 (D5) | Today queries: due reviews, tasks due, unread mentions |
+| B2.7 (C6) | Team layer: aggregate of members' private progress; `boards.getTeamProgress` in C-2 |
 
 ### Phase 3: Plan and track
 
 | ID | Requirement |
 | --- | --- |
-| B3.1 (PM1–PM3) | Node kind fields + task fields (assignees, task status, dates, priority, checklist) in the schema and validator; dependency edge rules |
-| B3.2 (D4) | Timeline data endpoints (node dates, project dates, exam markers) |
-| B3.3 (D6) | Templates storage, built-in templates, "save as template" |
-| B3.4 | Spaced repetition scheduling from quiz results (`next_review_at`); quiz generation endpoint |
-| B3.5 | "Tasks from notes" AI: extract tasks, owners, dates as task nodes |
+| B3.1 (PM1–PM3) | Task fields in schema, dependency edge rules, migrations |
+| B3.2 (D4) | Timeline data endpoints |
+| B3.3 (D6) | Template storage (`templates.list / create / delete`), "save as template" |
+| B3.4 | Spaced-repetition scheduling (`next_review_at`) from quiz results Track C produces |
 
 ### Phase 4: Open up
 
-MCP server (§9.2: `list_projects`, `list_boards`, `get_board_outline`, `get_node`, `search_nodes`, `propose_changes`, `add_comment`; OAuth with per-board scopes), conversation import (§9.3), public read-only links, version snapshots + restore from the op log (C5), Anki/CSV/ICS export endpoints, weekly digest email.
+Public read-only links, version snapshots + restore from the op log (C5), Anki / CSV / ICS export endpoints, weekly digest email, OAuth with per-board scopes for Track C's MCP server.
 
-## 4. Non-functional requirements
+## 5. Non-functional requirements
 
-- **Security:** RLS on every table; role checks server-side; keys encrypted at rest and decrypted only in the gateway; uploaded files treated as data (AI can only act through op tools, AI deletes need explicit confirmation).
-- **Cost:** per-user quotas, outline cache, provider prompt caching, small models for small tasks (routing table PRD §8.2). Dashboard of cost per active user from `ai_jobs`.
-- **Reliability:** op endpoint is idempotent; background jobs retry with backoff; streaming failures send an error event and keep what was already sent.
-- **Quality gate per PR:** server type-checks, contract tests pass, eval set runs on any prompt or model change with results in the PR body.
+- **Security:** RLS on every table with Supabase's default grants revoked; server-side role checks; keys encrypted at rest; the AI module reaches data only through C-4.
+- **Reliability:** saves idempotent; jobs retry with backoff; migrations are forward-only.
+- **Quality gate per PR:** server type-check, unit tests, DB tests on PGlite, C-2 contract tests.
 
-## 5. Out of scope for Track B
+## 6. Out of scope for Track B
 
-Canvas rendering, editing interactions, views, dashboard layout, preview UI. If the client needs a new field or endpoint, extend C-2/C-3 in a `src/shared` PR that Track A reviews.
+Canvas and UI (Track A). Prompts, models, providers, pipeline logic, Friend behaviour, embeddings, MCP tools, eval sets (Track C). If Track C needs a table, endpoint plumbing, or a new port, it opens a `handoff` and B builds it.
 
-## 6. Open items for Track B
+## 7. Moved to Track C
 
-- Supabase vs self-hosted (§14 Q6). This PRD assumes Supabase.
-- Fastify vs Hono: pick in B0.1.
-- Phase-0 persistence is plain op log + snapshot; Yjs comes in phase 2. Keep the op log so version history (C5) can be built from it later.
+| Old ID | What | New ID |
+| --- | --- | --- |
+| B1.1 | AI gateway | C1.1 |
+| B1.2 (extraction half) | Text extraction, OCR, chunking with page refs | C1.2 (storage half stays as B1.3) |
+| B1.3 | Outline → connect → validate | C1.3 |
+| B1.4 | Layout (ELK, `src/shared/layout.ts`) | C1.4 |
+| B1.5 | Streaming ops | C1.5 |
+| B1.6 | Grounding | C1.6 |
+| B1.7 | Expand node | C1.7 |
+| B1.8 | Markdown import | C1.8 |
+| B1.9 | `ai_jobs` logging and outline caching (logic) | C1.9 (tables stay as B1.5) |
+| B1.10 | Eval set v1 | C1.10 |
+| B2.4 | Chat with op tools | C1.11 (Friend engine) |
+| B2.5 (provider half) | Second provider, routing, test-connection | C2.1 (key storage stays as B2.4) |
+| B3.4 (generation half) | Quiz generation | C3.1 (scheduling stays as B3.4) |
+| B3.5 | Tasks from notes | C3.2 |
+| Phase 4 | MCP server tools, conversation import | C4.1, C4.2 (OAuth stays with B) |
