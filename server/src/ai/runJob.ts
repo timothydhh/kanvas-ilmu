@@ -6,7 +6,8 @@ import { HttpError } from '../errors'
 import { cleanDraft, ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft } from './draft'
 import { ModelError, type ModelAdapter, type ModelUsage } from './model'
 import type { AiBoard, AiCaller, AiFile, AiJobFinish, AiPorts } from './ports'
-import { EXPAND_SYSTEM, expandMessages, OUTLINE_SYSTEM, outlineMessages } from './prompts'
+import { EXPAND_SYSTEM, expandMessages, OUTLINE_SYSTEM, outlineMessages, type OutlineMaterial } from './prompts'
+import { ExtractError, fileMaterial } from './extract/material'
 
 export interface JobDeps {
   ports: AiPorts
@@ -95,12 +96,12 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
   try {
     yield { type: 'job', jobId, batchId, kind: request.kind }
 
-    const material = ingest(job)
+    const warnings: string[] = []
+    const material = await ingest(job, warnings, signal)
     yield progress('ingest')
 
     signal?.throwIfAborted()
     let ops: Op[]
-    const warnings: string[] = []
     if (request.kind === 'expand_node') {
       const node = board.snapshot.nodes.find((n) => n.id === request.nodeId) as GraphNode
       const res = await model.generate({ task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(node, request.mode), schema: ExpandDraftSchema, signal })
@@ -166,18 +167,22 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
   }
 }
 
-function ingest({ request, file }: PreparedJob): { topic: string } | { text: string } | null {
+async function ingest({ request, file }: PreparedJob, warnings: string[], signal: AbortSignal | undefined): Promise<OutlineMaterial | null> {
   if (request.kind !== 'generate_map') return null
   const input = request.input
   if (input.kind === 'topic') return { topic: input.topic }
   if (input.kind === 'text') return { text: input.text }
   if (input.kind === 'url') throw new StreamError('input_unreadable', 'Reading web pages is not available yet.')
-  if (file && (file.mimeType.startsWith('text/') || file.mimeType === 'application/markdown')) {
-    const text = new TextDecoder().decode(file.bytes).trim()
-    if (text) return { text }
+  if (!file) throw new StreamError('input_unreadable', "Can't read this file.")
+  // Small files are read inline for now; long ones are cut to the prompt budget with a warning.
+  try {
+    const { material, warning } = await fileMaterial(file, { signal })
+    if (warning) warnings.push(warning)
+    return material
+  } catch (err) {
+    if (err instanceof ExtractError) throw new StreamError('input_unreadable', err.message)
+    throw err
   }
-  // PDF and slide extraction arrives with C1.2.
-  throw new StreamError('input_unreadable', `Can't read ${file?.name ?? 'this file'} yet.`)
 }
 
 function inputRefOf(request: AiJobRequest): Record<string, unknown> {

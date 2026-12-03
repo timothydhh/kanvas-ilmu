@@ -10,8 +10,13 @@ export const OUTLINE_SYSTEM = `You turn study material into a concept map for a 
 
 export const EXPAND_SYSTEM = `You add a few nodes next to one node of a student's concept map. ${DATA_RULE}`
 
-export function outlineMessages(material: { topic: string } | { text: string }): ModelMessage[] {
-  return [{ role: 'user', content: 'topic' in material ? `Topic: ${material.topic}` : `Material:\n${material.text}` }]
+/** `pages` says the text carries `[page N]` or `[slide N]` markers. */
+export type OutlineMaterial = { topic: string } | { text: string; pages?: 'page' | 'slide' }
+
+export function outlineMessages(material: OutlineMaterial): ModelMessage[] {
+  if ('topic' in material) return [{ role: 'user', content: `Topic: ${material.topic}` }]
+  const markers = material.pages ? `Each ${material.pages} starts with a [${material.pages} N] marker.\n` : ''
+  return [{ role: 'user', content: `${markers}Material:\n${material.text}` }]
 }
 
 export function expandMessages(node: GraphNode, mode: ExpandMode): ModelMessage[] {
