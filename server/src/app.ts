@@ -13,6 +13,7 @@ import { memoryStorage, supabaseStorage, type ObjectStorage } from './files/stor
 import type { Config } from './config'
 import { createPgSql, type Sql } from './db/sql'
 import { HttpError, toHttpError } from './errors'
+import type { Queue } from './queue/queue'
 
 export type AppEnv = { Variables: { requestId: string; user: AuthUser } }
 
@@ -23,6 +24,17 @@ export interface AppDeps {
   sql?: Sql | null
   /** File storage. Defaults to Supabase Storage when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; in-memory in development; null otherwise. */
   storage?: ObjectStorage | null
+  /** Background jobs. When set, saves schedule thumbnail renders (B1.7); the worker that runs them is started in index.ts. */
+  queue?: Queue | null
+}
+
+/** Supabase Storage when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; in-memory in development; null otherwise. */
+export function defaultStorage(config: Config): ObjectStorage | null {
+  return config.SUPABASE_URL && config.SUPABASE_SERVICE_ROLE_KEY
+    ? supabaseStorage({ url: config.SUPABASE_URL, serviceKey: config.SUPABASE_SERVICE_ROLE_KEY, bucket: config.STORAGE_BUCKET })
+    : config.NODE_ENV === 'development'
+      ? memoryStorage()
+      : null
 }
 
 function defaultVerifier(config: Config): VerifyToken | null {
@@ -38,14 +50,8 @@ export function createApp(config: Config, deps: AppDeps = {}) {
   const verify = deps.verifyToken !== undefined ? deps.verifyToken : defaultVerifier(config)
   const auth = requireUser(verify)
   const sql = deps.sql !== undefined ? deps.sql : config.DATABASE_URL ? createPgSql(config.DATABASE_URL) : null
-  const storage =
-    deps.storage !== undefined
-      ? deps.storage
-      : config.SUPABASE_URL && config.SUPABASE_SERVICE_ROLE_KEY
-        ? supabaseStorage({ url: config.SUPABASE_URL, serviceKey: config.SUPABASE_SERVICE_ROLE_KEY, bucket: config.STORAGE_BUCKET })
-        : config.NODE_ENV === 'development'
-          ? memoryStorage()
-          : null
+  const storage = deps.storage !== undefined ? deps.storage : defaultStorage(config)
+  const queue = deps.queue ?? null
 
   app.use('*', requestId())
   app.use('*', secureHeaders())
@@ -80,8 +86,8 @@ export function createApp(config: Config, deps: AppDeps = {}) {
     return c.json({ id, email })
   })
 
-  registerBoardRoutes(app, auth, sql)
-  registerProjectRoutes(app, auth, sql)
+  registerBoardRoutes(app, auth, sql, queue)
+  registerProjectRoutes(app, auth, sql, storage)
   registerSharingRoutes(app, auth, sql, config.APP_ORIGIN)
   registerFileRoutes(app, auth, sql, storage, config.MAX_FILE_BYTES)
 
