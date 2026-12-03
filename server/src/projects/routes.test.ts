@@ -110,6 +110,20 @@ describe('projects', () => {
     expect((await call<Project>(ANA, 'GET', `/projects/${p.id}`)).body).not.toHaveProperty('trashedAt')
   })
 
+  it('pinned filters before limit, and board edits bump updatedAt and the order (review on #53)', async () => {
+    const old = await project(ANA, { name: 'Old pinned' })
+    await call(ANA, 'PATCH', `/projects/${old.id}`, { pinned: true })
+    for (const n of [1, 2, 3]) await project(ANA, { name: `Newer ${n}` })
+    const pinned = await projects(ANA, '?pinned=true&limit=1')
+    expect(pinned.map((p) => p.name)).toEqual(['Old pinned'])
+
+    await new Promise((r) => setTimeout(r, 5))
+    await t.sql.query(`update boards set updated_at = now() where project_id = $1`, [old.id])
+    const latest = (await projects(ANA, '?limit=1'))[0]
+    expect(latest.id).toBe(old.id)
+    expect(Date.parse(latest.updatedAt)).toBeGreaterThan(Date.parse(old.updatedAt))
+  })
+
   it('hides projects from non-members and supports folder, pinned, and limit filters', async () => {
     const p = await project(ANA, { name: 'Private' })
     expect((await call(CY, 'GET', `/projects/${p.id}`)).status).toBe(404)
@@ -132,6 +146,31 @@ describe('folders', () => {
     expect((await call(ANA, 'PATCH', `/folders/${a.id}`, { parentId: a1.id })).status).toBe(400)
     expect((await call<Folder>(ANA, 'PATCH', `/folders/${b.id}`, { parentId: a.id, order: 5, name: 'B2' })).body).toMatchObject({ parentId: a.id, order: 5, name: 'B2' })
     expect((await call(BO, 'POST', '/folders', { workspaceId: anaWs, parentId: null, name: 'x' })).status).toBe(404)
+  })
+
+  it("a workspace editor can't archive, trash, or restore a folder holding someone else's project (review on #53)", async () => {
+    await t.sql.query(`insert into workspace_members (workspace_id, user_id, role) values ($1, $2, 'editor') on conflict do nothing`, [anaWs, BO])
+    const f = await folder('Shared course')
+    const anas = await project(ANA, { name: "Ana's", folderId: f.id })
+    for (const action of ['archive', 'trash', 'restore']) {
+      const res = await call<{ code: string }>(BO, 'POST', `/folders/${f.id}/${action}`)
+      expect([action, res.status, res.body.code]).toEqual([action, 403, 'forbidden'])
+    }
+    expect((await call<Project>(ANA, 'GET', `/projects/${anas.id}`)).body).not.toHaveProperty('archivedAt')
+    expect((await call<Folder[]>(ANA, 'GET', `/workspaces/${anaWs}/folders`)).body.map((x) => x.id)).toContain(f.id) // still active
+    expect((await call(ANA, 'POST', `/folders/${f.id}/archive`)).status).toBe(204) // the owner still can
+  })
+
+  it('racing moves cannot make two folders each other\'s parent (review on #53)', async () => {
+    const a = await folder('Race A')
+    const b = await folder('Race B')
+    const [r1, r2] = await Promise.all([
+      call(ANA, 'PATCH', `/folders/${a.id}`, { parentId: b.id }),
+      call(ANA, 'PATCH', `/folders/${b.id}`, { parentId: a.id }),
+    ])
+    expect([r1.status, r2.status].sort()).toEqual([200, 400])
+    // And straight at the database, past the service's own check:
+    await expect(t.sql.query(`update folders set parent_id = $2 where id = $1`, [a.id, a.id])).rejects.toThrow(/folder_cycle/)
   })
 
   it('archive cascades to sub-folders and their projects; restore undoes exactly that set', async () => {
