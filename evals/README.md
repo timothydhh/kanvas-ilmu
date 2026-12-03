@@ -49,3 +49,17 @@ A set with `"kind": "find"` scores Friend's find and point (C1.12) instead of a 
 - `expect`: `{ "node": id }` or `{ "cluster": id }` for where the query should land, or `null` when it should find nothing.
 - `path`: instead of `expect`, for "from X to Y" requests: the highlighted node ids, in order.
 - Top-1 counts a case when the best match is the expected one (or nothing was found, for `null`). Top-3 counts it when the expected one is among the first three, the chips Friend would offer. The Friend PRD targets 90% and 98%.
+
+## Friend sets
+
+A set with `"kind": "friend"` runs whole Friend conversations (C1.11). A simulated student sends the goal, answers each question, and the case passes when a starter map that passes `checkBatch` arrives within `maxTurns` chat turns (Friend FG1: 3). The table shows turns, questions asked, and nodes in the map, and the total line gives the median turns.
+
+```json
+{ "id": "id-kalkulus-uts", "lang": "id", "goal": "Aku mau belajar kalkulus buat UTS bulan depan", "answers": ["Baru mulai"] }
+```
+
+- `lang`: `en` or `id`. When Friend neither asks nor builds, the student says "just show me" in this language.
+- `answers`: what the student replies to each question, in order. Past the end they tap the first chip.
+- `board`: `empty` or `sample`, as for job sets.
+
+On the fake model this checks the engine, its memory and the map pipeline, not how good the questions are. Real-model runs come with C1.10.

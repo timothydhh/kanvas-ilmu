@@ -1,3 +1,4 @@
+import { MAX_QUESTIONS, PROMPT_FIELDS } from './friend/prompt'
 import type { ModelAdapter, ModelMessage, ModelResult, StructuredRequest } from './model'
 import { ModelError } from './model'
 
@@ -40,7 +41,8 @@ export class FakeModelAdapter implements ModelAdapter {
 /**
  * Deterministic answers for the tasks the skeleton runs:
  * 'outline' gives one box of five linked concepts named after the material,
- * 'expand' gives two nodes for `deeper` and one otherwise.
+ * 'expand' gives two nodes for `deeper` and one otherwise,
+ * 'friend' follows Study Friend flow A: one question for a new goal, then a starter map (see `fakeFriendTurn`).
  */
 export const defaultScript: FakeScript = ({ task, messages }) => {
   const last = messages[messages.length - 1]?.content ?? ''
@@ -68,7 +70,30 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
     return { nodes: [{ key: 'x1', title: mode === 'example' ? `Example of ${node}` : `${node} is like…` }] }
   }
 
+  if (task === 'friend') return fakeFriendTurn(last, String(JSON.parse(field(PROMPT_FIELDS.message) ?? '""')), field(PROMPT_FIELDS.questionsLeft))
+
   throw new ModelError('invalid_output', `the fake has no script for task ${task}`)
+}
+
+/**
+ * A message starting with "where", "find", "di mana" or "cari" is a find. Otherwise a goal with no question
+ * asked yet gets one, and the next turn builds a map for the first user message since the last map.
+ */
+function fakeFriendTurn(prompt: string, message: string, questionsLeft: string | undefined) {
+  if (/^(where|find|di ?mana|cari)\b/i.test(message.trim())) {
+    return { intent: 'find', reply: 'Here.', query: message, missingReply: "That isn't on your map yet. Want me to add it?" }
+  }
+  if (questionsLeft === String(MAX_QUESTIONS)) {
+    return { intent: 'clarify', reply: 'Happy to help. How much do you know about this already?', choices: { options: ['New to it', 'Know the basics', 'Just show me'], multi: false } }
+  }
+  let goal: string | null = null
+  for (const line of prompt.split('\n')) {
+    if (!line.startsWith('{"role":')) continue
+    const m = JSON.parse(line) as { role: string; text: string; map?: boolean }
+    if (m.role === 'friend' && m.map) goal = null
+    else if (m.role === 'user' && goal === null) goal = m.text
+  }
+  return { intent: 'build_map', reply: 'Here is a starter map. Open the first card when you are ready.', goal: (goal ?? message).slice(0, 200) }
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
