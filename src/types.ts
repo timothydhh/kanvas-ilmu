@@ -1,24 +1,22 @@
-export type MasteryStatus = 'new' | 'learning' | 'mastered' | 'review'
-export type ClusterTheme = 'emerald' | 'amber' | 'indigo' | 'teal'
+/**
+ * UI types for the canvas. Board content comes from the shared contract
+ * (src/shared/types.ts); the View* types are what components render: shared
+ * board data joined with the user's private progress, comments, and drag state.
+ */
+import type { ClusterTheme, MasteryStatus, NodeKind, QuizItem } from './shared/types'
 
-export interface Cluster {
-  id: string
-  name: string
-  theme: ClusterTheme
-  x: number
-  y: number
-  w: number
-  h: number
-  /** Controls fog of war. */
-  unlocked: boolean
-}
-
-export interface QuizItem {
-  q: string
-  options: string[]
-  /** Zero-based index of the correct option. */
-  answer: number
-}
+export type {
+  BoardSnapshot,
+  Cluster,
+  ClusterTheme,
+  EdgeLabel,
+  GraphEdge,
+  GraphNode,
+  Id,
+  MasteryStatus,
+  NodeKind,
+  QuizItem,
+} from './shared/types'
 
 export interface NodeComment {
   author: string
@@ -26,14 +24,29 @@ export interface NodeComment {
   timestamp?: string
 }
 
-export interface GraphNode {
+export interface ViewCluster {
   id: string
+  name: string
+  theme: ClusterTheme
+  x: number
+  y: number
+  w: number
+  h: number
+  /** Fog of war, derived per user from progress (see store/view.ts). */
+  unlocked: boolean
+}
+
+export interface ViewNode {
+  id: string
+  /** 'note' = sticky note or text label (not counted in coverage). */
+  kind: NodeKind
+  /** '' when the node isn't in a box. */
   clusterId: string
   title: string
   type: string
-  /** Personal mastery layer. */
+  /** Personal mastery (private, from the progress store). */
   status: MasteryStatus
-  /** Aggregated team layer. */
+  /** Team layer (read-only). */
   teamStatus?: MasteryStatus
   x: number
   y: number
@@ -43,17 +56,18 @@ export interface GraphNode {
   comments: NodeComment[]
 }
 
-export interface GraphEdge {
+export interface ViewEdge {
   id: string
   from: string
   to: string
+  /** Display text: the vocabulary label, or customLabel for 'custom' edges. */
   label: string
 }
 
-export interface KnowledgeGraph {
-  clusters: Cluster[]
-  nodes: GraphNode[]
-  edges: GraphEdge[]
+export interface ViewGraph {
+  clusters: ViewCluster[]
+  nodes: ViewNode[]
+  edges: ViewEdge[]
 }
 
 // ---- material sub-canvas ----
