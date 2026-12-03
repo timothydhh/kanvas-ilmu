@@ -29,12 +29,31 @@ export interface ModelResult<T> {
   usage: ModelUsage
 }
 
+/** How a streamed call ended. `complete` is false when the output was cut off at the token limit. */
+export interface StreamEnd {
+  usage: ModelUsage
+  complete: boolean
+}
+
 /** One per provider (C1.1 adds the first real one). Keys stay inside the adapter. */
 export interface ModelAdapter {
   /** null for adapters that call no provider, like the fake. */
   readonly provider: Provider | null
   readonly model: string
   generate<T>(request: StructuredRequest<T>): Promise<ModelResult<T>>
+  /**
+   * The output's JSON text as the model writes it (C1.5). The schema shapes the output but the adapter does not
+   * check it: the caller checks each piece as it arrives. `jsonText` stands in for adapters without it.
+   */
+  streamJson?(request: StructuredRequest<unknown>): AsyncGenerator<string, StreamEnd, void>
+}
+
+/** Streams through the adapter when it can, else sends the whole checked output as one piece. */
+export async function* jsonText(model: ModelAdapter, request: StructuredRequest<unknown>): AsyncGenerator<string, StreamEnd, void> {
+  if (model.streamJson) return yield* model.streamJson(request)
+  const { output, usage } = await model.generate(request)
+  yield JSON.stringify(output)
+  return { usage, complete: true }
 }
 
 export type ModelErrorCode = 'provider_error' | 'provider_auth' | 'invalid_output'

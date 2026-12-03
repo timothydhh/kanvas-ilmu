@@ -117,3 +117,55 @@ describe('POST /boards/:id/ops', () => {
     expect(res.status).toBe(503)
   })
 })
+
+describe('board list, create, rename, progress (C-2 boards, for B1.1)', () => {
+  const req = (user: string | null, method: string, path: string, body?: unknown) =>
+    app().request(path, {
+      method,
+      headers: { ...(user ? { Authorization: `Bearer ${user}` } : {}), ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}) },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+    })
+  const projectOf = async () => (await t.sql.query<{ project_id: string }>(`select project_id from boards where id = $1`, [boardId])).rows[0].project_id
+
+  it('lists boards to viewers, creates for editors only, and validates names', async () => {
+    const p = await projectOf()
+    expect((await req(DAVE, 'GET', `/projects/${p}/boards`)).status).toBe(404)
+    expect((await req(BOB, 'POST', `/projects/${p}/boards`, { name: 'Week 2' })).status).toBe(403)
+    const made = await req(CAROL, 'POST', `/projects/${p}/boards`, { name: '  Week 2  ' })
+    expect(made.status).toBe(201)
+    expect(await json(made)).toMatchObject({ projectId: p, name: 'Week 2', version: 0 })
+    expect((await req(CAROL, 'POST', `/projects/${p}/boards`, { name: '   ' })).status).toBe(400)
+    expect((await req(CAROL, 'POST', `/projects/${p}/boards`, { name: 'x'.repeat(101) })).status).toBe(400)
+    const list = (await (await req(BOB, 'GET', `/projects/${p}/boards`)).json()) as { name: string }[]
+    expect(list.map((b) => b.name)).toEqual(['Main', 'Week 2'])
+    expect((await req(ALICE, 'GET', `/projects/not-a-uuid/boards`)).status).toBe(404)
+  })
+
+  it('renames for editors; viewers 403, outsiders 404', async () => {
+    const p = await projectOf()
+    const b = (await (await req(ALICE, 'POST', `/projects/${p}/boards`, { name: 'Draft' })).json()) as { id: string; updatedAt: string }
+    expect((await req(BOB, 'PATCH', `/boards/${b.id}`, { name: 'Nope' })).status).toBe(403)
+    expect((await req(DAVE, 'PATCH', `/boards/${b.id}`, { name: 'Nope' })).status).toBe(404)
+    const renamed = await req(CAROL, 'PATCH', `/boards/${b.id}`, { name: 'Final' })
+    expect(await json(renamed)).toMatchObject({ id: b.id, name: 'Final' })
+  })
+
+  it('keeps private progress for any member, only on nodes that exist, with a known status', async () => {
+    expect((await post(CAROL, batch([addNode('px')]))).status).toBe(200)
+    expect((await req(BOB, 'PUT', `/boards/${boardId}/progress/px`, { status: 'learning' })).status).toBe(204)
+    expect((await req(BOB, 'PUT', `/boards/${boardId}/progress/px`, { status: 'mastered' })).status).toBe(204)
+    expect((await req(BOB, 'PUT', `/boards/${boardId}/progress/nope`, { status: 'mastered' })).status).toBe(404)
+    expect((await req(BOB, 'PUT', `/boards/${boardId}/progress/px`, { status: 'expert' })).status).toBe(400)
+    expect((await req(DAVE, 'PUT', `/boards/${boardId}/progress/px`, { status: 'new' })).status).toBe(404)
+    expect((await json(await get(BOB))).progress).toMatchObject({ px: 'mastered' })
+    expect((await json(await get(CAROL))).progress).not.toHaveProperty('px') // private to Bob
+  })
+
+  it('lets browsers send PUT (CORS preflight)', async () => {
+    const res = await createApp(loadConfig({ NODE_ENV: 'test', CORS_ORIGINS: 'http://localhost:5173' }), { verifyToken, sql: t.sql }).request(`/boards/${boardId}/progress/px`, {
+      method: 'OPTIONS',
+      headers: { Origin: 'http://localhost:5173', 'Access-Control-Request-Method': 'PUT' },
+    })
+    expect(res.headers.get('access-control-allow-methods')).toContain('PUT')
+  })
+})
