@@ -1,5 +1,6 @@
 import { useT } from '../i18n/useT'
 import { useAuth } from '../auth/AuthProvider'
+import { ThemeToggle } from '../ui/ThemeToggle'
 import { useSaveStatus } from '../store/activeBoard'
 import { SaveIndicator } from '../ui/SaveIndicator'
 import '../auth/auth.css'
@@ -16,6 +17,7 @@ export function AccountChip({ onBack, onAskAi }: { onBack: () => void; onAskAi?:
       <button type="button" onClick={onBack}>← {t('nav.back')}</button>
       {onAskAi && <button type="button" onClick={onAskAi}>✨ {t('ai.open')}</button>}
       <SaveIndicator status={status} />
+      <ThemeToggle compact />
       <span>{session.user.email}</span>
       <button type="button" disabled={busy} onClick={() => void signOut()}>{t('auth.signOut')}</button>
     </div>

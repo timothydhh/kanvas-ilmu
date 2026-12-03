@@ -1,0 +1,9 @@
+.expand-card {
+  width: min(960px, 92vw); height: min(760px, 84vh); max-width: none; max-height: none; padding: 0; overflow: hidden;
+  border-radius: 20px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
+  box-shadow: 0 30px 80px rgba(2, 6, 23, 0.55); transform-origin: 0 0; outline: none;
+}
+.expand-card::backdrop { background: rgba(2, 6, 23, 0.62); backdrop-filter: blur(6px); }
+.expand-close { position: absolute; top: 14px; right: 14px; z-index: 2; }
+.expand-body { height: 100%; overflow: auto; padding: 32px 36px 36px; }
+@media (prefers-reduced-motion: reduce) { .expand-card::backdrop { backdrop-filter: none; } }
