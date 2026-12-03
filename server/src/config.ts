@@ -20,6 +20,8 @@ const ConfigSchema = z.object({
   GIT_SHA: z.string().default('dev'),
   /** Supabase project URL, e.g. https://abcd.supabase.co. Required in production. */
   SUPABASE_URL: z.url().optional(),
+  /** Postgres connection string (Supabase: Project Settings → Database). Without it, board routes answer 503. */
+  DATABASE_URL: z.string().startsWith('postgres').optional(),
   /** Only for legacy projects that sign tokens with a shared HS256 secret. New projects use signing keys (JWKS). */
   SUPABASE_JWT_SECRET: z.string().min(32).optional(),
 }).refine((c) => c.NODE_ENV !== 'production' || c.SUPABASE_URL, {

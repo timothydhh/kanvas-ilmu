@@ -39,35 +39,33 @@
 .theme-toggle button:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; }
 .theme-toggle.compact button { padding: 3px 6px; }
 
-/*
- * INTERIM: the canvas (src/index.css, Kiro's) hard-codes dark colours for nodes, badges and boxes, so it is not
- * readable with the light variables. Until it uses the variables, keep it on the dark palette inside the light app.
- * Delete this block once the canvas themes properly (see the handoff issue).
- */
-:root[data-theme='light'] .app,
-:root[data-theme='light'] .account-chip {
-  --bg: #0a0f1e;
-  --bg-2: #0f1629;
-  --surface: #141c33;
-  --surface-2: #1a2440;
-  --panel: rgba(16, 23, 42, 0.72);
-  --border: rgba(148, 163, 184, 0.14);
-  --border-strong: rgba(148, 163, 184, 0.28);
-  --text: #e7ebf5;
-  --muted: #8a93a8;
-  --emerald: #34d399;
-  --amber: #fbbf24;
-  --indigo: #818cf8;
-  --teal: #2dd4bf;
-  --rose: #fb7185;
-  --shadow: 0 10px 30px rgba(2, 6, 23, 0.45);
-  color: var(--text);
+/* Canvas colours (src/index.css defines the dark values as variables). */
+:root[data-theme='light'] {
+  --st-new: #64748b;
+  --btn-hover: #e3e9f6;
+  --chip-bg: rgba(79, 70, 229, 0.12);
+  --chip-fg: #3730a3;
+  --grid-dot: rgba(15, 23, 42, 0.14);
+  --pill-bg: rgba(15, 23, 42, 0.06);
+  --edge: #94a3b8;
+  --card-1: #ffffff;
+  --card-2: #f3f6fc;
+  --card-shadow: 0 8px 22px rgba(15, 23, 42, 0.14);
+  --card-shadow-lg: 0 12px 30px rgba(15, 23, 42, 0.2);
+  --text-soft: #475569;
+  --text-body: #2b3550;
+  --track: rgba(15, 23, 42, 0.1);
+  --overlay-1: rgba(15, 23, 42, 0.05);
+  --overlay-2: rgba(15, 23, 42, 0.32);
+  --wheel-ring: rgba(255, 255, 255, 0.9);
+  --wheel-hub-1: #ffffff;
+  --wheel-hub-2: #e9edf6;
+  --help-bg: rgba(255, 255, 255, 0.92);
+  --takeaway-bg: rgba(5, 150, 105, 0.08);
+  --takeaway-border: rgba(5, 150, 105, 0.3);
+  --takeaway-fg: #065f46;
+  --popover: #ffffff;
+  --lane-bg: rgba(15, 23, 42, 0.03);
+  --backdrop: rgba(15, 23, 42, 0.38);
 }
-:root[data-theme='light'] .app {
-  background:
-    radial-gradient(1200px 800px at 15% 10%, rgba(99, 102, 241, 0.12), transparent 60%),
-    radial-gradient(1000px 700px at 85% 90%, rgba(45, 212, 191, 0.08), transparent 60%),
-    #0a0f1e;
-}
-
 .side-foot .theme-toggle { display: grid; grid-template-columns: repeat(3, 1fr); }

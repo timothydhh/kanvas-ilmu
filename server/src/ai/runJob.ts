@@ -125,7 +125,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     const warnings: string[] = []
     if (request.kind === 'expand_node') {
       const node = board.snapshot.nodes.find((n) => n.id === request.nodeId) as GraphNode
-      const call = { task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(board.snapshot, node, request.mode), schema: ExpandDraftSchema, signal }
+      const call = { task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(board.snapshot, node, request.mode, { selection: request.selection }), schema: ExpandDraftSchema, signal }
       // A draft whose every node repeats a title already here is retried like an unusable outline.
       const usable = (output: ExpandDraft): Usable<ExpandDraft> =>
         dropKnownTitles(output.nodes, board.snapshot, node.id).kept.length ? { ok: true, value: output } : { ok: false, problems: ['Every new node repeated a title the message already lists.'] }
