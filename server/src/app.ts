@@ -38,12 +38,22 @@ export interface AppDeps {
   /** Provider adapters for the default router (tests pass fakes). */
   aiAdapters?: Partial<Record<Provider, AdapterFactory>>
   /**
-   * The Postgres job queue. Pass the process's one instance (index.ts) so the AI ports and the
-   * workers share it; created here from `sql` when omitted.
+   * The one background job queue for this process (B1.4), built and started in index.ts; others (e.g. the
+   * C-4 ports) take this one instead of creating their own. With storage, saves schedule thumbnail renders
+   * on it (B1.7). Created here from `sql` when omitted.
    */
-  queue?: Queue
+  queue?: Queue | null
   /** For quota tests. */
   now?: () => Date
+}
+
+/** Supabase Storage when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; in-memory in development; null otherwise. */
+export function defaultStorage(config: Config): ObjectStorage | null {
+  return config.SUPABASE_URL && config.SUPABASE_SERVICE_ROLE_KEY
+    ? supabaseStorage({ url: config.SUPABASE_URL, serviceKey: config.SUPABASE_SERVICE_ROLE_KEY, bucket: config.STORAGE_BUCKET })
+    : config.NODE_ENV === 'development'
+      ? memoryStorage()
+      : null
 }
 
 function defaultVerifier(config: Config): VerifyToken | null {
@@ -59,14 +69,8 @@ export function createApp(config: Config, deps: AppDeps = {}) {
   const verify = deps.verifyToken !== undefined ? deps.verifyToken : defaultVerifier(config)
   const auth = requireUser(verify)
   const sql = deps.sql !== undefined ? deps.sql : config.DATABASE_URL ? createPgSql(config.DATABASE_URL) : null
-  const storage =
-    deps.storage !== undefined
-      ? deps.storage
-      : config.SUPABASE_URL && config.SUPABASE_SERVICE_ROLE_KEY
-        ? supabaseStorage({ url: config.SUPABASE_URL, serviceKey: config.SUPABASE_SERVICE_ROLE_KEY, bucket: config.STORAGE_BUCKET })
-        : config.NODE_ENV === 'development'
-          ? memoryStorage()
-          : null
+  const storage = deps.storage !== undefined ? deps.storage : defaultStorage(config)
+  const queue = deps.queue ?? null
 
   app.use('*', requestId())
   app.use('*', secureHeaders())
@@ -101,8 +105,9 @@ export function createApp(config: Config, deps: AppDeps = {}) {
     return c.json({ id, email })
   })
 
-  registerBoardRoutes(app, auth, sql)
-  registerProjectRoutes(app, auth, sql)
+  // Thumbnail jobs only have a handler when storage exists (index.ts), so only schedule them then.
+  registerBoardRoutes(app, auth, sql, storage ? queue : null)
+  registerProjectRoutes(app, auth, sql, storage)
   registerSharingRoutes(app, auth, sql, config.APP_ORIGIN)
   registerFileRoutes(app, auth, sql, storage, config.MAX_FILE_BYTES)
 

@@ -262,8 +262,17 @@ const toProject = (r: ProjectRow): Project => ({
   ...(r.trashed_at ? { trashedAt: iso(r.trashed_at) } : {}),
 })
 
+/** Turns a stored `thumbnail_path` into C-2 `thumbnailUrl` (a signed URL), or undefined (B1.7). */
+export type SignThumbnail = (projectId: string, path: string | null) => Promise<string | undefined>
+const noThumbnail: SignThumbnail = async () => undefined
+
+async function withThumbnail(r: ProjectRow, sign: SignThumbnail): Promise<Project> {
+  const thumbnailUrl = await sign(r.id, r.thumbnail_path)
+  return { ...toProject(r), ...(thumbnailUrl ? { thumbnailUrl } : {}) }
+}
+
 /** Projects in a workspace that the caller is a member of. */
-export async function listProjects(sql: Sql, userId: string, workspaceId: unknown, q: ProjectQuery = {}): Promise<Project[]> {
+export async function listProjects(sql: Sql, userId: string, workspaceId: unknown, q: ProjectQuery = {}, sign: SignThumbnail = noThumbnail): Promise<Project[]> {
   const id = checkId(workspaceId, 'workspace')
   const params: unknown[] = [userId, id]
   let where = `p.workspace_id = $2 and ${lifecycle('p', q.include)}`
@@ -278,13 +287,13 @@ export async function listProjects(sql: Sql, userId: string, workspaceId: unknow
   }
   const limit = q.limit !== undefined ? ` limit ${Math.max(0, Math.floor(q.limit))}` : ''
   const { rows } = await sql.query<ProjectRow>(`${PROJECT_SELECT} where ${where} order by updated_at desc${limit}`, params)
-  return rows.map(toProject)
+  return Promise.all(rows.map((r) => withThumbnail(r, sign)))
 }
 
-export async function getProject(sql: Sql, userId: string, projectId: unknown): Promise<Project> {
+export async function getProject(sql: Sql, userId: string, projectId: unknown, sign: SignThumbnail = noThumbnail): Promise<Project> {
   const { id } = await requireProject(sql, projectId, userId, 'viewer')
   const { rows } = await sql.query<ProjectRow>(`${PROJECT_SELECT} where p.id = $2`, [userId, id])
-  return toProject(rows[0])
+  return withThumbnail(rows[0], sign)
 }
 
 /** Creates the project (you become its owner) and its first board, "Main", in one statement. */
@@ -311,6 +320,7 @@ export async function updateProject(
   userId: string,
   projectId: unknown,
   patch: { name?: string; folderId?: string | null; examDate?: string | null; deadline?: string | null; pinned?: boolean },
+  sign: SignThumbnail = noThumbnail,
 ): Promise<Project> {
   const details = patch.name !== undefined || patch.folderId !== undefined || patch.examDate !== undefined || patch.deadline !== undefined
   const { id } = await requireProject(sql, projectId, userId, details ? 'editor' : 'viewer')
@@ -331,7 +341,7 @@ export async function updateProject(
   }
   if (patch.pinned === true) await sql.query(`insert into project_pins (user_id, project_id) values ($1, $2) on conflict do nothing`, [userId, id])
   if (patch.pinned === false) await sql.query(`delete from project_pins where user_id = $1 and project_id = $2`, [userId, id])
-  return getProject(sql, userId, id)
+  return getProject(sql, userId, id, sign)
 }
 
 /** Owner-only, like the mock and the RLS trigger in #12. Restore clears both flags. */
