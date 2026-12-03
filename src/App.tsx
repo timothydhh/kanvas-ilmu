@@ -99,6 +99,8 @@ interface CanvasProps {
   initialComments: Record<string, NodeComment[]>
   /** The viewer's role allows editing the board. Viewers and commenters get no editing actions. */
   canEdit: boolean
+  /** The AI endpoints, when the API has them (node brief shortcuts). */
+  ai?: BoardApi['ai']
   /** An AI proposal to show as ghost cards. Nothing is added until the user accepts. */
   proposal?: { jobId: string; batch: OpBatch }
   /** Called once the user has decided on the proposal. */
@@ -112,11 +114,20 @@ type CtxTarget =
   | { kind: 'box'; id: string; at: { x: number; y: number } }
   | { kind: 'canvas'; at: { x: number; y: number } }
 
-function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal, onProposalResolved }: CanvasProps) {
+function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal: shellProposal, onProposalResolved: shellResolved, ai }: CanvasProps) {
   const snapshot = useBoardSnapshot(store)
   const progress = useProgress(progressStore)
   const [comments, setComments] = useState(initialComments)
   /** The proposal being reviewed: its ops (already placed beside the board), and counts for the outcome. */
+  /** A proposal started from this canvas (a node brief shortcut), reviewed like the shell's. */
+  const [ownProposal, setOwnProposal] = useState<{ jobId: string; batch: OpBatch } | undefined>()
+  const proposal = shellProposal ?? ownProposal
+  const onProposalResolved = (jobId: string, outcome: AiJobOutcome) => {
+    if (ownProposal?.jobId === jobId) {
+      setOwnProposal(undefined)
+      void ai?.reportOutcome(jobId, outcome).catch(() => {})
+    } else shellResolved?.(jobId, outcome)
+  }
   const [pending, setPending] = useState<{ jobId: string; ops: Op[]; proposedNodes: number; acceptedNodes: number } | null>(null)
   const ctx = useContextMenu<CtxTarget>()
   /** The node title or box name being edited in place. */
@@ -465,6 +476,32 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     [store, progressStore, showToast],
   )
 
+  /** Ask the AI to expand a node (A1.9). The answer comes back as a proposal, reviewed on the canvas. */
+  const expandNode = useCallback(
+    async (nodeId: string, kind: SpawnKind) => {
+      if (!ai) return spawnChild(nodeId, kind)
+      const mode = { explain: 'deeper', example: 'example', analogy: 'analogy' }[kind] as 'deeper' | 'example' | 'analogy'
+      showToastRef.current('The AI is working on it…')
+      try {
+        let jobId: string | undefined
+        let batch: OpBatch | null = null
+        let failure: string | undefined
+        for await (const ev of ai.run({ kind: 'expand_node', boardId: store.boardId, baseVersion: store.getVersion(), nodeId, mode })) {
+          if (ev.type === 'job') jobId = ev.jobId
+          else if (ev.type === 'done') batch = ev.batch
+          else if (ev.type === 'error') failure = ev.message
+        }
+        if (batch && jobId) {
+          setBriefNodeId(null)
+          setOwnProposal({ jobId, batch })
+        } else showToastRef.current(failure ?? 'The AI had nothing to add.')
+      } catch (err) {
+        showToastRef.current((err as { message?: string })?.message ?? 'The AI could not be reached.')
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ai, store],
+  )
   const spawnChild = useCallback(
     (parentId: string, kind: SpawnKind, snippet?: string) => {
       const meta = SPAWN_META[kind]
@@ -1054,7 +1091,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             connections={briefConnections}
             onClose={() => setBriefNodeId(null)}
             onSetStatus={(s) => setNodeStatus(briefNode.id, s)}
-            onSpawn={(kind, snippet) => spawnChild(briefNode.id, kind, snippet)}
+            onSpawn={(kind, snippet) => (snippet ? spawnChild(briefNode.id, kind, snippet) : void expandNode(briefNode.id, kind))}
             onAddComment={(text) =>
               setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { author: 'You', text }] }))
             }
@@ -1194,6 +1231,7 @@ export function BoardView({ boardId, api, focusNodeId, proposal, onProposalResol
       focusNodeId={focusNodeId}
       proposal={proposal}
       onProposalResolved={onProposalResolved}
+      ai={api.ai}
     />
   )
 }
