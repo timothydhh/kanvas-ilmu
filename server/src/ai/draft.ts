@@ -3,6 +3,7 @@ import type { ExpandMode } from '../../../src/shared/ai'
 import { layoutBoard } from '../../../src/shared/layout'
 import { LIMITS, type Op } from '../../../src/shared/ops'
 import type { BoardSnapshot, ClusterTheme, EdgeLabel, GraphNode, Id } from '../../../src/shared/types'
+import { MAX_SOURCES_PER_NODE, sourcesOf, type Grounding } from './ground'
 
 /** Most nodes one proposal may add. */
 export const MAX_DRAFT_NODES = 40
@@ -17,7 +18,24 @@ export const DRAFT_EDGE_LABELS = ['prerequisite of', 'used in', 'example of', 'p
 /** What the model returns for a map. Keys are the model's own; final ids are assigned here, never by the model. */
 export const MapDraftSchema = z.strictObject({
   groups: z.array(z.strictObject({ key, name: title })).max(20),
-  nodes: z.array(z.strictObject({ key, title, takeaway: takeaway.optional(), group: key.optional() })).min(1).max(MAX_DRAFT_NODES),
+  nodes: z
+    .array(
+      z.strictObject({
+        key,
+        title,
+        takeaway: takeaway.optional(),
+        group: key.optional(),
+        // Any integer passes here; grounding drops pages the model wasn't shown, so a wrong page can't fail the whole map.
+        // Described before .optional(): a description on the wrapper is lost when the schema is sent.
+        pages: z
+          .array(z.number().int())
+          .max(20)
+          .describe(`Numbers from the [page N] or [slide N] markers where this idea appears, most relevant first, at most ${MAX_SOURCES_PER_NODE}.`)
+          .optional(),
+      }),
+    )
+    .min(1)
+    .max(MAX_DRAFT_NODES),
   edges: z.array(z.strictObject({ from: key, to: key, label: z.enum(DRAFT_EDGE_LABELS) })).max(MAX_DRAFT_NODES * 3),
 })
 export type MapDraft = z.infer<typeof MapDraftSchema>
@@ -83,6 +101,8 @@ export interface PlaceMapOptions {
   anchor?: { x: number; y: number }
   /** Put every node in this existing box instead of creating boxes. */
   targetClusterId?: Id
+  /** The map came from a file: every node gets `sources` (C1.6). */
+  grounding?: Grounding
 }
 
 /** Turns a cleaned draft into ops with final ids. Positions come from the C1.4 layout. */
@@ -132,7 +152,11 @@ export async function placeMapDraft(draft: PlaceableDraft, o: PlaceMapOptions): 
     }
     const { node } = item
     const p = layout.nodes.get(item.id)!
-    const data = { ...(node.takeaway ? { takeaway: node.takeaway } : {}), ...(node.content ? { content: node.content } : {}) }
+    const data = {
+      ...(node.takeaway ? { takeaway: node.takeaway } : {}),
+      ...(node.content ? { content: node.content } : {}),
+      ...(o.grounding ? { sources: sourcesOf(o.grounding, node.key) } : {}),
+    }
     return { op: 'add_node', id: item.id, clusterId: item.clusterId, kind: 'concept', title: node.title, x: p.x, y: p.y, ...(Object.keys(data).length ? { data } : {}) }
   })
   for (const e of edges) ops.push({ op: 'add_edge', ...e })

@@ -6,8 +6,9 @@ import { HttpError } from '../errors'
 import { cleanDraft, ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type PlaceableDraft } from './draft'
 import { ModelError, type ModelAdapter, type ModelUsage } from './model'
 import type { AiBoard, AiCaller, AiFile, AiJobFinish, AiPorts } from './ports'
-import { EXPAND_SYSTEM, expandMessages, OUTLINE_SYSTEM, outlineMessages, type OutlineMaterial } from './prompts'
+import { EXPAND_SYSTEM, expandMessages, outlineMessages, outlineSystem, type OutlineMaterial } from './prompts'
 import { ExtractError, fileMaterial } from './extract/material'
+import { groundDraft, type Grounding } from './ground'
 
 export interface JobDeps {
   ports: AiPorts
@@ -97,7 +98,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     yield { type: 'job', jobId, batchId, kind: request.kind }
 
     const warnings: string[] = []
-    const material = await ingest(job, warnings, signal)
+    const ingested = await ingest(job, warnings, signal)
     yield progress('ingest')
 
     signal?.throwIfAborted()
@@ -111,6 +112,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
       ops = placeExpandDraft(res.output, node, request.mode, newId)
     } else {
       let draft: PlaceableDraft
+      let grounding: Grounding | undefined
       if (request.kind === 'import_markdown') {
         const imported = markdownToDraft(request.markdown)
         if (!imported.draft.nodes.length) throw new StreamError('input_unreadable', 'No bullet points to import. Headings become boxes and the bullets under them become nodes.')
@@ -118,8 +120,11 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
         draft = imported.draft
         warnings.push(...imported.warnings)
       } else {
-        const res = await model.generate({ task: 'outline', system: OUTLINE_SYSTEM, messages: outlineMessages(material!), schema: MapDraftSchema, signal })
+        const { material, shown } = ingested!
+        const res = await model.generate({ task: 'outline', system: outlineSystem(material), messages: outlineMessages(material), schema: MapDraftSchema, signal })
         usage = res.usage
+        // Before cleaning, which may rebuild nodes; placement looks the pages up by draft key.
+        if (job.file) grounding = groundDraft(res.output, job.file.id, shown)
         const cleaned = cleanDraft(res.output)
         warnings.push(...cleaned.warnings)
         draft = cleaned.draft
@@ -131,6 +136,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
         newId,
         anchor: request.kind === 'generate_map' ? request.anchor : undefined,
         targetClusterId: request.kind === 'generate_map' ? request.targetClusterId : undefined,
+        grounding,
       })
     }
 
@@ -170,18 +176,19 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
   }
 }
 
-async function ingest({ request, file }: PreparedJob, warnings: string[], signal: AbortSignal | undefined): Promise<OutlineMaterial | null> {
+/** `shown`: the pages or slides whose text is in the material, for grounding. */
+async function ingest({ request, file }: PreparedJob, warnings: string[], signal: AbortSignal | undefined): Promise<{ material: OutlineMaterial; shown: number[] } | null> {
   if (request.kind !== 'generate_map') return null
   const input = request.input
-  if (input.kind === 'topic') return { topic: input.topic }
-  if (input.kind === 'text') return { text: input.text }
+  if (input.kind === 'topic') return { material: { topic: input.topic }, shown: [] }
+  if (input.kind === 'text') return { material: { text: input.text }, shown: [] }
   if (input.kind === 'url') throw new StreamError('input_unreadable', 'Reading web pages is not available yet.')
   if (!file) throw new StreamError('input_unreadable', "Can't read this file.")
   // Small files are read inline for now; long ones are cut to the prompt budget with a warning.
   try {
-    const { material, warning } = await fileMaterial(file, { signal })
+    const { material, shown, warning } = await fileMaterial(file, { signal })
     if (warning) warnings.push(warning)
-    return material
+    return { material, shown }
   } catch (err) {
     if (err instanceof ExtractError) throw new StreamError('input_unreadable', err.message)
     throw err

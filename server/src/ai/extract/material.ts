@@ -18,12 +18,17 @@ export interface FileMaterial {
  * The start of a file's text for the outline prompt, with page markers so the model can say
  * where each idea came from (C1.6). Throws ExtractError when there is nothing to read.
  */
-export async function fileMaterial(file: AiFile, options: { maxChars?: number; signal?: AbortSignal } = {}): Promise<{ material: FileMaterial; warning?: string }> {
+export async function fileMaterial(
+  file: AiFile,
+  options: { maxChars?: number; signal?: AbortSignal } = {},
+): Promise<{ material: FileMaterial; shown: number[]; warning?: string }> {
   const max = options.maxChars ?? MATERIAL_MAX_CHARS
   // Reading stops at the budget, so a long PDF costs only the pages that fit.
   const extraction = await extractText(file, { limits: { maxChars: max }, signal: options.signal })
   const { unit } = extraction
   const parts: string[] = []
+  // The pages the model sees, so grounding can drop any other page it names.
+  const shown: number[] = []
   let used = 0
   let cut = false
   let lastPage: number | null = null
@@ -37,6 +42,7 @@ export async function fileMaterial(file: AiFile, options: { maxChars?: number; s
       break
     }
     parts.push(marker + body)
+    if (marker && page !== null) shown.push(page)
     used += (parts.length > 1 ? 2 : 0) + marker.length + body.length
     lastPage = page
     if (body.length < text.length) {
@@ -50,10 +56,10 @@ export async function fileMaterial(file: AiFile, options: { maxChars?: number; s
   }
 
   const material: FileMaterial = unit ? { text: parts.join('\n\n'), pages: unit } : { text: parts.join('\n\n') }
-  if (!cut && !extraction.truncated) return { material }
+  if (!cut && !extraction.truncated) return { material, shown }
   const covered =
     unit && lastPage !== null
       ? `${unit}s 1 to ${lastPage}${extraction.pageCount ? ` of ${extraction.pageCount}` : ''}`
       : 'only its first part'
-  return { material, warning: `${file.name} is long, so this map covers ${covered}.` }
+  return { material, shown, warning: `${file.name} is long, so this map covers ${covered}.` }
 }

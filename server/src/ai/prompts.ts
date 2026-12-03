@@ -13,6 +13,13 @@ export const EXPAND_SYSTEM = `You add a few nodes next to one node of a student'
 /** `pages` says the text carries `[page N]` or `[slide N]` markers. */
 export type OutlineMaterial = { topic: string } | { text: string; pages?: 'page' | 'slide' }
 
+/** Asks for page numbers only when the material has markers to take them from (C1.6). */
+export function outlineSystem(material: OutlineMaterial): string {
+  if (!('text' in material) || !material.pages) return OUTLINE_SYSTEM
+  const unit = material.pages
+  return `${OUTLINE_SYSTEM} Give each node the ${unit} numbers it comes from in \`pages\`, read from the [${unit} N] markers.`
+}
+
 export function outlineMessages(material: OutlineMaterial): ModelMessage[] {
   if ('topic' in material) return [{ role: 'user', content: `Topic: ${material.topic}` }]
   const markers = material.pages ? `Each ${material.pages} starts with a [${material.pages} N] marker.\n` : ''
