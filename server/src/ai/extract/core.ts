@@ -77,11 +77,15 @@ export class PageCollector {
   }
 }
 
-/** Unix line ends, single spaces, trimmed lines, at most one blank line in a row. */
+// Half of a surrogate pair on its own: Postgres can't store it, so the chunks port refuses the whole file.
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g
+
+/** Unix line ends, single spaces, trimmed lines, at most one blank line in a row, and always well-formed. */
 export function normalizeText(text: string): string {
   return text
     .replace(/\r\n?/g, '\n')
     .replace(/[\x00\xad]/g, '')
+    .replace(LONE_SURROGATE, '')
     .replace(/[^\S\n]+/g, ' ')
     .replace(/ ?\n ?/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
