@@ -1,0 +1,36 @@
+{
+  "name": "smoke",
+  "description": "One case per job kind. Proves the pipeline runs end to end; it says nothing about map quality.",
+  "cases": [
+    {
+      "id": "topic-empty-board",
+      "board": "empty",
+      "request": { "kind": "generate_map", "input": { "kind": "topic", "topic": "Photosynthesis" } },
+      "expect": { "nodes": [3, 15] }
+    },
+    {
+      "id": "pasted-text-next-to-a-map",
+      "board": "sample",
+      "request": { "kind": "generate_map", "input": { "kind": "text", "text": "Newton's laws describe how forces change motion. The first law is about inertia." } },
+      "expect": { "nodes": [3, 15] }
+    },
+    {
+      "id": "expand-deeper",
+      "board": "sample",
+      "request": { "kind": "expand_node", "nodeId": "a", "mode": "deeper" },
+      "expect": { "nodes": [1, 5] }
+    },
+    {
+      "id": "expand-example",
+      "board": "sample",
+      "request": { "kind": "expand_node", "nodeId": "c", "mode": "example" },
+      "expect": { "nodes": [1, 5] }
+    },
+    {
+      "id": "markdown-outline",
+      "board": "empty",
+      "request": { "kind": "import_markdown", "markdown": "# Cells\n- Nucleus\n- Membrane\n\n# Energy\n- ATP" },
+      "expect": { "nodes": [3, 3] }
+    }
+  ]
+}

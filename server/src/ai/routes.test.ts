@@ -1,0 +1,253 @@
+import { describe, expect, it, vi } from 'vitest'
+import { Hono } from 'hono'
+import type { AiStreamEvent } from '../../../src/shared/ai'
+import { sampleBoard } from '../../../src/shared/fixtures/sampleBoard'
+import { checkBatch, type Op, type OpBatch } from '../../../src/shared/ops'
+import { FakeModelAdapter, type FakeScript } from './fakeModel'
+import { MemoryAiPorts } from './memoryPorts'
+import { ModelError } from './model'
+import { createAiRoutes, type AiEnv } from './routes'
+import { streamJob, prepareJob } from './runJob'
+
+const OWNER = 'u-owner'
+
+function setup(model = new FakeModelAdapter(), logError = vi.fn()) {
+  const ports = new MemoryAiPorts()
+  ports.addBoard('b1', { snapshot: sampleBoard, version: 2, members: { [OWNER]: 'owner', 'u-viewer': 'viewer' } })
+  let n = 0
+  const newId = (prefix: string) => `${prefix}-${++n}`
+  const app = new Hono<AiEnv>()
+  app.use('*', async (c, next) => {
+    c.set('user', { id: c.req.header('x-test-user') ?? OWNER })
+    await next()
+  })
+  app.route('/ai', createAiRoutes(ports, { model, newId, now: () => new Date('2026-12-03T08:00:00Z'), logError }))
+  return { ports, model, app, newId, logError }
+}
+
+function post(app: Hono<AiEnv>, body: unknown, user?: string) {
+  return app.request('/ai/jobs', {
+    method: 'POST',
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', ...(user ? { 'x-test-user': user } : {}) },
+  })
+}
+
+async function events(res: Response): Promise<AiStreamEvent[]> {
+  return (await res.text())
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as AiStreamEvent)
+}
+
+const streamedOps = (evs: AiStreamEvent[]) => evs.flatMap((e) => (e.type === 'ops' ? e.ops : []))
+const last = (evs: AiStreamEvent[]) => evs[evs.length - 1]
+const doneBatch = (evs: AiStreamEvent[]): OpBatch => {
+  const end = last(evs)
+  if (end.type !== 'done' || !end.batch) throw new Error(`stream ended with ${JSON.stringify(end)}`)
+  return end.batch
+}
+const jobIdOf = (evs: AiStreamEvent[]) => (evs[0].type === 'job' ? evs[0].jobId : '')
+
+const topicJob = { kind: 'generate_map', boardId: 'b1', baseVersion: 2, input: { kind: 'topic', topic: 'Photosynthesis' } }
+
+describe('POST /ai/jobs: generate_map', () => {
+  it('streams a valid proposal as NDJSON and records the job', async () => {
+    const { app, ports, model } = setup()
+    const res = await post(app, topicJob)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toBe('application/x-ndjson')
+
+    const evs = await events(res)
+    expect(evs[0]).toMatchObject({ type: 'job', kind: 'generate_map' })
+    expect(evs.filter((e) => e.type === 'progress').map((e) => e.type === 'progress' && e.stage)).toEqual(['ingest', 'outline', 'connect', 'validate', 'layout'])
+    const batch = doneBatch(evs)
+    expect(batch).toMatchObject({ boardId: 'b1', state: 'proposed', baseVersion: 2, author: { type: 'ai', id: jobIdOf(evs) } })
+    expect(streamedOps(evs)).toEqual(batch.ops)
+    expect(checkBatch(sampleBoard, batch).ok).toBe(true)
+    expect(evs.find((e) => e.type === 'usage')).toMatchObject({ model: 'fake' })
+
+    expect(model.calls).toHaveLength(1)
+    expect(model.calls[0]).toMatchObject({ task: 'outline', messages: [{ role: 'user', content: 'Topic: Photosynthesis' }] })
+    expect(ports.job(jobIdOf(evs))).toMatchObject({ status: 'done', kind: 'generate_map', boardId: 'b1', inputRef: { input: 'topic' }, result: { model: 'fake' } })
+  })
+
+  it('places the new box to the right of the existing map', async () => {
+    const { app } = setup()
+    const box = doneBatch(await events(await post(app, topicJob))).ops.find((o) => o.op === 'add_cluster')
+    expect(box).toMatchObject({ x: 2000, y: 0 })
+  })
+
+  it('puts nodes in an existing box when asked, without new boxes', async () => {
+    const { app } = setup()
+    const ops = doneBatch(await events(await post(app, { ...topicJob, targetClusterId: 'c2' }))).ops
+    expect(ops.some((o) => o.op === 'add_cluster')).toBe(false)
+    expect(ops.filter((o) => o.op === 'add_node').every((o) => o.op === 'add_node' && o.clusterId === 'c2')).toBe(true)
+  })
+
+  it('reads a text file the caller can see', async () => {
+    const { app, ports, model } = setup()
+    ports.addFile({ id: 'f1', name: 'notes.txt', mimeType: 'text/plain', bytes: new TextEncoder().encode('Cells make energy.'), readers: [OWNER] })
+    const evs = await events(await post(app, { ...topicJob, input: { kind: 'file', fileId: 'f1' } }))
+    expect(last(evs).type).toBe('done')
+    expect(model.calls[0].messages[0].content).toBe('Material:\nCells make energy.')
+  })
+
+  it("says a PDF can't be read yet instead of guessing", async () => {
+    const { app, ports } = setup()
+    ports.addFile({ id: 'f2', name: 'lecture.pdf', mimeType: 'application/pdf', bytes: new Uint8Array([1]), readers: [OWNER] })
+    const evs = await events(await post(app, { ...topicJob, input: { kind: 'file', fileId: 'f2' } }))
+    expect(last(evs)).toMatchObject({ type: 'error', code: 'input_unreadable', retryable: false })
+    expect(ports.job(jobIdOf(evs))).toMatchObject({ status: 'error', result: { errorCode: 'input_unreadable' } })
+  })
+
+  it('warns when the board moved on and bases the proposal on the latest version', async () => {
+    const { app } = setup()
+    const evs = await events(await post(app, { ...topicJob, baseVersion: 1 }))
+    expect(evs.some((e) => e.type === 'warning' && /board changed/.test(e.message))).toBe(true)
+    expect(doneBatch(evs).baseVersion).toBe(2)
+  })
+})
+
+describe('POST /ai/jobs: expand_node and import_markdown', () => {
+  it('expands a node with nodes linked back to it', async () => {
+    const { app } = setup()
+    const ops = doneBatch(await events(await post(app, { kind: 'expand_node', boardId: 'b1', baseVersion: 2, nodeId: 'a', mode: 'deeper' }))).ops
+    const nodes = ops.filter((o): o is Extract<Op, { op: 'add_node' }> => o.op === 'add_node')
+    expect(nodes.map((n) => [n.title, n.clusterId])).toEqual([['Detail: Node a', 'c1'], ['Why Node a matters', 'c1']])
+    expect(ops.filter((o) => o.op === 'add_edge')).toEqual(nodes.map((n) => expect.objectContaining({ from: n.id, to: 'a', label: 'part of' })))
+  })
+
+  it('links an analogy with a custom label', async () => {
+    const { app } = setup()
+    const ops = doneBatch(await events(await post(app, { kind: 'expand_node', boardId: 'b1', baseVersion: 2, nodeId: 'b', mode: 'analogy' }))).ops
+    expect(ops.find((o) => o.op === 'add_edge')).toMatchObject({ to: 'b', label: 'custom', customLabel: 'analogy' })
+  })
+
+  it('imports Markdown without calling the model', async () => {
+    const { app, model } = setup()
+    const evs = await events(await post(app, { kind: 'import_markdown', boardId: 'b1', baseVersion: 2, markdown: '# Cells\n- Nucleus\n- Membrane\n\n# Energy\n1. ATP' }))
+    const ops = doneBatch(evs).ops
+    expect(ops.filter((o) => o.op === 'add_cluster').map((o) => o.op === 'add_cluster' && o.name)).toEqual(['Cells', 'Energy'])
+    expect(ops.filter((o) => o.op === 'add_node')).toHaveLength(3)
+    expect(model.calls).toHaveLength(0)
+    expect(evs.some((e) => e.type === 'usage')).toBe(false)
+  })
+
+  it('reports Markdown with nothing to import', async () => {
+    const { app } = setup()
+    const evs = await events(await post(app, { kind: 'import_markdown', boardId: 'b1', baseVersion: 2, markdown: 'just a sentence' }))
+    expect(last(evs)).toMatchObject({ type: 'error', code: 'input_unreadable' })
+  })
+})
+
+describe('POST /ai/jobs: errors before the stream', () => {
+  it('rejects a malformed request with a C-2 ApiError and never calls the model', async () => {
+    const { app, model } = setup()
+    const missing = await post(app, { kind: 'generate_map', boardId: 'b1', baseVersion: 2 })
+    expect(missing.status).toBe(400)
+    expect(await missing.json()).toMatchObject({ kind: 'api_error', code: 'invalid_input', retryable: false })
+    expect((await post(app, { ...topicJob, extra: true })).status).toBe(400)
+    expect((await post(app, { ...topicJob, kind: 'quiz' })).status).toBe(400)
+    expect((await post(app, '{not json')).status).toBe(400)
+    expect(model.calls).toHaveLength(0)
+  })
+
+  it('answers 404 for boards the caller cannot see and 403 for a viewer', async () => {
+    const { app } = setup()
+    expect((await post(app, { ...topicJob, boardId: 'nope' })).status).toBe(404)
+    expect((await post(app, topicJob, 'u-stranger')).status).toBe(404)
+    const viewer = await post(app, topicJob, 'u-viewer')
+    expect(viewer.status).toBe(403)
+    expect(await viewer.json()).toMatchObject({ code: 'forbidden' })
+  })
+
+  it('rejects a baseVersion ahead of the board, an unknown node, and an unknown box', async () => {
+    const { app } = setup()
+    expect((await post(app, { ...topicJob, baseVersion: 9 })).status).toBe(400)
+    expect((await post(app, { kind: 'expand_node', boardId: 'b1', baseVersion: 2, nodeId: 'zz', mode: 'example' })).status).toBe(400)
+    expect((await post(app, { ...topicJob, targetClusterId: 'zz' })).status).toBe(400)
+  })
+
+  it('accepts a well-formed chat job at the schema but refuses it until Friend lands', async () => {
+    const { app, model } = setup()
+    const chat = { kind: 'chat', boardId: 'b1', baseVersion: 2, conversationId: null, message: 'What is ATP?' }
+    const res = await post(app, chat)
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ code: 'invalid_input', message: 'chat jobs are not supported yet' })
+    expect((await post(app, { ...chat, message: '  ' })).status).toBe(400)
+    expect((await post(app, { ...chat, conversationId: undefined })).status).toBe(400)
+    expect(model.calls).toHaveLength(0)
+  })
+})
+
+describe('POST /ai/jobs: errors during the stream', () => {
+  const failing = (script: FakeScript) => setup(new FakeModelAdapter({ script }))
+
+  it('turns a provider failure into a retryable provider_error and sends no ops', async () => {
+    const { app, ports } = failing(() => {
+      throw new ModelError('provider_error', 'The model provider is overloaded.')
+    })
+    const evs = await events(await post(app, topicJob))
+    expect(last(evs)).toEqual({ type: 'error', code: 'provider_error', message: 'The model provider is overloaded.', retryable: true })
+    expect(streamedOps(evs)).toEqual([])
+    expect(ports.job(jobIdOf(evs))).toMatchObject({ status: 'error', result: { errorCode: 'provider_error' } })
+  })
+
+  it('refuses output that fails checkBatch, such as a prerequisite cycle', async () => {
+    const { app, ports } = failing(() => ({
+      groups: [],
+      nodes: [{ key: 'a', title: 'Limits' }, { key: 'b', title: 'Derivatives' }],
+      edges: [{ from: 'a', to: 'b', label: 'prerequisite of' }, { from: 'b', to: 'a', label: 'prerequisite of' }],
+    }))
+    const evs = await events(await post(app, topicJob))
+    expect(last(evs)).toMatchObject({ type: 'error', code: 'invalid_output', retryable: false })
+    expect(streamedOps(evs)).toEqual([])
+    expect(ports.job(jobIdOf(evs))?.status).toBe('error')
+  })
+
+  it('refuses output that does not match the schema', async () => {
+    const { app } = failing(() => ({ nodes: 'not a list' }))
+    expect(last(await events(await post(app, topicJob)))).toMatchObject({ type: 'error', code: 'invalid_output' })
+  })
+
+  it('hides unexpected errors behind a retryable internal error', async () => {
+    const logError = vi.fn()
+    const { app } = setup(new FakeModelAdapter({ script: () => { throw new Error('db password is hunter2') } }), logError)
+    const evs = await events(await post(app, topicJob))
+    expect(last(evs)).toMatchObject({ type: 'error', code: 'internal', retryable: true })
+    expect(JSON.stringify(evs)).not.toContain('hunter2')
+    expect(logError).toHaveBeenCalledOnce()
+  })
+})
+
+describe('cancelling', () => {
+  it('ends with a cancelled error when the signal aborts mid-call', async () => {
+    const { ports, newId } = setup()
+    const model = new FakeModelAdapter({ delayMs: 5_000 })
+    const controller = new AbortController()
+    const job = await prepareJob({ id: OWNER }, { kind: 'generate_map', boardId: 'b1', baseVersion: 2, input: { kind: 'topic', topic: 'Optics' } }, ports)
+    const gen = streamJob(job, controller.signal, { ports, model, newId })
+    const first = await gen.next()
+    expect(first.value).toMatchObject({ type: 'job' })
+    const rest: AiStreamEvent[] = []
+    const reading = (async () => {
+      for await (const e of gen) rest.push(e)
+    })()
+    controller.abort()
+    await reading
+    expect(last(rest)).toEqual({ type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false })
+    expect(ports.job(first.value && first.value.type === 'job' ? first.value.jobId : '')).toMatchObject({ status: 'cancelled', result: { errorCode: 'cancelled' } })
+  })
+
+  it('records the job as cancelled when the client goes away', async () => {
+    const { app, ports } = setup(new FakeModelAdapter({ delayMs: 5_000 }))
+    const res = await post(app, topicJob)
+    const reader = res.body!.getReader()
+    const { value } = await reader.read()
+    const job = JSON.parse(new TextDecoder().decode(value).split('\n')[0]) as AiStreamEvent
+    if (job.type !== 'job') throw new Error('expected the job event first')
+    await reader.cancel()
+    await vi.waitFor(() => expect(ports.job(job.jobId)?.status).toBe('cancelled'))
+  })
+})

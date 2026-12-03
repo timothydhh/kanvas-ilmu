@@ -124,12 +124,30 @@ function expandOps(req: Extract<AiJobRequest, { kind: 'expand_node' }>, snap: Bo
   return ops
 }
 
+/** A canned Friend turn: a short reply with quick-reply chips, and no proposal. */
+async function* mockChat(req: Extract<AiJobRequest, { kind: 'chat' }>, jobId: Id, batchId: Id, signal: AbortSignal | undefined, d: MockAiDeps): AsyncGenerator<AiStreamEvent> {
+  const conversationId = req.conversationId ?? d.newId('conv')
+  yield { type: 'job', jobId, batchId, kind: 'chat', conversationId }
+  const messageId = d.newId('msg')
+  yield { type: 'message_start', messageId }
+  for (const text of [`Mock reply to “${clip(req.message, 40)}”. `, 'Where should we start?']) {
+    await d.sleep(20)
+    if (signal?.aborted) return yield { type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false }
+    yield { type: 'message_delta', messageId, text }
+  }
+  yield { type: 'message_end', messageId }
+  yield { type: 'choices', messageId, options: [{ id: 'basics', label: 'The basics' }, { id: 'exam', label: 'Exam practice' }] }
+  yield { type: 'usage', model: 'mock', tokensIn: 0, tokensOut: 12, costUsd: 0 }
+  yield { type: 'done', batch: null }
+}
+
 export async function* runMockAi(req: AiJobRequest, signal: AbortSignal | undefined, d: MockAiDeps): AsyncGenerator<AiStreamEvent> {
   const { snapshot, version } = d.board(req.boardId)
   const jobId = d.newId('job')
   const batchId = d.newId('batch')
   const cancelled = (): AiStreamEvent => ({ type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false })
 
+  if (req.kind === 'chat') return yield* mockChat(req, jobId, batchId, signal, d)
   yield { type: 'job', jobId, batchId, kind: req.kind }
   const stages = ['ingest', 'outline', 'connect', 'validate', 'layout'] as const
   const ops: Op[] = []
