@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
+    "elkjs": "^0.10.2",
     "hono": "^4.13.23",
     "jose": "^6.2.19",
     "zod": "^4.6.7"
