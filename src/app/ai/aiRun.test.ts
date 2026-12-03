@@ -44,11 +44,11 @@ describe('reduceRun', () => {
     expect(s.ops).toHaveLength(1)
   })
   it('turns what arrived before a failure into a proposed batch', () => {
-    const s = run([{ type: 'job', jobId: 'j7' }, { type: 'ops', ops: [add] }, { type: 'error', code: 'provider_error', message: 'boom', retryable: true }])
+    const s = run([{ type: 'job', jobId: 'j7', batchId: 'bt', kind: 'generate_map' }, { type: 'ops', ops: [add] }, { type: 'error', code: 'provider_error', message: 'boom', retryable: true }])
     expect(partialBatch(s, 'b1', 4)).toMatchObject({ boardId: 'b1', baseVersion: 4, state: 'proposed', author: { type: 'ai', id: 'j7' }, ops: [add] })
-    expect(partialBatch(run([{ type: 'job', jobId: 'j7' }, { type: 'error', code: 'provider_error', message: 'boom', retryable: true }]), 'b1', 4)).toBeUndefined() // nothing arrived
+    expect(partialBatch(run([{ type: 'job', jobId: 'j7', batchId: 'bt', kind: 'generate_map' }, { type: 'error', code: 'provider_error', message: 'boom', retryable: true }]), 'b1', 4)).toBeUndefined() // nothing arrived
     expect(partialBatch(run([{ type: 'ops', ops: [add] }, { type: 'error', code: 'provider_error', message: 'boom', retryable: true }]), 'b1', 4)).toBeUndefined() // no job id
-    expect(partialBatch(run([{ type: 'job', jobId: 'j' }, { type: 'ops', ops: [add] }]), 'b1', 4)).toBeUndefined() // still running
+    expect(partialBatch(run([{ type: 'job', jobId: 'j', batchId: 'bt', kind: 'generate_map' }, { type: 'ops', ops: [add] }]), 'b1', 4)).toBeUndefined() // still running
   })
   it('treats cancel as a return to idle, not an error', () => {
     expect(run([{ type: 'progress', stage: 'ingest', fraction: 0.2 }, { type: 'error', code: 'cancelled', message: 'x', retryable: false }])).toEqual(initialRun)
