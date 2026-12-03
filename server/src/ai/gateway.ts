@@ -22,7 +22,7 @@ export type AdapterFactory = (options: { model: string; apiKey: string; effort: 
 
 export const PROVIDERS: readonly Provider[] = ['anthropic', 'openai', 'gemini', 'openrouter', 'ollama']
 const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
-const KINDS: readonly AiJobKind[] = ['generate_map', 'expand_node', 'import_markdown', 'chat']
+export const JOB_KINDS: readonly AiJobKind[] = ['generate_map', 'expand_node', 'import_markdown', 'chat']
 export const DEFAULT_MODEL: ModelRef = { provider: 'anthropic', model: 'claude-opus-5-5' }
 
 export const DEFAULT_ADAPTERS: Partial<Record<Provider, AdapterFactory>> = {
@@ -46,7 +46,7 @@ export function parseModelRef(value: string): ModelRef {
  */
 export function gatewayConfigFromEnv(env: Record<string, string | undefined>): GatewayConfig {
   const byKind: GatewayConfig['byKind'] = {}
-  for (const kind of KINDS) {
+  for (const kind of JOB_KINDS) {
     const value = env[`AI_MODEL_${kind.toUpperCase()}`]
     if (value) byKind[kind] = parseModelRef(value)
   }
@@ -78,6 +78,15 @@ export const NO_MODEL: ModelAdapter = {
   },
 }
 
+/**
+ * The model a job runs on: the one the request picked, else the one set for its kind, else the default.
+ * Null for a job that calls no model. The quota check uses it too, so both agree on whose key a job spends.
+ */
+export function modelRefFor(config: GatewayConfig, request: { kind: AiJobKind; model?: ModelRef }): ModelRef | null {
+  if (request.kind === 'import_markdown') return null
+  return request.model ?? config.byKind[request.kind] ?? config.default
+}
+
 export function createModelRouter(deps: {
   config: GatewayConfig
   keys: KeysPort
@@ -90,9 +99,9 @@ export function createModelRouter(deps: {
 
   return {
     async forJob(caller, request) {
-      if (request.kind === 'import_markdown') return NO_MODEL
+      const ref = modelRefFor(config, request)
+      if (!ref) return NO_MODEL
       const choice = request.model
-      const ref: ModelRef = choice ?? config.byKind[request.kind] ?? config.default
       const factory = adapters[ref.provider]
       if (!factory) throw new HttpError('invalid_input', `${ref.provider} models are not supported yet`)
 
