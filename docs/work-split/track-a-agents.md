@@ -8,7 +8,9 @@ Parent: [README](./README.md) · Requirements: [PRD-track-a-canvas-ux.md](./PRD-
 | **Kiro** | `agent:kiro` | The canvas and the board data: everything that draws or changes a board |
 | **Claude Code (Track A)** | `agent:claude-a` | The app around the canvas: routing shell, screens, mock API, i18n |
 
-Track B's agent is a separate Claude Code session on @nathanaeljs23's machine. `agent:claude-a` is only Track A's.
+Track B's agent is a separate Claude Code session on @nathanaeljs23's machine, and Track C (@nicklj22) has its own. `agent:claude-a` is only Track A's.
+
+Since the three-track split, `src/api/real/` (the real C-2 client) is Track B's, and its `ai.ts` is Track C's. `src/api/` here means the wiring and the mock.
 
 > **Status: Track A's Claude Code (`agent:claude-a`) is paused** at @timothydhh's request, until he says otherwise. Kiro takes the `agent:claude-a` issues and may edit that agent's files (and `src/main.tsx`) in the meantime, one requirement ID per PR as usual. The ownership table below stays the target split for when it resumes.
 

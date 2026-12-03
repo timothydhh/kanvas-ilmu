@@ -1,3 +1,27 @@
-# Shared contracts between Track A (Canvas & UX) and Track B (Backend & AI).
-# Changes here need review from the other maintainer. See src/shared/README.md.
-/src/shared/  @timothydhh @nathanaeljs23
+# Code owners for the three-track split (docs/work-split/README.md, AGENTS.md §2 and §4).
+# GitHub requests review from every owner listed on the LAST matching line and needs ONE of
+# them to approve. Paths with no line here (most of src/) need any one approval, as before.
+# That every reviewer track signs off on a contract change is a team rule on top
+# (AGENTS.md §4): the author waits for each reviewer track before merging.
+
+# Shared contracts. C-1 (types.ts, ops.ts): Track A authors; B and C review.
+/src/shared/                @timothydhh @nathanaeljs23 @nicklj22
+# C-2: Track B authors, Track A reviews.
+/src/shared/api.ts          @nathanaeljs23 @timothydhh
+# C-3: Track C authors, Tracks A and B review.
+/src/shared/ai.ts           @nicklj22 @timothydhh @nathanaeljs23
+# Board layout used by the AI pipeline and the browser's proposal preview: Track C authors, Track A reviews.
+/src/shared/layout.ts       @nicklj22 @timothydhh
+
+# Real C-2 client: Track B, except the AI stream client (Track C). Track A reviews both.
+/src/api/real/              @nathanaeljs23 @timothydhh
+/src/api/real/ai.ts         @nicklj22 @timothydhh
+
+# Track B: the server and its data. Every maintainer is listed so no PR waits on one person
+# (an author can't approve their own PR). Track C reviews schema it reads through the ports.
+/server/                    @nathanaeljs23 @nicklj22 @timothydhh
+/supabase/                  @nathanaeljs23 @nicklj22 @timothydhh
+# Track C's AI module: any other track can review it.
+/server/src/ai/             @nicklj22 @nathanaeljs23 @timothydhh
+# C-4 ports: Track B authors, Track C reviews.
+/server/src/ai/ports.ts     @nathanaeljs23 @nicklj22
