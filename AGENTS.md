@@ -27,7 +27,7 @@ Read the relevant track PRD before starting a feature. Requirement IDs are the u
 | **A: Canvas & UX** | @timothydhh | Everything in the browser: `src/` except `src/shared/api.ts` and `src/shared/ai.ts` |
 | **B: Backend & AI** | @nathanaeljs23 | Everything behind the API: `server/`, database, sync, AI gateway, connectors |
 
-Track A has two agents (Kiro and its own Claude Code session); their file ownership is in `docs/work-split/track-a-agents.md`. Track B's Claude Code is a different session.
+Track A has two agents (Kiro and its own Claude Code session); their file ownership is in `docs/work-split/track-a-agents.md`. **Track A's Claude Code is paused until @timothydhh says otherwise; Kiro covers its issues and files.** Track B's Claude Code is a different session.
 
 Stay inside your track. If you need something from the other track, don't implement it yourself: open a `handoff` issue (see §7) and work against a mock in the meantime.
 
@@ -61,6 +61,8 @@ Settled decisions (don't relitigate without a new decision record):
 - Every board change is an `OpBatch`. Components never mutate graph state directly.
 - `validateBatch` never throws and is safe on untrusted input. Client and server use the same one.
 - In patches, `null` removes an optional field (`undefined` disappears in JSON). `clusterId: null` = loose node.
+- `fields` patches merge one level deep: `{ fields: { dueDate } }` changes only `dueDate`; `null` inside removes a key; `fields: null` removes all.
+- Task dates are `YYYY-MM-DD` or a full ISO timestamp; `createdAt` must be a full ISO timestamp with `Z` or an offset. Checked with regexes, not `Date.parse`.
 - Node position only changes through `move_nodes`.
 - Unknown keys are rejected.
 - Mastery status is private per user and is **not** on the shared `GraphNode`.

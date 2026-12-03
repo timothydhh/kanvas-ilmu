@@ -9,13 +9,16 @@ import { ProjectSettingsDialog } from '../settings/ProjectSettingsDialog'
 import { ShareDialog } from '../settings/ShareDialog'
 import { apiErrorKey } from '../ui/apiErrorKey'
 import { ThemeToggle } from '../ui/ThemeToggle'
+import { ContextMenu, useContextMenu, type MenuItem } from '../ui/ContextMenu'
 import { MoveDialog, NameDialog, NewProjectDialog } from './dialogs'
 import { buildFolderTree, dropZone, folderOptions, folderPath, pinnedProjects, planFolderDrop, recentProjects, upcomingDates, type DropZone, type FolderNode } from './model'
 import { ProjectCard, type CardAction } from './ProjectCard'
+import { applyTemplate, BLANK, TEMPLATES, templateBatch } from './templates'
 import './dashboard.css'
 
 type View = { kind: 'folder'; id: Id | null } | { kind: 'archive' } | { kind: 'trash' } | { kind: 'shared' }
 type Drag = { type: 'folder' | 'project'; id: Id } | null
+type CtxTarget = { kind: 'project'; project: Project } | { kind: 'folder'; folder: Folder } | { kind: 'blank' }
 type DialogState =
   | { kind: 'newProject' }
   | { kind: 'newFolder' }
@@ -25,6 +28,8 @@ type DialogState =
   | { kind: 'settings'; project: Project }
   | { kind: 'share'; project: Project }
   | null
+
+const newId = (prefix: string) => `${prefix}_${globalThis.crypto.randomUUID()}`
 
 export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (boardId: Id) => void }) {
   const t = useT()
@@ -40,6 +45,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
   const [dialog, setDialog] = useState<DialogState>(null)
   const [hint, setHint] = useState<{ id: Id | 'root'; zone: DropZone } | null>(null)
   const drag = useRef<Drag>(null)
+  const ctx = useContextMenu<CtxTarget>()
 
   const viewKey = view.kind === 'folder' ? 'folder' : view.kind
   const load = useCallback(async () => {
@@ -120,6 +126,8 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
         onDragOver={over(n.folder.id, true)}
         onDragLeave={() => setHint(null)}
         onDrop={(e) => { e.preventDefault(); dropOnFolder(n.folder.id, hint?.id === n.folder.id ? hint.zone : 'inside') }}
+        onContextMenu={ctx.onContextMenu({ kind: 'folder', folder: n.folder })}
+        onKeyDown={ctx.onKeyDown({ kind: 'folder', folder: n.folder })}
       >
         <button type="button" onClick={() => setView({ kind: 'folder', id: n.folder.id })}>📁 {n.folder.name}</button>
       </div>
@@ -136,7 +144,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
       out.push({ label: t('dashboard.project.share'), run: () => setDialog({ kind: 'share', project: p }) })
       if (can(p.role, 'manage')) {
         out.push({ label: t('dashboard.project.archive'), run: () => void act(() => api.projects.archive(p.id)) })
-        out.push({ label: t('dashboard.project.trash'), run: () => void act(() => api.projects.trash(p.id)) })
+        out.push({ label: t('dashboard.project.trash'), danger: true, run: () => void act(() => api.projects.trash(p.id)) })
       }
     } else if (can(p.role, 'manage')) {
       out.push({ label: t('common.restore'), run: () => void act(() => api.projects.restore(p.id)) })
@@ -155,8 +163,32 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
   const when = (days: number) =>
     days < 0 ? t('dashboard.today.when.overdue', { count: -days }) : days === 0 ? t('dashboard.today.when.today') : days === 1 ? t('dashboard.today.when.tomorrow') : t('dashboard.today.when.inDays', { count: days })
   const card = (p: Project, key = p.id) => (
-    <ProjectCard key={key} api={api} project={p} draggable={view.kind === 'folder' && can(p.role, 'edit')} actions={projectActions(p)} onOpen={onOpenBoard} onDragStart={startDrag('project', p.id)} onDragEnd={endDrag} />
+    <ProjectCard key={key} api={api} project={p} draggable={view.kind === 'folder' && can(p.role, 'edit')} actions={projectActions(p)} onOpen={onOpenBoard} onDragStart={startDrag('project', p.id)} onDragEnd={endDrag} onContextMenu={ctx.onContextMenu({ kind: 'project', project: p })} onKeyDown={ctx.onKeyDown({ kind: 'project', project: p })} />
   )
+  const folderMenu = (f: Folder): MenuItem[] => {
+    if (view.kind !== 'folder') return [{ id: 'restore', label: t('common.restore'), onSelect: () => void act(() => api.folders.restore(f.id)) }]
+    const leave = () => { if (currentId === f.id) setView({ kind: 'folder', id: f.parentId }) }
+    return [
+      { id: 'open', label: t('dashboard.menu.open'), onSelect: () => setView({ kind: 'folder', id: f.id }) },
+      { id: 'rename', label: t('dashboard.folder.rename'), onSelect: () => setDialog({ kind: 'rename', folder: f }) },
+      { id: 'move', label: t('dashboard.folder.move'), onSelect: () => setDialog({ kind: 'moveFolder', folder: f }) },
+      { id: 'archive', label: t('dashboard.folder.archive'), separatorBefore: true, onSelect: () => void act(async () => { await api.folders.archive(f.id); leave() }) },
+      { id: 'trash', label: t('dashboard.folder.trash'), danger: true, onSelect: () => void act(async () => { await api.folders.trash(f.id); leave() }) },
+    ]
+  }
+  const menuItems = (target: CtxTarget): MenuItem[] => {
+    if (target.kind === 'folder') return folderMenu(target.folder)
+    if (target.kind === 'blank') {
+      return [
+        { id: 'new-project', label: t('dashboard.newProject'), onSelect: () => setDialog({ kind: 'newProject' }) },
+        { id: 'new-folder', label: t('dashboard.newFolder'), onSelect: () => setDialog({ kind: 'newFolder' }) },
+      ]
+    }
+    const p = target.project
+    const acts = projectActions(p).map((a, i): MenuItem => ({ id: `a${i}`, label: a.label, danger: a.danger, onSelect: a.run, separatorBefore: !!a.danger || a.label === t('dashboard.project.archive') }))
+    const active = view.kind === 'folder' || view.kind === 'shared' // no opening archived or trashed projects
+    return [...(active ? [{ id: 'open', label: t('dashboard.menu.open'), onSelect: () => void openProject(p) }] : []), ...acts]
+  }
 
   const shownProjects = view.kind === 'folder' ? here : view.kind === 'shared' ? shared : extra.projects
   const shownFolders = view.kind === 'folder' ? subfolders : view.kind === 'shared' ? [] : extra.folders
@@ -191,7 +223,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
         </div>
       </aside>
 
-      <main className="dash-main">
+      <main className="dash-main" onContextMenu={view.kind === 'folder' ? ctx.onContextMenu({ kind: 'blank' }) : undefined}>
         <header className="dash-head">
           <div>
             <h1>
@@ -276,6 +308,8 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
               onDragOver={view.kind === 'folder' ? over(f.id, false) : undefined}
               onDragLeave={() => setHint(null)}
               onDrop={(e) => { e.preventDefault(); dropOnFolder(f.id, 'inside') }}
+              onContextMenu={ctx.onContextMenu({ kind: 'folder', folder: f })}
+              onKeyDown={ctx.onKeyDown({ kind: 'folder', folder: f })}
             >
               <button type="button" onClick={() => view.kind === 'folder' && setView({ kind: 'folder', id: f.id })}>
                 <span>📁 {f.name}</span>
@@ -288,15 +322,21 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
         </div>
       </main>
 
+      {ctx.menu && <ContextMenu x={ctx.menu.x} y={ctx.menu.y} label={t('dashboard.menu.label')} items={menuItems(ctx.menu.target)} onClose={ctx.close} />}
+
       {dialog?.kind === 'newProject' && workspace && (
         <NewProjectDialog
           onClose={() => setDialog(null)}
-          onSubmit={(input) => {
+          onSubmit={(input, templateId) => {
             setDialog(null)
             void act(async () => {
               const p = await api.projects.create({ workspaceId: workspace.id, folderId: currentId, ...input })
               const [b] = await api.boards.list(p.id)
-              if (b) onOpenBoard(b.id)
+              if (!b) return
+              const tpl = templateId === BLANK ? null : TEMPLATES.find((x) => x.id === templateId)
+              // Open the board even if the template could not be saved: an empty board beats a stuck dialog.
+              if (tpl && session) await applyTemplate(api, templateBatch(tpl, b.id, session.user.id, newId, t))
+              onOpenBoard(b.id)
             })
           }}
         />
