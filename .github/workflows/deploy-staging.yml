@@ -1,0 +1,60 @@
+name: Deploy staging
+
+# Every push to main deploys the API server to Fly.io staging (B0.9). Setup: docs/deploy.md.
+# Without the FLY_API_TOKEN repo secret the job skips with a notice instead of failing.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One deploy at a time; a newer push waits for the running one instead of cancelling it mid-release.
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+    steps:
+      - name: Check for FLY_API_TOKEN
+        id: gate
+        run: |
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::notice title=Staging deploy skipped::FLY_API_TOKEN is not set. See docs/deploy.md."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.gate.outputs.enabled == 'true'
+
+      - uses: superfly/flyctl-actions/setup-flyctl@master
+        if: steps.gate.outputs.enabled == 'true'
+
+      - name: Deploy
+        if: steps.gate.outputs.enabled == 'true'
+        run: flyctl deploy --remote-only --build-arg GIT_SHA=${{ github.sha }}
+
+      - name: Check /health reports this commit
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          app=$(sed -n 's/^app *= *"\(.*\)"/\1/p' fly.toml)
+          url="https://$app.fly.dev/health"
+          for i in $(seq 1 20); do
+            body=$(curl -fsS "$url" || true)
+            echo "$body"
+            if echo "$body" | grep -q "\"version\":\"$GITHUB_SHA\""; then
+              echo "Staging is on $GITHUB_SHA"
+              exit 0
+            fi
+            sleep 6
+          done
+          echo "::error::$url does not report $GITHUB_SHA"
+          exit 1
