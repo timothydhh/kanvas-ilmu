@@ -32,6 +32,7 @@ npm run dev            # http://localhost:8787/health
 | `src/auth.ts` | Verifies Supabase access tokens; `requireUser` middleware sets `c.var.user` |
 | `src/boards/` | `submitOps` (validation, idempotency, conflicts), `BoardRepo` (in-memory and Postgres), routes `GET /boards/:id` and `POST /boards/:id/ops` |
 | `src/projects/` | Workspaces, folders, projects (B0.6): `service.ts` (SQL + role checks), `routes.ts` (Zod-validated HTTP) |
+| `src/sharing/` | Members, email + link invites, roles, leave, accept, claim on sign-in (B0.7) |
 | `src/queue/` | Background jobs on Postgres (B1.4): `enqueue`, `handle(kind, fn)`, retries with backoff, crash recovery, dedupe keys |
 | `src/db/` | `Sql` interface + `pg` pool (`DATABASE_URL`); `testDb.ts` runs the migrations on PGlite for tests |
 
