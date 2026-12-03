@@ -4,6 +4,7 @@ import { layoutBoard, type Rect } from '../../../src/shared/layout'
 import { LIMITS, type Op } from '../../../src/shared/ops'
 import type { BoardSnapshot, ClusterTheme, EdgeLabel, GraphNode, Id } from '../../../src/shared/types'
 import { dropKnownTitles } from './context'
+import { MAX_SOURCES_PER_NODE, sourcesOf, type Grounding } from './ground'
 import { ModelError } from './model'
 
 /** Most nodes one proposal may add. */
@@ -26,6 +27,13 @@ export const MapDraftSchema = z.strictObject({
         title,
         takeaway: takeaway.optional(),
         group: key.optional(),
+        // Any integer passes here; grounding drops pages the model wasn't shown, so a wrong page can't fail the whole map.
+        // Described before .optional(): a description on the wrapper is lost when the schema is sent.
+        pages: z
+          .array(z.number().int())
+          .max(20)
+          .describe(`Numbers from the [page N] or [slide N] markers where this idea appears, most relevant first, at most ${MAX_SOURCES_PER_NODE}.`)
+          .optional(),
         // Lets the outline nest (PRD §8.3 step 2) without a second shape: each parent becomes a `part of` link.
         parent: key.describe('Key of the node this one is a part of, usually in the same group.').optional(),
       }),
@@ -56,6 +64,8 @@ export interface PlaceMapOptions {
   anchor?: { x: number; y: number }
   /** Put every node in this existing box instead of creating boxes. */
   targetClusterId?: Id
+  /** The map came from a file: every node gets `sources` (C1.6). */
+  grounding?: Grounding
   /** Draft keys that stand for cards already on the board, so edges can point at them. */
   existing?: ReadonlyMap<string, Id>
 }
@@ -109,7 +119,11 @@ export async function placeMapDraft(draft: PlaceableDraft, o: PlaceMapOptions): 
     }
     const { node } = item
     const p = layout.nodes.get(item.id)!
-    const data = { ...(node.takeaway ? { takeaway: node.takeaway } : {}), ...(node.content ? { content: node.content } : {}) }
+    const data = {
+      ...(node.takeaway ? { takeaway: node.takeaway } : {}),
+      ...(node.content ? { content: node.content } : {}),
+      ...(o.grounding ? { sources: sourcesOf(o.grounding, node.key) } : {}),
+    }
     return { op: 'add_node', id: item.id, clusterId: item.clusterId, kind: 'concept', title: node.title, x: p.x + dx, y: p.y + dy, ...(Object.keys(data).length ? { data } : {}) }
   })
   for (const e of edges) ops.push({ op: 'add_edge', ...e })
