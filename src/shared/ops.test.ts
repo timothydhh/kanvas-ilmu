@@ -243,6 +243,7 @@ describe('large boards', () => {
     roundTrip(chain, [{ op: 'move_nodes', moves }])
     roundTrip(chain, deletes)
     expect(validateBatch(chain, batch(deletes))).toEqual([])
-    expect(performance.now() - t0).toBeLessThan(1500)
+    // CI runners take 1.1-1.6 s here; the bound only needs to catch a quadratic slowdown.
+    expect(performance.now() - t0).toBeLessThan(5000)
   })
 })
