@@ -5,7 +5,9 @@ import { requestId } from 'hono/request-id'
 import { secureHeaders } from 'hono/secure-headers'
 import { requireUser, supabaseVerifier } from './auth'
 import type { AuthUser, VerifyToken } from './auth'
+import { registerBoardRoutes } from './boards/routes'
 import type { Config } from './config'
+import { createPgSql, type Sql } from './db/sql'
 import { HttpError, toHttpError } from './errors'
 
 export type AppEnv = { Variables: { requestId: string; user: AuthUser } }
@@ -13,6 +15,8 @@ export type AppEnv = { Variables: { requestId: string; user: AuthUser } }
 export interface AppDeps {
   /** Token verifier. Defaults to Supabase from config; null = sign-in not configured. */
   verifyToken?: VerifyToken | null
+  /** Database. Defaults to a pool on `DATABASE_URL`; null = not configured (board routes answer 503). */
+  sql?: Sql | null
 }
 
 function defaultVerifier(config: Config): VerifyToken | null {
@@ -27,6 +31,7 @@ export function createApp(config: Config, deps: AppDeps = {}) {
   const startedAt = Date.now()
   const verify = deps.verifyToken !== undefined ? deps.verifyToken : defaultVerifier(config)
   const auth = requireUser(verify)
+  const sql = deps.sql !== undefined ? deps.sql : config.DATABASE_URL ? createPgSql(config.DATABASE_URL) : null
 
   app.use('*', requestId())
   app.use('*', secureHeaders())
@@ -62,6 +67,8 @@ export function createApp(config: Config, deps: AppDeps = {}) {
     const { id, email } = c.get('user')
     return c.json({ id, email })
   })
+
+  registerBoardRoutes(app, auth, sql)
 
   app.notFound((c) => c.json(new HttpError('not_found', `no route for ${c.req.method} ${c.req.path}`).toBody(), 404))
 

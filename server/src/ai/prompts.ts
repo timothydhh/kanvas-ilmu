@@ -15,8 +15,13 @@ export const OUTLINE_SYSTEM = `You turn study material into a concept map for a 
  */
 export const OUTLINE_PROMPT_VERSION = 'outline-1'
 
-// The no-repeat rule lives here, not in the user message, because the user message is data.
-export const EXPAND_SYSTEM = `You add a few nodes next to one node of a student's concept map. The message describes that node and what is around it on the board, so the new nodes can fit in. Never give a new node a title the message already lists; add something new instead. ${DATA_RULE}`
+// The no-repeat and passage rules live here, not in the user message, because the user message is data.
+export const EXPAND_SYSTEM = `You add a few nodes next to one node of a student's concept map. The message describes that node and what is around it on the board, so the new nodes can fit in. Never give a new node a title the message already lists; add something new instead. If the message has a highlighted passage, the student selected that text in the node's brief: make every new node about that passage. ${DATA_RULE}`
+
+export interface ExpandMessageOptions extends NodeContextOptions {
+  /** The request's `selection`: text the student highlighted in the node's brief. */
+  selection?: string
+}
 
 /** `pages` says the text carries `[page N]` or `[slide N]` markers. */
 export type OutlineMaterial = { topic: string } | { text: string; pages?: 'page' | 'slide' }
@@ -35,10 +40,15 @@ export function outlineMessages(material: OutlineMaterial): ModelMessage[] {
 }
 
 /** Every mode gets the same surrounding subgraph (C1.7). `options.chunks` is the seam for source passages (C1.2). */
-export function expandMessages(snapshot: BoardSnapshot, node: GraphNode, mode: ExpandMode, options: NodeContextOptions = {}): ModelMessage[] {
+export function expandMessages(snapshot: BoardSnapshot, node: GraphNode, mode: ExpandMode, options: ExpandMessageOptions = {}): ModelMessage[] {
+  const { selection, ...contextOptions } = options
   // A prepared job always has the node on its board; the fallback still describes the node if a caller passes a stale board.
-  const context = buildNodeContext(snapshot, node.id, options) ?? buildNodeContext({ clusters: [], nodes: [node], edges: [] }, node.id, options)!
-  return [{ role: 'user', content: `Mode: ${mode}\n${context}` }]
+  const context = buildNodeContext(snapshot, node.id, contextOptions) ?? buildNodeContext({ clusters: [], nodes: [node], edges: [] }, node.id, contextOptions)!
+  // On one line and JSON-quoted, so a newline in the passage can't start a line that reads like one of ours
+  // and a quote in it can't end the passage early.
+  const passage = selection?.replace(/\s+/g, ' ').trim()
+  const label = passage ? `Highlighted passage: ${JSON.stringify(passage)}\n` : ''
+  return [{ role: 'user', content: `Mode: ${mode}\n${label}${context}` }]
 }
 
 /**
