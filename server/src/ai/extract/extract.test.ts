@@ -128,7 +128,7 @@ describe('extractText: PPTX', () => {
     expect(err).toMatchObject({ reason: 'too_large', message: 'bomb.pptx is too large to read.' })
   })
 
-  it('never inflates past the size the zip directory declares', async () => {
+  it('reads the real text when the zip directory understates a part, since only the real output is capped', async () => {
     const zip = zipSync({ 'word/document.xml': strToU8(`<w:document><w:body><w:p><w:r><w:t>${'a'.repeat(50_000)}</w:t></w:r></w:p></w:body></w:document>`) })
     // Rewrite the uncompressed size in the central directory entry to 100 bytes.
     const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength)
@@ -139,8 +139,7 @@ describe('extractText: PPTX', () => {
       }
     }
     const out = await extractText(aiFile('liar.docx', MIME.docx, zip))
-    expect(out.pages[0].text).toMatch(/^a+$/)
-    expect(out.pages[0].text.length).toBeLessThan(100)
+    expect(out.pages[0].text).toBe('a'.repeat(50_000))
   })
 
   it('calls a file that is not a zip unreadable', async () => {
@@ -182,7 +181,7 @@ describe('extractText: other formats', () => {
   })
 
   it('has caps a real course file stays well inside', () => {
-    expect(EXTRACT_LIMITS).toEqual({ maxChars: 2_000_000, maxPages: 2_000, maxZipEntries: 20_000, maxXmlBytes: 64 * 1024 * 1024 })
+    expect(EXTRACT_LIMITS).toEqual({ maxChars: 2_000_000, maxPages: 2_000, maxZipEntries: 20_000, maxXmlBytes: 16 * 1024 * 1024 })
   })
 })
 
@@ -210,5 +209,34 @@ describe('fileMaterial', () => {
   it('says a file without text has nothing to read', async () => {
     const err = await failure(fileMaterial(aiFile('scan.pdf', MIME.pdf, makePdf([[], []]))))
     expect(err).toMatchObject({ reason: 'unreadable', message: "No text found in scan.pdf. Scanned pages need text recognition, which isn't available yet." })
+  })
+})
+
+/** Sets every uncompressed-size field in the zip's headers to `size`, the way a forged file lies about its parts. */
+function fakeSizes(zip: Uint8Array, size: number): Uint8Array {
+  const out = zip.slice()
+  const view = new DataView(out.buffer)
+  for (let at = 0; at + 4 <= out.length; at++) {
+    const sig = view.getUint32(at, true)
+    if (sig === 0x04034b50) view.setUint32(at + 22, size, true)
+    else if (sig === 0x02014b50) view.setUint32(at + 24, size, true)
+  }
+  return out
+}
+
+describe('zip parts that lie about their size', () => {
+  it('stops inflating once the real output passes the cap, instead of trusting the directory', async () => {
+    // 40 MB of XML squeezed into a small file whose headers claim 100 bytes.
+    const bytes = fakeSizes(zipSync({ 'word/document.xml': new Uint8Array(40 * 1024 * 1024) }), 100)
+    const started = performance.now()
+    const err = await failure(extractText(aiFile('bomb.docx', MIME.docx, bytes)))
+    expect(err).toMatchObject({ reason: 'too_large', message: 'bomb.docx is too large to read.' })
+    // Reading all 40 MB took seconds before; stopping at the cap is a fraction of that.
+    expect(performance.now() - started).toBeLessThan(2000)
+  })
+
+  it('still reads an honest document whose headers are correct', async () => {
+    const { pages } = await extractText(aiFile('ok.docx', MIME.docx, makeDocx(['Hello', 'World'])))
+    expect(pages.map((p) => p.text).join('\n')).toContain('World')
   })
 })

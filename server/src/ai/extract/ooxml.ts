@@ -1,4 +1,4 @@
-import { unzipSync, type UnzipFileInfo } from 'fflate'
+import { Unzip, UnzipInflate, unzipSync, type UnzipFileInfo } from 'fflate'
 import type { AiFile } from '../ports'
 import { ExtractError, normalizeText, type ExtractLimits, type PageCollector } from './core'
 
@@ -81,21 +81,70 @@ function listEntries(file: AiFile, limits: ExtractLimits): Map<string, UnzipFile
   return names
 }
 
+// Compressed bytes fed to the inflater per step. Deflate expands at most about 1,032 times,
+// so one step makes at most about 17 MB before the output is counted again.
+const ZIP_STEP = 16 * 1024
+
 /**
- * Inflates the named parts as UTF-8 strings. The sizes come from the zip directory, which a hostile
- * file can fake, but fflate never writes past the declared size, so the cap still bounds memory.
+ * Inflates the named parts as UTF-8 strings. A hostile file can fake the sizes in the zip's
+ * directory, so the real output is counted while inflating and reading stops once it passes the cap.
  */
 function readParts(file: AiFile, names: Map<string, UnzipFileInfo>, wanted: string[], limits: ExtractLimits, alreadyRead = 0): Map<string, string> {
+  const tooLarge = () => new ExtractError('too_large', `${file.name} is too large to read.`)
+  const damaged = () => new ExtractError('unreadable', `Can't read ${file.name}. The file may be damaged.`)
   const want = new Set(wanted.filter((name) => names.has(name)))
-  if (alreadyRead + totalSize(names, [...want]) > limits.maxXmlBytes) throw new ExtractError('too_large', `${file.name} is too large to read.`)
-  let entries: Record<string, Uint8Array>
+  // The declared sizes still turn away an honest oversized file before any inflating.
+  if (alreadyRead + totalSize(names, [...want]) > limits.maxXmlBytes) throw tooLarge()
+
+  const parts = new Map<string, { chunks: Uint8Array[]; done: boolean }>()
+  let read = alreadyRead
+  let failure: ExtractError | undefined
+  const unzip = new Unzip((entry) => {
+    if (!want.has(entry.name) || parts.has(entry.name)) return
+    const part = { chunks: [] as Uint8Array[], done: false }
+    parts.set(entry.name, part)
+    entry.ondata = (err, data, final) => {
+      if (failure) return
+      if (err) {
+        failure = damaged()
+        return
+      }
+      read += data.length
+      if (read > limits.maxXmlBytes) {
+        failure = tooLarge()
+        entry.terminate()
+        return
+      }
+      part.chunks.push(data)
+      part.done = final
+    }
+    entry.start()
+  })
+  unzip.register(UnzipInflate)
   try {
-    entries = unzipSync(file.bytes, { filter: (info) => want.has(info.name) })
+    for (let at = 0; at < file.bytes.length && !failure; at += ZIP_STEP) {
+      unzip.push(file.bytes.subarray(at, at + ZIP_STEP), at + ZIP_STEP >= file.bytes.length)
+    }
   } catch {
-    throw new ExtractError('unreadable', `Can't read ${file.name}. The file may be damaged.`)
+    failure ??= damaged()
   }
+  if (failure) throw failure
+  // A part that started but never finished means the file was cut short.
+  if ([...parts.values()].some((p) => !p.done)) throw damaged()
+
   const decoder = new TextDecoder()
-  return new Map(Object.entries(entries).map(([name, bytes]) => [name, decoder.decode(bytes)]))
+  return new Map([...parts].map(([name, p]) => [name, decoder.decode(concat(p.chunks))]))
+}
+
+function concat(chunks: Uint8Array[]): Uint8Array {
+  if (chunks.length === 1) return chunks[0]
+  const out = new Uint8Array(chunks.reduce((n, c) => n + c.length, 0))
+  let at = 0
+  for (const c of chunks) {
+    out.set(c, at)
+    at += c.length
+  }
+  return out
 }
 
 function totalSize(names: Map<string, UnzipFileInfo>, parts: string[]): number {
