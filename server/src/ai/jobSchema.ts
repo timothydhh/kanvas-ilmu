@@ -30,6 +30,14 @@ export const AiJobRequestSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({ ...base, kind: z.literal('expand_node'), nodeId: id, mode: z.enum(['deeper', 'example', 'analogy']) }),
   z.strictObject({ ...base, kind: z.literal('import_markdown'), markdown: z.string().min(1).max(200_000) }),
+  z.strictObject({
+    ...base,
+    kind: z.literal('chat'),
+    conversationId: id.nullable(),
+    message: z.string().trim().min(1).max(10_000),
+    selection: z.strictObject({ nodeIds: z.array(id).max(500), clusterIds: z.array(id).max(500) }).optional(),
+    attachments: z.array(z.strictObject({ fileId: id })).max(20).optional(),
+  }),
 ])
 
 // Fails to compile when C-3 and this schema drift apart, e.g. when a new job kind lands in ai.ts.

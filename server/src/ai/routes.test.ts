@@ -44,7 +44,7 @@ const streamedOps = (evs: AiStreamEvent[]) => evs.flatMap((e) => (e.type === 'op
 const last = (evs: AiStreamEvent[]) => evs[evs.length - 1]
 const doneBatch = (evs: AiStreamEvent[]): OpBatch => {
   const end = last(evs)
-  if (end.type !== 'done') throw new Error(`stream ended with ${JSON.stringify(end)}`)
+  if (end.type !== 'done' || !end.batch) throw new Error(`stream ended with ${JSON.stringify(end)}`)
   return end.batch
 }
 const jobIdOf = (evs: AiStreamEvent[]) => (evs[0].type === 'job' ? evs[0].jobId : '')
@@ -167,6 +167,17 @@ describe('POST /ai/jobs: errors before the stream', () => {
     expect((await post(app, { ...topicJob, baseVersion: 9 })).status).toBe(400)
     expect((await post(app, { kind: 'expand_node', boardId: 'b1', baseVersion: 2, nodeId: 'zz', mode: 'example' })).status).toBe(400)
     expect((await post(app, { ...topicJob, targetClusterId: 'zz' })).status).toBe(400)
+  })
+
+  it('accepts a well-formed chat job at the schema but refuses it until Friend lands', async () => {
+    const { app, model } = setup()
+    const chat = { kind: 'chat', boardId: 'b1', baseVersion: 2, conversationId: null, message: 'What is ATP?' }
+    const res = await post(app, chat)
+    expect(res.status).toBe(400)
+    expect(await res.json()).toMatchObject({ code: 'invalid_input', message: 'chat jobs are not supported yet' })
+    expect((await post(app, { ...chat, message: '  ' })).status).toBe(400)
+    expect((await post(app, { ...chat, conversationId: undefined })).status).toBe(400)
+    expect(model.calls).toHaveLength(0)
   })
 })
 

@@ -35,6 +35,8 @@ export async function prepareJob(caller: AiCaller, request: AiJobRequest, ports:
   if (request.baseVersion > board.version) {
     throw new HttpError('invalid_input', `baseVersion ${request.baseVersion} is ahead of the board (version ${board.version})`)
   }
+  // Friend turns land in C1.x; until then a chat job must not fall through to the map pipeline.
+  if (request.kind === 'chat') throw new HttpError('invalid_input', 'chat jobs are not supported yet')
   if (request.kind === 'expand_node' && !board.snapshot.nodes.some((n) => n.id === request.nodeId)) {
     throw new HttpError('invalid_input', `node ${request.nodeId} is not on board ${board.id}`)
   }
