@@ -3,6 +3,8 @@ import type { ExpandMode } from '../../../src/shared/ai'
 import { layoutBoard } from '../../../src/shared/layout'
 import { LIMITS, type Op } from '../../../src/shared/ops'
 import type { BoardSnapshot, ClusterTheme, EdgeLabel, GraphNode, Id } from '../../../src/shared/types'
+import { dropKnownTitles } from './context'
+import { ModelError } from './model'
 
 /** Most nodes one proposal may add. */
 export const MAX_DRAFT_NODES = 40
@@ -145,11 +147,24 @@ const EXPAND_EDGE: Record<ExpandMode, { label: EdgeLabel; customLabel?: string }
   analogy: { label: 'custom', customLabel: 'analogy' },
 }
 
-/** New nodes go under the expanded node, each linked to it by the mode's label. */
-export function placeExpandDraft(draft: ExpandDraft, node: GraphNode, mode: ExpandMode, newId: (prefix: string) => Id): Op[] {
+export interface ExpandBoard {
+  snapshot: BoardSnapshot
+  /** Warnings for the stream are added here. */
+  warnings: string[]
+}
+
+/**
+ * New nodes go under the expanded node, each linked to it by the mode's label.
+ * Given the board, suggestions that repeat the node, a node linked to it or a box sibling are dropped with a warning.
+ */
+export function placeExpandDraft(draft: ExpandDraft, node: GraphNode, mode: ExpandMode, newId: (prefix: string) => Id, board?: ExpandBoard): Op[] {
   const ops: Op[] = []
   const edge = EXPAND_EDGE[mode]
-  draft.nodes.forEach((n, i) => {
+  const { kept, dropped } = board ? dropKnownTitles(draft.nodes, board.snapshot, node.id) : { kept: draft.nodes, dropped: 0 }
+  // An empty batch would fail validation with a message that means nothing to the student.
+  if (!kept.length) throw new ModelError('invalid_output', 'Every suggestion repeated a node that is already here. Try again or pick another mode.', true)
+  if (board && dropped) board.warnings.push(`Dropped ${dropped} ${dropped === 1 ? 'suggestion' : 'suggestions'} that repeated a node already here.`)
+  kept.forEach((n, i) => {
     const id = newId('n')
     ops.push({
       op: 'add_node',
