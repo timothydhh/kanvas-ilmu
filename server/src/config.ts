@@ -16,10 +16,20 @@ const ConfigSchema = z.object({
     ),
   /** Maximum request body. Op batches are the largest payloads. */
   MAX_BODY_BYTES: z.coerce.number().int().positive().default(5 * 1024 * 1024),
+  /** The web app's origin, for links the server builds (invites). */
+  APP_ORIGIN: z.url().default('http://localhost:5173'),
+  /** Largest file upload. */
+  MAX_FILE_BYTES: z.coerce.number().int().positive().default(50 * 1024 * 1024),
+  /** Supabase service role key: bypasses RLS, used only for Storage here. Server only. */
+  SUPABASE_SERVICE_ROLE_KEY: z.string().min(20).optional(),
+  /** Private Storage bucket for uploads. */
+  STORAGE_BUCKET: z.string().min(3).default('files'),
   /** Reported by /health. Set by the deploy pipeline. */
   GIT_SHA: z.string().default('dev'),
   /** Supabase project URL, e.g. https://abcd.supabase.co. Required in production. */
   SUPABASE_URL: z.url().optional(),
+  /** Postgres connection string (Supabase: Project Settings → Database). Without it, board routes answer 503. */
+  DATABASE_URL: z.string().startsWith('postgres').optional(),
   /** Only for legacy projects that sign tokens with a shared HS256 secret. New projects use signing keys (JWKS). */
   SUPABASE_JWT_SECRET: z.string().min(32).optional(),
 }).refine((c) => c.NODE_ENV !== 'production' || c.SUPABASE_URL, {

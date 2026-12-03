@@ -28,7 +28,15 @@ export const AiJobRequestSchema = z.discriminatedUnion('kind', [
     anchor: z.strictObject({ x: z.number(), y: z.number() }).optional(),
     targetClusterId: id.optional(),
   }),
-  z.strictObject({ ...base, kind: z.literal('expand_node'), nodeId: id, mode: z.enum(['deeper', 'example', 'analogy']) }),
+  z.strictObject({
+    ...base,
+    kind: z.literal('expand_node'),
+    nodeId: id,
+    mode: z.enum(['deeper', 'example', 'analogy']),
+    // Text highlighted in the node's brief, so the node content limit is the natural cap.
+    // Blank means nothing is selected, so a client that always sends the field still works.
+    selection: z.string().trim().max(LIMITS.maxContentLength).optional(),
+  }),
   z.strictObject({ ...base, kind: z.literal('import_markdown'), markdown: z.string().min(1).max(200_000) }),
   z.strictObject({
     ...base,

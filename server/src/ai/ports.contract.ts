@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { AiJobOutcome } from '../../../src/shared/ai'
 import type { BoardSnapshot, Id } from '../../../src/shared/types'
-import type { AiCaller, AiJobFinish, AiJobStatus, AiPorts } from './ports'
+import { AI_TABLE_LIMITS, type AiCaller, type AiJobFinish, type AiJobStatus, type AiPorts, type MessageAction, type OutlineKey } from './ports'
 
 /**
  * What a C-4 implementation must already hold before the contract tests run.
@@ -16,6 +17,8 @@ export interface PortsHarness {
   /** No access to anything. */
   stranger: AiCaller
   board: { id: Id; version: number; snapshot: BoardSnapshot }
+  /** The project `board` is in. */
+  projectId: Id
   readyFile: { id: Id; name: string; mimeType: string; pageCount: number | null; bytes: Uint8Array }
   processingFileId: Id
   ownerAnthropicKey: string
@@ -25,6 +28,7 @@ export interface PortsHarness {
 
 const outcome: AiJobOutcome = { decision: 'accepted_partial', proposedNodes: 5, acceptedNodes: 3 }
 const finished: AiJobFinish = { status: 'done', provider: 'anthropic', model: 'fake-1', tokensIn: 120, tokensOut: 80, costUsd: 0.001, latencyMs: 900 }
+const outlineKey: OutlineKey = { fileHash: 'a'.repeat(64), promptVersion: 'outline-v1+pdfjs-4', model: 'fake-1' }
 
 /** The C-4 contract tests. Track B runs the same suite against its PGlite implementation (B0.10). */
 export function describePortsContract(name: string, setup: () => Promise<PortsHarness>) {
@@ -126,16 +130,55 @@ export function describePortsContract(name: string, setup: () => Promise<PortsHa
     })
 
     describe('conversations', () => {
-      it('keeps messages in order and returns the latest ones oldest first', async () => {
+      it("starts a conversation on a board, in the board's project", async () => {
         const h = await setup()
         const c = await h.ports.conversations.create(h.owner, { boardId: h.board.id, title: 'Exam prep' })
-        expect(c).toMatchObject({ boardId: h.board.id, title: 'Exam prep', summary: null })
-        for (const text of ['one', 'two', 'three']) {
-          await h.ports.conversations.appendMessage(h.owner, c.id, { role: text === 'two' ? 'friend' : 'user', text })
+        expect(c).toMatchObject({ projectId: h.projectId, boardId: h.board.id, title: 'Exam prep', summary: null })
+        expect(await h.ports.conversations.get(h.owner, c.id)).toEqual(c)
+      })
+
+      it('starts a conversation in a project with no board, for anyone who can read the project', async () => {
+        const h = await setup()
+        const c = await h.ports.conversations.create(h.viewer, { projectId: h.projectId })
+        expect(c).toMatchObject({ projectId: h.projectId, boardId: null, title: null })
+        expect(await h.ports.conversations.get(h.viewer, c.id)).toEqual(c)
+        await expect(h.ports.conversations.create(h.stranger, { projectId: h.projectId })).rejects.toMatchObject({ code: 'not_found' })
+        await expect(h.ports.conversations.create(h.owner, { projectId: randomUUID() })).rejects.toMatchObject({ code: 'not_found' })
+      })
+
+      it('keeps messages in append order and returns the latest ones oldest first', async () => {
+        const h = await setup()
+        const c = await h.ports.conversations.create(h.owner, { boardId: h.board.id })
+        // Friend sends short bubbles back to back, so several can share a timestamp.
+        const texts = ['one', 'two', 'three', 'four', 'five']
+        for (const text of texts) {
+          await h.ports.conversations.appendMessage(h.owner, c.id, { role: text === 'one' ? 'user' : 'friend', text })
         }
+        expect((await h.ports.conversations.recentMessages(h.owner, c.id, 10)).map((m) => m.text)).toEqual(texts)
         const recent = await h.ports.conversations.recentMessages(h.owner, c.id, 2)
-        expect(recent.map((m) => [m.role, m.text])).toEqual([['friend', 'two'], ['user', 'three']])
+        expect(recent.map((m) => [m.role, m.text])).toEqual([['friend', 'four'], ['friend', 'five']])
         expect(recent[0]).toMatchObject({ conversationId: c.id, actions: [], batchId: null })
+      })
+
+      it('stores the message id the engine minted, once', async () => {
+        const h = await setup()
+        const c = await h.ports.conversations.create(h.owner, { boardId: h.board.id })
+        const id = randomUUID()
+        expect((await h.ports.conversations.appendMessage(h.owner, c.id, { id, role: 'friend', text: 'Start with limits.' })).id).toBe(id)
+        expect((await h.ports.conversations.recentMessages(h.owner, c.id, 1))[0].id).toBe(id)
+        await expect(h.ports.conversations.appendMessage(h.owner, c.id, { id, role: 'friend', text: 'again' })).rejects.toMatchObject({ code: 'conflict' })
+        await expect(h.ports.conversations.appendMessage(h.owner, c.id, { id: 'm-1', role: 'friend', text: 'hi' })).rejects.toMatchObject({ code: 'invalid_input' })
+      })
+
+      it("stores Friend's actions and chips with the message and its proposal", async () => {
+        const h = await setup()
+        const c = await h.ports.conversations.create(h.owner, { boardId: h.board.id })
+        const actions: MessageAction[] = [
+          { kind: 'focus', target: { nodeId: 'n1' } },
+          { kind: 'choices', options: [{ id: 'beginner', label: 'Beginner' }, { id: 'python', label: 'Some Python' }], multi: true },
+        ]
+        await h.ports.conversations.appendMessage(h.owner, c.id, { role: 'friend', text: 'Where are you starting from?', actions, batchId: 'batch-1' })
+        expect((await h.ports.conversations.recentMessages(h.owner, c.id, 1))[0]).toMatchObject({ actions, batchId: 'batch-1' })
       })
 
       it('stores the rolling summary', async () => {
@@ -151,6 +194,55 @@ export function describePortsContract(name: string, setup: () => Promise<PortsHa
         await expect(h.ports.conversations.get(h.stranger, c.id)).rejects.toMatchObject({ code: 'not_found' })
         await expect(h.ports.conversations.appendMessage(h.viewer, c.id, { role: 'user', text: 'hi' })).rejects.toMatchObject({ code: 'not_found' })
         await expect(h.ports.conversations.create(h.stranger, { boardId: h.board.id })).rejects.toMatchObject({ code: 'not_found' })
+      })
+
+      it('accepts text up to the table limits and rejects anything longer', async () => {
+        const h = await setup()
+        const { messageText, conversationTitle, conversationSummary } = AI_TABLE_LIMITS
+        const tooLongTitle = { boardId: h.board.id, title: 'x'.repeat(conversationTitle + 1) }
+        await expect(h.ports.conversations.create(h.owner, tooLongTitle)).rejects.toMatchObject({ code: 'invalid_input' })
+        const c = await h.ports.conversations.create(h.owner, { boardId: h.board.id, title: 'x'.repeat(conversationTitle) })
+
+        await h.ports.conversations.appendMessage(h.owner, c.id, { role: 'user', text: 'x'.repeat(messageText) })
+        // Postgres counts characters, not UTF-16 units: twice the limit in `.length`, and it still fits.
+        await h.ports.conversations.appendMessage(h.owner, c.id, { role: 'user', text: '\u{1F600}'.repeat(messageText) })
+        const tooLongText = { role: 'user' as const, text: 'x'.repeat(messageText + 1) }
+        await expect(h.ports.conversations.appendMessage(h.owner, c.id, tooLongText)).rejects.toMatchObject({ code: 'invalid_input' })
+        expect(await h.ports.conversations.recentMessages(h.owner, c.id, 10)).toHaveLength(2)
+
+        await h.ports.conversations.setSummary(h.owner, c.id, 'x'.repeat(conversationSummary))
+        await expect(h.ports.conversations.setSummary(h.owner, c.id, 'x'.repeat(conversationSummary + 1))).rejects.toMatchObject({ code: 'invalid_input' })
+        expect((await h.ports.conversations.get(h.owner, c.id)).summary).toHaveLength(conversationSummary)
+      })
+    })
+
+    describe('outline cache', () => {
+      it('misses until put, then hits on the same file hash, prompt version and model only', async () => {
+        const h = await setup()
+        const outline = { clusters: [{ title: 'Limits', nodes: ['Epsilon-delta'] }] }
+        expect(await h.ports.outlineCache.get(outlineKey)).toBeNull()
+        await h.ports.outlineCache.put(outlineKey, outline)
+        expect(await h.ports.outlineCache.get(outlineKey)).toEqual(outline)
+        expect(await h.ports.outlineCache.get({ ...outlineKey, fileHash: 'b'.repeat(64) })).toBeNull()
+        expect(await h.ports.outlineCache.get({ ...outlineKey, promptVersion: 'outline-v2+pdfjs-4' })).toBeNull()
+        expect(await h.ports.outlineCache.get({ ...outlineKey, model: 'fake-2' })).toBeNull()
+      })
+
+      it('keeps the first outline when the same key is put twice', async () => {
+        const h = await setup()
+        await h.ports.outlineCache.put(outlineKey, { version: 1 })
+        await h.ports.outlineCache.put(outlineKey, { version: 2 })
+        expect(await h.ports.outlineCache.get(outlineKey)).toEqual({ version: 1 })
+      })
+
+      it('rejects a file hash the table would', async () => {
+        const h = await setup()
+        const { fileHashMin, fileHashMax } = AI_TABLE_LIMITS
+        for (const fileHash of ['a'.repeat(fileHashMin - 1), 'a'.repeat(fileHashMax + 1)]) {
+          await expect(h.ports.outlineCache.put({ ...outlineKey, fileHash }, {})).rejects.toMatchObject({ code: 'invalid_input' })
+        }
+        await h.ports.outlineCache.put({ ...outlineKey, fileHash: 'a'.repeat(fileHashMin) }, {})
+        expect(await h.ports.outlineCache.get({ ...outlineKey, fileHash: 'a'.repeat(fileHashMin) })).toEqual({})
       })
     })
   })

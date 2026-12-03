@@ -5,7 +5,13 @@ import { requestId } from 'hono/request-id'
 import { secureHeaders } from 'hono/secure-headers'
 import { requireUser, supabaseVerifier } from './auth'
 import type { AuthUser, VerifyToken } from './auth'
+import { registerBoardRoutes } from './boards/routes'
+import { registerProjectRoutes } from './projects/routes'
+import { registerSharingRoutes } from './sharing/routes'
+import { registerFileRoutes } from './files/routes'
+import { memoryStorage, supabaseStorage, type ObjectStorage } from './files/storage'
 import type { Config } from './config'
+import { createPgSql, type Sql } from './db/sql'
 import { HttpError, toHttpError } from './errors'
 
 export type AppEnv = { Variables: { requestId: string; user: AuthUser } }
@@ -13,6 +19,10 @@ export type AppEnv = { Variables: { requestId: string; user: AuthUser } }
 export interface AppDeps {
   /** Token verifier. Defaults to Supabase from config; null = sign-in not configured. */
   verifyToken?: VerifyToken | null
+  /** Database. Defaults to a pool on `DATABASE_URL`; null = not configured (board routes answer 503). */
+  sql?: Sql | null
+  /** File storage. Defaults to Supabase Storage when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; in-memory in development; null otherwise. */
+  storage?: ObjectStorage | null
 }
 
 function defaultVerifier(config: Config): VerifyToken | null {
@@ -27,6 +37,15 @@ export function createApp(config: Config, deps: AppDeps = {}) {
   const startedAt = Date.now()
   const verify = deps.verifyToken !== undefined ? deps.verifyToken : defaultVerifier(config)
   const auth = requireUser(verify)
+  const sql = deps.sql !== undefined ? deps.sql : config.DATABASE_URL ? createPgSql(config.DATABASE_URL) : null
+  const storage =
+    deps.storage !== undefined
+      ? deps.storage
+      : config.SUPABASE_URL && config.SUPABASE_SERVICE_ROLE_KEY
+        ? supabaseStorage({ url: config.SUPABASE_URL, serviceKey: config.SUPABASE_SERVICE_ROLE_KEY, bucket: config.STORAGE_BUCKET })
+        : config.NODE_ENV === 'development'
+          ? memoryStorage()
+          : null
 
   app.use('*', requestId())
   app.use('*', secureHeaders())
@@ -39,15 +58,13 @@ export function createApp(config: Config, deps: AppDeps = {}) {
       maxAge: 600,
     }),
   )
-  app.use(
-    '*',
-    bodyLimit({
-      maxSize: config.MAX_BODY_BYTES,
-      onError: () => {
-        throw new HttpError('invalid_input', `request body is larger than ${config.MAX_BODY_BYTES} bytes`, undefined, 413)
-      },
-    }),
-  )
+  // Default body cap for JSON; file uploads get their own, larger one (plus multipart overhead).
+  const tooBig = (max: number) => () => {
+    throw new HttpError('invalid_input', `request body is larger than ${max} bytes`, undefined, 413)
+  }
+  const jsonLimit = bodyLimit({ maxSize: config.MAX_BODY_BYTES, onError: tooBig(config.MAX_BODY_BYTES) })
+  const uploadLimit = bodyLimit({ maxSize: config.MAX_FILE_BYTES + 1024 * 1024, onError: tooBig(config.MAX_FILE_BYTES) })
+  app.use('*', (c, next) => (c.req.method === 'POST' && /^\/projects\/[^/]+\/files$/.test(c.req.path) ? uploadLimit(c, next) : jsonLimit(c, next)))
 
   app.get('/health', (c) =>
     c.json({
@@ -62,6 +79,11 @@ export function createApp(config: Config, deps: AppDeps = {}) {
     const { id, email } = c.get('user')
     return c.json({ id, email })
   })
+
+  registerBoardRoutes(app, auth, sql)
+  registerProjectRoutes(app, auth, sql)
+  registerSharingRoutes(app, auth, sql, config.APP_ORIGIN)
+  registerFileRoutes(app, auth, sql, storage, config.MAX_FILE_BYTES)
 
   app.notFound((c) => c.json(new HttpError('not_found', `no route for ${c.req.method} ${c.req.path}`).toBody(), 404))
 

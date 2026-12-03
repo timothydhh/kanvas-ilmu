@@ -16,7 +16,12 @@ import type { BatchAuthor, BatchError, Op, OpBatch } from '../shared/ops'
 import type { ApiError, KanvasApi, SaveStatus } from '../shared/api'
 import type { BoardSnapshot, Id } from '../shared/types'
 
-export type BoardApi = Pick<KanvasApi, 'boards'>
+/** What the canvas needs from the API. `projects` is optional: when present it's used to find the user's role. */
+export type BoardApi = Pick<KanvasApi, 'boards'> & {
+  projects?: Pick<KanvasApi['projects'], 'get'>
+  /** When present, the node brief's AI shortcuts call it. */
+  ai?: Pick<KanvasApi['ai'], 'run' | 'reportOutcome'>
+}
 type Unsubscribe = () => void
 
 export type CommitResult = { ok: true; batchId: Id } | { ok: false; errors: BatchError[] }
@@ -32,6 +37,8 @@ export interface CommittedBatch {
 export interface BoardStore {
   readonly boardId: Id
   getSnapshot(): BoardSnapshot
+  /** The last server version this store has confirmed (what an AI job should be based on). */
+  getVersion(): number
   subscribe(listener: () => void): Unsubscribe
   getSaveStatus(): SaveStatus
   subscribeSaveStatus(listener: (s: SaveStatus) => void): Unsubscribe
@@ -221,6 +228,7 @@ export function createBoardStore(
   return {
     boardId,
     getSnapshot: () => local,
+    getVersion: () => server.version,
     subscribe(l) {
       listeners.add(l)
       return () => listeners.delete(l)
@@ -266,5 +274,5 @@ export function createBoardStore(
 /** Load a board and create its store. */
 export async function loadBoardStore(api: BoardApi, boardId: Id, opts?: BoardStoreOptions) {
   const data = await api.boards.get(boardId)
-  return { store: createBoardStore(api, boardId, { snapshot: data.snapshot, version: data.version }, opts), progress: data.progress }
+  return { store: createBoardStore(api, boardId, { snapshot: data.snapshot, version: data.version }, opts), progress: data.progress, projectId: data.projectId }
 }

@@ -45,6 +45,8 @@ export class ModelError extends Error {
     public readonly code: ModelErrorCode,
     message: string,
     public readonly retryable = code === 'provider_error',
+    /** What the call cost when the provider did answer (e.g. output that missed the schema), so a retry still reports it. */
+    public readonly usage?: ModelUsage,
   ) {
     super(message)
     this.name = 'ModelError'
