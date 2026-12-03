@@ -13,6 +13,14 @@ import { memoryStorage, supabaseStorage, type ObjectStorage } from './files/stor
 import type { Config } from './config'
 import { createPgSql, type Sql } from './db/sql'
 import { HttpError, toHttpError } from './errors'
+import type { ModelAdapter } from './ai/model'
+import { createModelRouter, gatewayConfigFromEnv, isModelRouter, type AdapterFactory, type GatewayConfig, type ModelRouter } from './ai/gateway'
+import type { Provider } from './ai/ports'
+import { createAiRoutes } from './ai/routes'
+import { createPgAiPorts } from './aiPorts/pgPorts'
+import { parseSecret } from './keys/crypto'
+import { createQueue, type Queue } from './queue/queue'
+import { jobProvider, quotaMiddleware } from './quota/quota'
 
 export type AppEnv = { Variables: { requestId: string; user: AuthUser } }
 
@@ -23,6 +31,19 @@ export interface AppDeps {
   sql?: Sql | null
   /** File storage. Defaults to Supabase Storage when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; in-memory in development; null otherwise. */
   storage?: ObjectStorage | null
+  /** The model (or router) AI jobs use. Defaults to the gateway router from env (AI_MODEL, ANTHROPIC_API_KEY, …). */
+  aiModel?: ModelAdapter | ModelRouter
+  /** Gateway config for the default router. Defaults to `gatewayConfigFromEnv(process.env)`. */
+  aiGateway?: GatewayConfig
+  /** Provider adapters for the default router (tests pass fakes). */
+  aiAdapters?: Partial<Record<Provider, AdapterFactory>>
+  /**
+   * The Postgres job queue. Pass the process's one instance (index.ts) so the AI ports and the
+   * workers share it; created here from `sql` when omitted.
+   */
+  queue?: Queue
+  /** For quota tests. */
+  now?: () => Date
 }
 
 function defaultVerifier(config: Config): VerifyToken | null {
@@ -84,6 +105,35 @@ export function createApp(config: Config, deps: AppDeps = {}) {
   registerProjectRoutes(app, auth, sql)
   registerSharingRoutes(app, auth, sql, config.APP_ORIGIN)
   registerFileRoutes(app, auth, sql, storage, config.MAX_FILE_BYTES)
+
+  // AI (B1.6): Track C's routes behind auth and the quota hook, on the real C-4 ports (B0.10).
+  if (sql && storage) {
+    const ports = createPgAiPorts({
+      sql,
+      storage,
+      queue: deps.queue ?? createQueue(sql),
+      maxFileBytes: config.MAX_FILE_BYTES,
+      keySecret: config.PROVIDER_KEY_SECRET ? parseSecret(config.PROVIDER_KEY_SECRET) : undefined,
+    })
+    const gateway = deps.aiGateway ?? gatewayConfigFromEnv(process.env)
+    const model = deps.aiModel ?? createModelRouter({ config: gateway, keys: ports.keys, adapters: deps.aiAdapters })
+    // The BYOK skip follows the router: the job's provider, and a key the router could actually use.
+    // A fixed adapter (tests, evals) never runs on a user's key unless it names a provider.
+    const fixed = isModelRouter(model) ? null : model
+    const quota = quotaMiddleware({
+      sql,
+      limits: { monthlyJobs: config.AI_QUOTA_MONTHLY_JOBS, monthlyCostUsd: config.AI_QUOTA_MONTHLY_COST_USD },
+      keys: ports.keys,
+      providerFor: (body) => (fixed ? (fixed.provider ?? null) : jobProvider(gateway, body)),
+      now: deps.now,
+    })
+    app.use('/ai/*', auth, quota)
+    app.route('/ai', createAiRoutes(ports, { model }))
+  } else {
+    app.all('/ai/*', auth, () => {
+      throw new HttpError('offline', 'AI is not configured on this server', undefined, 503)
+    })
+  }
 
   app.notFound((c) => c.json(new HttpError('not_found', `no route for ${c.req.method} ${c.req.path}`).toBody(), 404))
 
