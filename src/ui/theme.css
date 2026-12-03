@@ -1,0 +1,73 @@
+/* Light palette: overrides the dark variables from index.css. The default (no data-theme) stays dark. */
+:root[data-theme='light'] {
+  --bg: #f4f6fb;
+  --bg-2: #e9edf6;
+  --surface: #ffffff;
+  --surface-2: #eef1f8;
+  --panel: rgba(255, 255, 255, 0.82);
+  --border: rgba(15, 23, 42, 0.1);
+  --border-strong: rgba(15, 23, 42, 0.22);
+  --text: #131a2b;
+  --muted: #566074;
+  --emerald: #059669;
+  --amber: #b45309;
+  --indigo: #4f46e5;
+  --teal: #0d9488;
+  --rose: #dc2626;
+  --shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
+}
+:root[data-theme='light'] body {
+  background:
+    radial-gradient(1200px 800px at 15% 10%, rgba(99, 102, 241, 0.1), transparent 60%),
+    radial-gradient(1000px 700px at 85% 90%, rgba(45, 212, 191, 0.1), transparent 60%),
+    var(--bg);
+}
+/* Text on the solid accent buttons: white reads better on the darker light-mode indigo. */
+:root[data-theme='light'] .ui-btn.primary,
+:root[data-theme='light'] .login-primary { color: #fff; }
+:root[data-theme='light'] .avatars b,
+:root[data-theme='light'] .members .avatar { color: #fff; }
+:root[data-theme='light'] .card-menu .ui-icon-btn { background: rgba(255, 255, 255, 0.85); }
+:root[data-theme='light'] .ui-dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
+
+.theme-toggle { display: inline-grid; grid-auto-flow: column; gap: 2px; padding: 2px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg-2); }
+.theme-toggle button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; padding: 5px 8px; border: 0; border-radius: 8px; white-space: nowrap;
+  background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
+}
+.theme-toggle button.on { background: var(--surface-2); color: var(--text); }
+.theme-toggle button:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; }
+.theme-toggle.compact button { padding: 3px 6px; }
+
+/*
+ * INTERIM: the canvas (src/index.css, Kiro's) hard-codes dark colours for nodes, badges and boxes, so it is not
+ * readable with the light variables. Until it uses the variables, keep it on the dark palette inside the light app.
+ * Delete this block once the canvas themes properly (see the handoff issue).
+ */
+:root[data-theme='light'] .app,
+:root[data-theme='light'] .account-chip {
+  --bg: #0a0f1e;
+  --bg-2: #0f1629;
+  --surface: #141c33;
+  --surface-2: #1a2440;
+  --panel: rgba(16, 23, 42, 0.72);
+  --border: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(148, 163, 184, 0.28);
+  --text: #e7ebf5;
+  --muted: #8a93a8;
+  --emerald: #34d399;
+  --amber: #fbbf24;
+  --indigo: #818cf8;
+  --teal: #2dd4bf;
+  --rose: #fb7185;
+  --shadow: 0 10px 30px rgba(2, 6, 23, 0.45);
+  color: var(--text);
+}
+:root[data-theme='light'] .app {
+  background:
+    radial-gradient(1200px 800px at 15% 10%, rgba(99, 102, 241, 0.12), transparent 60%),
+    radial-gradient(1000px 700px at 85% 90%, rgba(45, 212, 191, 0.08), transparent 60%),
+    #0a0f1e;
+}
+
+.side-foot .theme-toggle { display: grid; grid-template-columns: repeat(3, 1fr); }

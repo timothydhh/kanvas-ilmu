@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
 import type { AiStreamEvent } from '../../../src/shared/ai'
 import { sampleBoard } from '../../../src/shared/fixtures/sampleBoard'
-import { checkBatch, type Op, type OpBatch } from '../../../src/shared/ops'
+import { checkBatch, validateBatch, type Op, type OpBatch } from '../../../src/shared/ops'
+import { MAX_IMPORT_NODES } from './draft'
 import { FakeModelAdapter, type FakeScript } from './fakeModel'
 import { MemoryAiPorts } from './memoryPorts'
 import { ModelError } from './model'
@@ -138,6 +139,90 @@ describe('POST /ai/jobs: expand_node and import_markdown', () => {
     const { app } = setup()
     const evs = await events(await post(app, { kind: 'import_markdown', boardId: 'b1', baseVersion: 2, markdown: 'just a sentence' }))
     expect(last(evs)).toMatchObject({ type: 'error', code: 'input_unreadable' })
+  })
+})
+
+describe('POST /ai/jobs: import_markdown edge cases', () => {
+  const importJob = (markdown: string) => ({ kind: 'import_markdown', boardId: 'b1', baseVersion: 2, markdown })
+  const deep = ['# Deep', ...[1, 2, 3, 4, 5, 6].map((i) => `${'  '.repeat(i - 1)}- Level ${i}`)].join('\n')
+  const long = Array.from({ length: 4000 }, (_, i) => (i % 40 === 0 ? `# Part ${i / 40 + 1}` : `${i % 3 ? '  ' : ''}- Point ${i} ${'lorem ipsum '.repeat(3)}`))
+    .join('\n')
+    .slice(0, 199_000)
+  const W = 210
+  const H = 92
+
+  /** Cards sit inside their new box, no two cards or boxes overlap, and new boxes stay clear of the existing map. */
+  function expectTidy(ops: Op[]) {
+    type Rect = { x: number; y: number; w: number; h: number }
+    const overlap = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    const boxes = new Map(ops.flatMap((o) => (o.op === 'add_cluster' ? [[o.id, o] as const] : [])))
+    const cards = ops.flatMap((o) => (o.op === 'add_node' ? [{ ...o, w: W, h: H }] : []))
+    const rects: Rect[] = [...boxes.values(), ...sampleBoard.clusters]
+    rects.forEach((a, i) => rects.slice(i + 1).forEach((b) => expect(overlap(a, b)).toBe(false)))
+    cards.forEach((a, i) => cards.slice(i + 1).forEach((b) => expect(overlap(a, b)).toBe(false)))
+    for (const c of cards) {
+      const box = boxes.get(c.clusterId!)!
+      expect(c.x >= box.x && c.y >= box.y && c.x + W <= box.x + box.w && c.y + H <= box.y + box.h).toBe(true)
+    }
+  }
+
+  it.each([
+    ['bullets with no headings', '- One\n- Two\n  - Two point one', ['Imported']],
+    ['deep nesting', deep, ['Deep']],
+    ['headings with no bullets under them', '# Course\n## Week 1\n- Intro\n## Week 2\n## Week 3\n- Review', ['Week 1', 'Week 3']],
+    ['duplicate heading names', '# Notes\n- Cells\n# Notes\n- Cells', ['Notes', 'Notes']],
+    ['input near the size limit', long, ['Part 1', 'Part 2', 'Part 3']],
+  ])('turns %s into a valid proposal without the model', async (_, markdown, boxNames) => {
+    const { app, model, ports } = setup()
+    const evs = await events(await post(app, importJob(markdown)))
+    const batch = doneBatch(evs)
+    expect(batch.state).toBe('proposed')
+    expect(validateBatch(sampleBoard, batch)).toEqual([])
+    expect(checkBatch(sampleBoard, batch).ok).toBe(true)
+    expect(batch.ops.flatMap((o) => (o.op === 'add_cluster' ? [o.name] : []))).toEqual(boxNames)
+    expectTidy(batch.ops)
+
+    expect(model.calls).toHaveLength(0)
+    expect(evs.some((e) => e.type === 'usage')).toBe(false)
+    // A proposal only: the stored board is untouched until the user accepts.
+    expect(await ports.boards.get({ id: OWNER }, 'b1')).toMatchObject({ version: 2, snapshot: sampleBoard })
+  })
+
+  it('links nested bullets and keeps levels past the third in the node body', async () => {
+    const { app } = setup()
+    const ops = doneBatch(await events(await post(app, importJob(deep)))).ops
+    const nodes = ops.filter((o): o is Extract<Op, { op: 'add_node' }> => o.op === 'add_node')
+    expect(nodes.map((n) => n.title)).toEqual(['Level 1', 'Level 2', 'Level 3'])
+    expect(nodes[2].data).toEqual({ content: '- Level 4\n  - Level 5\n    - Level 6' })
+    expect(ops.filter((o) => o.op === 'add_edge')).toEqual([
+      expect.objectContaining({ from: nodes[1].id, to: nodes[0].id, label: 'part of' }),
+      expect.objectContaining({ from: nodes[2].id, to: nodes[1].id, label: 'part of' }),
+    ])
+  })
+
+  it('warns when a long outline is cut at the node limit', async () => {
+    const { app } = setup()
+    const evs = await events(await post(app, importJob(long)))
+    expect(long.length).toBeGreaterThan(190_000)
+    expect(doneBatch(evs).ops.filter((o) => o.op === 'add_node')).toHaveLength(MAX_IMPORT_NODES)
+    expect(evs.some((e) => e.type === 'warning' && e.message.includes(`stops at ${MAX_IMPORT_NODES} nodes`))).toBe(true)
+  })
+
+  it('gives the same proposal for the same Markdown', async () => {
+    const first = doneBatch(await events(await post(setup().app, importJob(deep))))
+    const second = doneBatch(await events(await post(setup().app, importJob(deep))))
+    expect(second.ops).toEqual(first.ops)
+  })
+
+  it('rejects empty Markdown before the stream and reports whitespace or prose as nothing to import', async () => {
+    const { app, model } = setup()
+    expect((await post(app, importJob(''))).status).toBe(400)
+    for (const markdown of ['  \n\t\n', 'A paragraph of notes.\n\nAnother one.', '# Only\n## Headings']) {
+      const evs = await events(await post(app, importJob(markdown)))
+      expect(last(evs)).toMatchObject({ type: 'error', code: 'input_unreadable', retryable: false })
+      expect(streamedOps(evs)).toEqual([])
+    }
+    expect(model.calls).toHaveLength(0)
   })
 })
 
