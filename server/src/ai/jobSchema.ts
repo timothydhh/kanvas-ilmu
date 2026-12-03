@@ -4,18 +4,21 @@ import { LIMITS } from '../../../src/shared/ops'
 
 const id = z.string().min(1).max(LIMITS.maxIdLength)
 
+// Postgres rejects NUL in text and jsonb, and text copied out of a PDF can carry one, so it is dropped here.
+const noNul = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (typeof v === 'string' ? v.replaceAll('\0', '') : v), schema)
+
 const input = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('text'), text: z.string().trim().min(1).max(100_000) }),
+  z.strictObject({ kind: z.literal('text'), text: noNul(z.string().trim().min(1).max(100_000)) }),
   z.strictObject({ kind: z.literal('file'), fileId: id }),
   z.strictObject({ kind: z.literal('url'), url: z.url().max(LIMITS.maxUrlLength) }),
-  z.strictObject({ kind: z.literal('topic'), topic: z.string().trim().min(1).max(500) }),
+  z.strictObject({ kind: z.literal('topic'), topic: noNul(z.string().trim().min(1).max(500)) }),
 ])
 
 const base = {
   boardId: id,
   baseVersion: z.number().int().min(0),
   model: z
-    .strictObject({ provider: z.enum(['anthropic', 'openai', 'gemini', 'openrouter', 'ollama']), model: z.string().min(1).max(100) })
+    .strictObject({ provider: z.enum(['anthropic', 'openai', 'gemini', 'openrouter', 'ollama']), model: noNul(z.string().min(1).max(100)) })
     .optional(),
 }
 
@@ -35,14 +38,14 @@ export const AiJobRequestSchema = z.discriminatedUnion('kind', [
     mode: z.enum(['deeper', 'example', 'analogy']),
     // Text highlighted in the node's brief, so the node content limit is the natural cap.
     // Blank means nothing is selected, so a client that always sends the field still works.
-    selection: z.string().trim().max(LIMITS.maxContentLength).optional(),
+    selection: noNul(z.string().trim().max(LIMITS.maxContentLength)).optional(),
   }),
-  z.strictObject({ ...base, kind: z.literal('import_markdown'), markdown: z.string().min(1).max(200_000) }),
+  z.strictObject({ ...base, kind: z.literal('import_markdown'), markdown: noNul(z.string().min(1).max(200_000)) }),
   z.strictObject({
     ...base,
     kind: z.literal('chat'),
     conversationId: id.nullable(),
-    message: z.string().trim().min(1).max(10_000),
+    message: noNul(z.string().trim().min(1).max(10_000)),
     selection: z.strictObject({ nodeIds: z.array(id).max(500), clusterIds: z.array(id).max(500) }).optional(),
     attachments: z.array(z.strictObject({ fileId: id })).max(20).optional(),
   }),
