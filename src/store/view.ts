@@ -44,6 +44,7 @@ export function toViewGraph(
     const pos = dragging.get(n.id)
     return {
       id: n.id,
+      kind: n.kind ?? 'concept',
       clusterId: n.clusterId ?? '',
       title: n.title,
       type: n.type ?? '',

@@ -11,7 +11,9 @@
     "noFallthroughCasesInSwitch": true,
     "isolatedModules": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    // src/shared/layout.ts lives outside server/, so point its elkjs import at the server's own install.
+    "paths": { "elkjs/*": ["./node_modules/elkjs/*"] }
   },
   "include": ["src"]
 }
