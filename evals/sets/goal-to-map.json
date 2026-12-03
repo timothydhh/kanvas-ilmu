@@ -1,0 +1,18 @@
+{
+  "name": "goal-to-map",
+  "kind": "friend",
+  "description": "Study Friend FG1 (C1.11): a goal sentence, in English or Indonesian, should become a starter map that passes checkBatch within 3 chat turns. The simulated student answers Friend's questions with `answers`, or taps the first chip.",
+  "maxTurns": 3,
+  "cases": [
+    { "id": "en-nlp-from-zero", "lang": "en", "goal": "I want to study NLP but I don't know where to start", "answers": ["I know some Python"] },
+    { "id": "en-calculus-exam", "lang": "en", "goal": "I have a calculus exam in three weeks and integrals make no sense to me", "answers": ["Pass the exam"] },
+    { "id": "en-organic-chemistry", "lang": "en", "goal": "Help me get through organic chemistry this semester" },
+    { "id": "en-product-launch", "lang": "en", "goal": "We're launching a small mobile app next month and I need a plan for it", "answers": ["Just show me"] },
+    { "id": "en-ml-next-to-a-map", "lang": "en", "board": "sample", "goal": "Teach me machine learning, I already know Python and some statistics" },
+    { "id": "id-kalkulus-uts", "lang": "id", "goal": "Aku mau belajar kalkulus buat UTS bulan depan", "answers": ["Baru mulai"] },
+    { "id": "id-fisika-kuantum", "lang": "id", "goal": "Saya ingin memahami dasar fisika kuantum dari nol" },
+    { "id": "id-sejarah-indonesia", "lang": "id", "goal": "Bantu aku belajar sejarah Indonesia untuk ujian masuk kuliah", "answers": ["Ujian tiga bulan lagi"] },
+    { "id": "id-statistik-skripsi", "lang": "id", "goal": "Gimana cara mulai belajar statistik buat skripsi?" },
+    { "id": "id-usaha-kopi", "lang": "id", "goal": "Aku mau bikin rencana usaha kopi kecil-kecilan", "answers": ["Modal kecil, mulai dari rumah"] }
+  ]
+}

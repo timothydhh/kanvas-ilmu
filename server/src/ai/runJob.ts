@@ -5,8 +5,9 @@ import type { GraphNode, Id } from '../../../src/shared/types'
 import { HttpError } from '../errors'
 import { dropKnownTitles } from './context'
 import { ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft, type PlaceableDraft } from './draft'
+import { focusOnProposal, friendTurn, openConversation, usageEvent } from './friend/engine'
 import { ModelError, type ModelAdapter, type ModelUsage, type StructuredRequest } from './model'
-import type { AiBoard, AiCaller, AiFile, AiJobFinish, AiPorts } from './ports'
+import type { AiBoard, AiCaller, AiConversation, AiFile, AiJobFinish, AiPorts } from './ports'
 import { EXPAND_SYSTEM, expandMessages, OUTLINE_SYSTEM, outlineMessages, retryNote } from './prompts'
 import { repairDraft, type RepairedDraft } from './validate'
 
@@ -27,6 +28,8 @@ export interface PreparedJob {
   request: AiJobRequest
   board: AiBoard
   file?: AiFile
+  /** A chat job's existing conversation. A new one is created when the stream starts. */
+  conversation?: AiConversation
 }
 
 const STAGES: AiStage[] = ['ingest', 'outline', 'connect', 'validate', 'layout']
@@ -37,8 +40,8 @@ export async function prepareJob(caller: AiCaller, request: AiJobRequest, ports:
   if (request.baseVersion > board.version) {
     throw new HttpError('invalid_input', `baseVersion ${request.baseVersion} is ahead of the board (version ${board.version})`)
   }
-  // Friend turns land in C1.x; until then a chat job must not fall through to the map pipeline.
-  if (request.kind === 'chat') throw new HttpError('invalid_input', 'chat jobs are not supported yet')
+  // Someone else's conversation, or one that is gone, is a 404 before the stream.
+  const conversation = request.kind === 'chat' && request.conversationId ? await ports.conversations.get(caller, request.conversationId) : undefined
   if (request.kind === 'expand_node' && !board.snapshot.nodes.some((n) => n.id === request.nodeId)) {
     throw new HttpError('invalid_input', `node ${request.nodeId} is not on board ${board.id}`)
   }
@@ -46,7 +49,7 @@ export async function prepareJob(caller: AiCaller, request: AiJobRequest, ports:
     throw new HttpError('invalid_input', `box ${request.targetClusterId} is not on board ${board.id}`)
   }
   const file = request.kind === 'generate_map' && request.input.kind === 'file' ? await ports.files.get(caller, request.input.fileId) : undefined
-  return { caller, request, board, file }
+  return { caller, request, board, file, ...(conversation ? { conversation } : {}) }
 }
 
 class StreamError extends Error {
@@ -90,19 +93,31 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     })
   }
 
+  // Created here rather than in prepareJob, so a request refused before the stream leaves no empty conversation.
+  const conversation = request.kind === 'chat' ? await openConversation(caller, request, job.conversation, ports) : undefined
   const { id: jobId } = await ports.jobs.start(caller, {
     kind: request.kind,
     boardId: board.id,
-    inputRef: inputRefOf(request),
+    inputRef: conversation ? { conversationId: conversation.id } : inputRefOf(request),
     ...(usesModel ? { model: model.model, ...(model.provider ? { provider: model.provider } : {}) } : {}),
   })
   const batchId = newId('batch')
   const progress = (stage: AiStage): AiStreamEvent => ({ type: 'progress', stage, fraction: (STAGES.indexOf(stage) + 1) / STAGES.length })
 
   try {
-    yield { type: 'job', jobId, batchId, kind: request.kind }
+    yield { type: 'job', jobId, batchId, kind: request.kind, ...(conversation ? { conversationId: conversation.id } : {}) }
 
-    const material = ingest(job)
+    // A Friend turn (C1.11) replies, asks or points first. Only a turn that builds a starter map goes on to the pipeline below.
+    const turn = request.kind === 'chat' && conversation ? yield* friendTurn({ caller, request, board, conversation }, { ports, model, batchId, signal }) : null
+    if (turn) charge(turn.usage)
+    if (turn && !turn.material) {
+      yield usageEvent(turn.usage)
+      await finish({ status: 'done' })
+      yield { type: 'done', batch: null }
+      return
+    }
+
+    const material = turn ? turn.material : ingest(job)
     yield progress('ingest')
 
     signal?.throwIfAborted()
@@ -179,6 +194,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
       signal?.throwIfAborted()
       yield { type: 'ops', ops: ops.slice(i, i + chunkSize) }
     }
+    if (turn) yield* focusOnProposal(ops)
     const { usage } = spent
     if (usage) yield { type: 'usage', model: usage.model, tokensIn: usage.tokensIn, tokensOut: usage.tokensOut, ...(usage.costUsd !== undefined ? { costUsd: usage.costUsd } : {}) }
     await finish({ status: 'done' })
