@@ -124,7 +124,8 @@ describe('POST /ai/jobs: outline cache for file inputs', () => {
 
   it('misses for an outline made with another prompt or extractor version', async () => {
     const { ports, fake } = setup()
-    const stale = { groups: [{ key: 'g', name: 'Stale' }], nodes: [{ key: 'k', title: 'Stale node' }], edges: [] }
+    // The current shape, so only the version keeps it from being served.
+    const stale = { boxes: [{ key: 'g', name: 'Stale', nodes: [{ key: 'k', title: 'Stale node' }] }] }
     for (const promptVersion of [`outline-0+${EXTRACTOR_VERSION}+${MATERIAL_MAX_CHARS}`, `${OUTLINE_PROMPT_VERSION}+extract-0+${MATERIAL_MAX_CHARS}`]) {
       await ports.outlineCache.put({ ...outlineCacheKey(HASH, 'fake'), promptVersion }, stale)
     }
@@ -144,7 +145,7 @@ describe('POST /ai/jobs: outline cache for file inputs', () => {
     expect(evs[evs.length - 1].type).toBe('done')
     expect(fake.calls).toHaveLength(1)
     expect(logError).toHaveBeenCalledWith('outline cache entry does not match the schema', expect.anything())
-    expect(put).toHaveBeenCalledWith(key, expect.objectContaining({ groups: expect.any(Array), nodes: expect.any(Array) }))
+    expect(put).toHaveBeenCalledWith(key, { boxes: [expect.objectContaining({ nodes: expect.any(Array) })] })
   })
 
   it('treats a cache that fails to read or write as a miss, never a failed job', async () => {

@@ -67,8 +67,8 @@ export class FakeModelAdapter implements ModelAdapter {
 
 /**
  * Deterministic answers for the tasks the skeleton runs:
- * 'outline' gives one box of five linked concepts named after the material,
- * 'outline_boxes' gives the same five as a streamed map (C1.5) in two boxes, with links across them,
+ * 'outline' gives one box of five linked concepts named after the material, as a streamed map (C1.5),
+ * 'outline_boxes' gives the same five in two boxes, with links across them,
  * 'expand' gives two nodes for `deeper` and one otherwise, named after the highlighted passage when there is one,
  * else after the node,
  * 'friend' follows Study Friend flow A: one question for a new goal, then a starter map (see `fakeFriendTurn`).
@@ -78,29 +78,36 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
   const first = messages[0]?.content ?? ''
   const field = (name: string) => new RegExp(`^${name}:\\s*(.+)$`, 'm').exec(first)?.[1].trim()
 
+  const named = () => (field('Topic') ?? first.replace(/^Material:\s*/, '').split('\n').find((l) => l.trim()) ?? 'Your material').slice(0, 60)
+  const node = (i: number, t: string, links: { to: string; label: string }[] = []) => ({ key: `k${i}`, title: `${t}: ${named()}`, takeaway: `${t} for ${named()}.`, ...(links.length ? { links } : {}) })
+
   if (task === 'outline') {
-    const subject = (field('Topic') ?? first.replace(/^Material:\s*/, '').split('\n').find((l) => l.trim()) ?? 'Your material').slice(0, 60)
-    const titles = ['Overview', 'Key ideas', 'Worked example', 'Common pitfalls', 'Practice questions']
     return {
-      groups: [{ key: 'g1', name: subject }],
-      nodes: titles.map((t, i) => ({ key: `k${i + 1}`, title: `${t}: ${subject}`, takeaway: `${t} for ${subject}.`, group: 'g1' })),
-      edges: [
-        { from: 'k1', to: 'k2', label: 'prerequisite of' },
-        { from: 'k2', to: 'k3', label: 'prerequisite of' },
-        { from: 'k4', to: 'k3', label: 'contrasts with' },
-        { from: 'k2', to: 'k5', label: 'used in' },
+      boxes: [
+        {
+          key: 'g1',
+          name: named(),
+          nodes: [
+            node(1, 'Overview', [{ to: 'k2', label: 'prerequisite of' }]),
+            node(2, 'Key ideas', [
+              { to: 'k3', label: 'prerequisite of' },
+              { to: 'k5', label: 'used in' },
+            ]),
+            node(3, 'Worked example'),
+            node(4, 'Common pitfalls', [{ to: 'k3', label: 'contrasts with' }]),
+            node(5, 'Practice questions'),
+          ],
+        },
       ],
     }
   }
 
   if (task === 'outline_boxes') {
-    const subject = (field('Topic') ?? first.replace(/^Material:\s*/, '').split('\n').find((l) => l.trim()) ?? 'Your material').slice(0, 60)
-    const node = (i: number, t: string, links: { to: string; label: string }[] = []) => ({ key: `k${i}`, title: `${t}: ${subject}`, takeaway: `${t} for ${subject}.`, ...(links.length ? { links } : {}) })
     return {
       boxes: [
         {
           key: 'b1',
-          name: `${subject}: basics`,
+          name: `${named()}: basics`,
           nodes: [
             node(1, 'Overview', [{ to: 'k2', label: 'prerequisite of' }]),
             // k5 is in the next box, so this link waits for it.
@@ -111,7 +118,7 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
             node(3, 'Worked example'),
           ],
         },
-        { key: 'b2', name: `${subject}: practice`, nodes: [node(4, 'Common pitfalls', [{ to: 'k3', label: 'contrasts with' }]), node(5, 'Practice questions')] },
+        { key: 'b2', name: `${named()}: practice`, nodes: [node(4, 'Common pitfalls', [{ to: 'k3', label: 'contrasts with' }]), node(5, 'Practice questions')] },
       ],
     }
   }

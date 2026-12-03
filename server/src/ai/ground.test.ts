@@ -4,24 +4,23 @@ import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import type { AiStreamEvent } from '../../../src/shared/ai'
 import { sampleBoard } from '../../../src/shared/fixtures/sampleBoard'
 import { checkBatch, type Op, type OpBatch } from '../../../src/shared/ops'
-import { MapDraftSchema, type MapDraft } from './draft'
 import { makeDocx, makePdf, makePptx, MIME } from './extract/testFiles'
 import { FakeModelAdapter, type FakeScript } from './fakeModel'
-import { groundDraft, MAX_SOURCES_PER_NODE, sourcesOf } from './ground'
+import { MAX_SOURCES_PER_NODE, sourcesOf } from './ground'
 import { MemoryAiPorts } from './memoryPorts'
 import { OUTLINE_SYSTEM, outlineSystem } from './prompts'
 import { createAiRoutes, type AiEnv } from './routes'
+import { BoxMapSchema } from './stream/boxes'
 
 // C1.6: every node of a map made from a file carries `sources`, and only with pages the model was shown.
 
 const OWNER = 'u-owner'
 
-const node = (key: string, pages?: number[]): MapDraft['nodes'][number] => ({ key, title: `Node ${key}`, group: 'g1', ...(pages ? { pages } : {}) })
+const shown = (...pages: number[]) => ({ fileId: 'f1', shown: new Set(pages) })
 
-describe('groundDraft and sourcesOf', () => {
+describe('sourcesOf', () => {
   it('keeps pages the model was shown, once each, in its order', () => {
-    const g = groundDraft({ groups: [], nodes: [node('a', [3, 1, 3])], edges: [] }, 'f1', [1, 2, 3])
-    expect(sourcesOf(g, 'a')).toEqual([
+    expect(sourcesOf(shown(1, 2, 3), [3, 1, 3])).toEqual([
       { fileId: 'f1', page: 3 },
       { fileId: 'f1', page: 1 },
     ])
@@ -29,30 +28,22 @@ describe('groundDraft and sourcesOf', () => {
 
   it('drops pages that are out of range, empty or past the cut', () => {
     // Page 2 had no text and page 9 was cut off, so neither was in the material.
-    const g = groundDraft({ groups: [], nodes: [node('a', [0, -1, 2, 9, 4])], edges: [] }, 'f1', [1, 3, 4])
-    expect(sourcesOf(g, 'a')).toEqual([{ fileId: 'f1', page: 4 }])
+    expect(sourcesOf(shown(1, 3, 4), [0, -1, 2, 9, 4])).toEqual([{ fileId: 'f1', page: 4 }])
   })
 
   it('falls back to the whole file when no page is valid, so no node is left without a source', () => {
-    const g = groundDraft({ groups: [], nodes: [node('a', [7]), node('b'), node('c', [])], edges: [] }, 'f1', [1])
-    for (const key of ['a', 'b', 'c', 'not-in-draft']) expect(sourcesOf(g, key)).toEqual([{ fileId: 'f1' }])
+    for (const pages of [[7], undefined, []]) expect(sourcesOf(shown(1), pages)).toEqual([{ fileId: 'f1' }])
   })
 
   it(`keeps at most ${MAX_SOURCES_PER_NODE} pages per node`, () => {
-    const g = groundDraft({ groups: [], nodes: [node('a', [1, 2, 3, 4, 5, 6, 7])], edges: [] }, 'f1', [1, 2, 3, 4, 5, 6, 7])
-    expect(sourcesOf(g, 'a').map((s) => s.page)).toEqual([1, 2, 3, 4, 5])
-  })
-
-  it('takes the first node when the model repeats a key', () => {
-    const g = groundDraft({ groups: [], nodes: [node('a', [1]), node('a', [2])], edges: [] }, 'f1', [1, 2])
-    expect(sourcesOf(g, 'a')).toEqual([{ fileId: 'f1', page: 1 }])
+    expect(sourcesOf(shown(1, 2, 3, 4, 5, 6, 7), [1, 2, 3, 4, 5, 6, 7]).map((s) => s.page)).toEqual([1, 2, 3, 4, 5])
   })
 })
 
 describe('asking for pages', () => {
   it('sends the description of `pages` to the provider', () => {
     // The SDK drops a description placed on the optional wrapper, so this guards where it sits in the schema.
-    expect(JSON.stringify(betaZodOutputFormat(MapDraftSchema))).toContain('Numbers from the [page N] or [slide N] markers')
+    expect(JSON.stringify(betaZodOutputFormat(BoxMapSchema))).toContain('Numbers from the [page N] or [slide N] markers')
   })
 
   it('asks for page numbers only when the material has markers', () => {
@@ -67,15 +58,19 @@ describe('asking for pages', () => {
 const citingScript: FakeScript = ({ task }) => {
   if (task !== 'outline') throw new Error(`unexpected task ${task}`)
   return {
-    groups: [{ key: 'g1', name: 'Cells' }],
-    nodes: [
-      { key: 'k1', title: 'Cells', group: 'g1', pages: [1] },
-      { key: 'k2', title: 'Mitochondria', group: 'g1', pages: [3, 2, 99] },
-      { key: 'k3', title: 'Energy', group: 'g1', pages: [42] },
-      { key: 'k4', title: 'Enzymes', group: 'g1' },
-      { key: 'k5', title: 'cells', group: 'g1', pages: [3] },
+    boxes: [
+      {
+        key: 'g1',
+        name: 'Cells',
+        nodes: [
+          { key: 'k1', title: 'Cells', pages: [1] },
+          { key: 'k2', title: 'Mitochondria', pages: [3, 2, 99], parent: 'k1' },
+          { key: 'k3', title: 'Energy', pages: [42] },
+          { key: 'k4', title: 'Enzymes' },
+          { key: 'k5', title: 'cells', pages: [3] },
+        ],
+      },
     ],
-    edges: [{ from: 'k2', to: 'k1', label: 'part of' }],
   }
 }
 

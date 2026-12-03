@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { DRAFT_EDGE_LABELS, key, MAX_DRAFT_NODES, takeaway, title } from '../draft'
+import { DRAFT_EDGE_LABELS, key, MAX_DRAFT_NODES, pages, takeaway, title } from '../draft'
 import { JsonItems } from './jsonItems'
 
 /** Most boxes one streamed map may add; later ones are left out. */
@@ -20,6 +20,7 @@ export const BoxSchema = z.strictObject({
         key,
         title,
         takeaway: takeaway.optional(),
+        pages: pages.optional(),
         // Described before .optional(): a description on the wrapper is lost when the schema is sent.
         parent: key.describe('Key of the node this one is a part of, usually in the same box.').optional(),
         links: z.array(link).max(4).describe('Links from this node to other nodes in any box, by key.').optional(),
