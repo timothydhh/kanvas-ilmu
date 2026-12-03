@@ -12,12 +12,13 @@ COPY src/shared /app/src/shared
 COPY server/ ./
 RUN npm run build
 
-# --- runtime: Node + the bundle only (dependencies are inside it) ---
+# --- runtime: Node + the bundle (dependencies are inside it, except pdfjs-dist, see build.mjs) ---
 FROM node:22-alpine
 ENV NODE_ENV=production \
     PORT=8080
 WORKDIR /app
 COPY --from=build --chown=node:node /app/server/dist ./dist
+COPY --from=build --chown=node:node /app/server/node_modules/pdfjs-dist ./node_modules/pdfjs-dist
 USER node
 EXPOSE 8080
 # Last, so a new commit doesn't invalidate the layers above. Reported by GET /health.
