@@ -3,7 +3,7 @@ import { checkBatch, invertOps, applyOps, OP_SCHEMA_VERSION, type Op } from '../
 import { demoBoard } from '../shared/fixtures/demoBoard'
 import { sampleBoard } from '../shared/fixtures/sampleBoard'
 import type { BoardSnapshot } from '../shared/types'
-import { addConnectedNode, addSiblingNode, clusterAt, deleteBox, deleteNode, deleteNodes, duplicateNode, newBoxAt, newNodeAt, newNoteAt, recolorBox, renameBox, renameNode } from './boardActions'
+import { addConnectedNode, addSiblingNode, branchOut, clusterAt, connectNodes, groupIntoBox, LINK_LABELS, nodesInRect, deleteBox, deleteNode, deleteNodes, duplicateNode, newBoxAt, newNodeAt, newNoteAt, recolorBox, renameBox, renameNode } from './boardActions'
 
 const batch = (ops: Op[]) => ({ batchId: 'b', schemaVersion: OP_SCHEMA_VERSION, boardId: 'x', author: { type: 'user' as const, id: 'u' }, ops, state: 'applied' as const, baseVersion: 0, createdAt: '2026-12-02T10:00:00Z' })
 const valid = (board: BoardSnapshot, ops: Op[]) => checkBatch(board, batch(ops))
@@ -115,5 +115,49 @@ describe('toolbar and keyboard actions', () => {
     const after = applyOps(demoBoard, ops)
     expect(after.nodes.some((n) => ['n1', 'n2', 'n3'].includes(n.id))).toBe(false)
     expect(norm(applyOps(after, invertOps(demoBoard, ops)))).toBe(norm(demoBoard))
+  })
+})
+
+describe('links and multi-select actions', () => {
+  it('connecting two nodes with each label is valid; a prerequisite cycle is rejected', () => {
+    for (const l of LINK_LABELS) {
+      const ops = connectNodes('n1', 'n12', l)
+      expect(valid(demoBoard, ops).errors.filter((e) => e.code !== 'cycle')).toEqual([])
+    }
+    // n1 -> n3 ... n6 -> n7 are prerequisites; closing a loop back must fail.
+    const closing = connectNodes('n9', 'n1', 'prerequisite of')
+    expect(valid(demoBoard, closing).errors[0]?.code).toBe('cycle')
+  })
+
+  it('branching out from a node makes the node and its edge in one batch', () => {
+    const b = branchOut(demoBoard, 'n1', 400, 700, 'example of')
+    expect(b.ops.map((o) => o.op)).toEqual(['add_node', 'add_edge'])
+    expect(valid(demoBoard, b.ops).errors).toEqual([])
+    const g = applyOps(demoBoard, b.ops)
+    expect(g.edges.find((e) => e.to === b.id)).toMatchObject({ from: 'n1', label: 'example of' })
+    expect(norm(applyOps(g, invertOps(demoBoard, b.ops)))).toBe(norm(demoBoard))
+  })
+
+  it('grouping puts the nodes in a new box that holds them, in one undoable batch', () => {
+    const ids = ['n7', 'n8', 'n9']
+    const b = groupIntoBox(demoBoard, ids)!
+    expect(valid(demoBoard, b.ops).errors).toEqual([])
+    const g = applyOps(demoBoard, b.ops)
+    const box = g.clusters.find((c) => c.id === b.id)!
+    for (const id of ids) {
+      const n = g.nodes.find((x) => x.id === id)!
+      expect(n.clusterId).toBe(b.id)
+      expect(n.x).toBeGreaterThanOrEqual(box.x)
+      expect(n.x + 210).toBeLessThanOrEqual(box.x + box.w)
+      expect(n.y).toBeGreaterThanOrEqual(box.y)
+      expect(n.y + 92).toBeLessThanOrEqual(box.y + box.h)
+    }
+    expect(norm(applyOps(g, invertOps(demoBoard, b.ops)))).toBe(norm(demoBoard))
+    expect(groupIntoBox(demoBoard, [])).toBeNull()
+  })
+
+  it('the marquee picks the nodes it overlaps', () => {
+    expect(nodesInRect(demoBoard, { x: 250, y: 300, w: 500, h: 120 }).sort()).toEqual(['n1', 'n2'])
+    expect(nodesInRect(demoBoard, { x: 5000, y: 5000, w: 10, h: 10 })).toEqual([])
   })
 })

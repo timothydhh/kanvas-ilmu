@@ -4,6 +4,7 @@
  * one undo step. They only read the board; the BoardStore validates and saves.
  */
 import type { Op } from '../shared/ops'
+import type { EdgeLabel } from '../shared/types'
 import type { BoardSnapshot, Cluster, ClusterTheme, GraphNode, Id, NodeKind } from '../shared/types'
 
 export const newId = (): Id => crypto.randomUUID()
@@ -126,3 +127,38 @@ export const renameBox = (id: Id, name: string): Op[] => [{ op: 'update_cluster'
 export const recolorBox = (id: Id, theme: ClusterTheme): Op[] => [{ op: 'update_cluster', id, patch: { theme } }]
 export const deleteBox = (id: Id, keepNodes: boolean): Op[] => [{ op: 'delete_cluster', id, keepNodes }]
 export const BOX_THEMES = THEMES
+
+/** Edge labels offered when you connect two nodes (the shared vocabulary, minus `custom`). */
+export const LINK_LABELS: Exclude<EdgeLabel, 'custom'>[] = ['prerequisite of', 'used in', 'example of', 'part of', 'contrasts with', 'blocks']
+
+/** An edge between two existing nodes. */
+export function connectNodes(from: Id, to: Id, label: Exclude<EdgeLabel, 'custom'>): Op[] {
+  return [{ op: 'add_edge', id: newId(), from, to, label }]
+}
+
+/** A new node dropped at a world point and linked from `from`, as one batch. */
+export function branchOut(board: BoardSnapshot, from: Id, x: number, y: number, label: Exclude<EdgeLabel, 'custom'>): Built {
+  const b = newNodeAt(board, x, y)
+  return { id: b.id, ops: [...b.ops, { op: 'add_edge', id: newId(), from, to: b.id, label }] }
+}
+
+const NODE_W = 210
+const NODE_H = 92
+
+/** A box around the given nodes, and the nodes moved into it, as one batch. */
+export function groupIntoBox(board: BoardSnapshot, ids: readonly Id[]): Built | null {
+  const nodes = board.nodes.filter((n) => ids.includes(n.id))
+  if (nodes.length === 0) return null
+  const pad = 50
+  const x = Math.min(...nodes.map((n) => n.x)) - pad
+  const y = Math.min(...nodes.map((n) => n.y)) - pad - 30
+  const w = Math.max(...nodes.map((n) => n.x + NODE_W)) + pad - x
+  const h = Math.max(...nodes.map((n) => n.y + NODE_H)) + pad - y
+  const box = newBoxAt(board, x, y, w, h)
+  return { id: box.id, ops: [...box.ops, ...nodes.map((n): Op => ({ op: 'update_node', id: n.id, patch: { clusterId: box.id } }))] }
+}
+
+/** Nodes whose card overlaps a world rectangle (for the marquee). */
+export function nodesInRect(board: BoardSnapshot, r: { x: number; y: number; w: number; h: number }): Id[] {
+  return board.nodes.filter((n) => n.x < r.x + r.w && n.x + NODE_W > r.x && n.y < r.y + r.h && n.y + NODE_H > r.y).map((n) => n.id)
+}

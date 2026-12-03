@@ -1,5 +1,5 @@
 /** Canvas tools and their single-key shortcuts (A1.1). */
-export type Tool = 'select' | 'hand' | 'box' | 'node' | 'sticky' | 'text'
+export type Tool = 'select' | 'hand' | 'box' | 'node' | 'sticky' | 'text' | 'connect'
 
 export interface ToolInfo {
   id: Tool
@@ -18,6 +18,7 @@ export const TOOLS: ToolInfo[] = [
   { id: 'node', key: 'n', label: 'Node', icon: '◻', edit: true, hint: 'Click to place a node' },
   { id: 'sticky', key: 's', label: 'Sticky note', icon: '🗒', edit: true, hint: 'Click to place a sticky note' },
   { id: 'text', key: 't', label: 'Text', icon: 'T', edit: true, hint: 'Click to place a text label' },
+  { id: 'connect', key: 'c', label: 'Connector', icon: '⤳', edit: true, hint: 'Click a node, then the node to connect it to' },
 ]
 
 export const TOOL_BY_KEY = new Map(TOOLS.map((t) => [t.key, t]))
