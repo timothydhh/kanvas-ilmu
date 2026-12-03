@@ -25,7 +25,7 @@ export const MapDraftSchema = z.strictObject({
         takeaway: takeaway.optional(),
         group: key.optional(),
         // Lets the outline nest (PRD §8.3 step 2) without a second shape: each parent becomes a `part of` link.
-        parent: key.optional().describe('Key of the node this one is a part of, usually in the same group.'),
+        parent: key.describe('Key of the node this one is a part of, usually in the same group.').optional(),
       }),
     )
     .min(1)
