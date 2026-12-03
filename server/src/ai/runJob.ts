@@ -18,6 +18,7 @@ export interface JobDeps {
   ports: AiPorts
   model: ModelAdapter
   newId?: (prefix: string) => Id
+  /** The clock: batch times, and the time limit on reading a file. */
   now?: () => Date
   /** Ops per `ops` event. */
   chunkSize?: number
@@ -124,7 +125,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
 
     const warnings: string[] = []
     // A Friend starter map comes from chat, not a file, so it has no pages to ground in.
-    const ingested = turn?.material ? { material: turn.material, shown: [] } : await ingest(job, warnings, signal)
+    const ingested = turn?.material ? { material: turn.material, shown: [] } : await ingest(job, warnings, signal, () => now().getTime())
     yield progress('ingest')
 
     signal?.throwIfAborted()
@@ -152,7 +153,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
         draft = imported.draft
         warnings.push(...imported.warnings)
       } else {
-        const { material, shown } = ingested!
+        const { material, shown, timedOut } = ingested!
         // Repairs a draft for this board (C1.3), keeping the outline as the model wrote it for the cache and grounding.
         const use = (output: MapDraft): Usable<{ outline: MapDraft; repaired: RepairedDraft }> => {
           const repaired = repairDraft(output, { snapshot: board.snapshot, targetClusterId })
@@ -172,7 +173,8 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
           const res = await generateWithRetry(model, call, use, charge)
           if (res.retried) warnings.push(RETRIED)
           used = res.value
-          if (cacheKey) await storeOutline(ports.outlineCache, cacheKey, used.outline, logError)
+          // A read the time limit cut short may get further next time, so its outline isn't kept.
+          if (cacheKey && !timedOut) await storeOutline(ports.outlineCache, cacheKey, used.outline, logError)
         }
         // From the outline before repair, which may merge nodes; placement looks the pages up by draft key.
         if (job.file) grounding = groundDraft(used.outline, job.file.id, shown)
@@ -270,7 +272,12 @@ function addUsage(a: ModelUsage, b: ModelUsage): ModelUsage {
 }
 
 /** `shown`: the pages or slides whose text is in the material, for grounding. */
-async function ingest({ request, file }: PreparedJob, warnings: string[], signal: AbortSignal | undefined): Promise<{ material: OutlineMaterial; shown: number[] } | null> {
+async function ingest(
+  { request, file }: PreparedJob,
+  warnings: string[],
+  signal: AbortSignal | undefined,
+  now: () => number,
+): Promise<{ material: OutlineMaterial; shown: number[]; timedOut?: boolean } | null> {
   if (request.kind !== 'generate_map') return null
   const input = request.input
   if (input.kind === 'topic') return { material: { topic: input.topic }, shown: [] }
@@ -279,9 +286,9 @@ async function ingest({ request, file }: PreparedJob, warnings: string[], signal
   if (!file) throw new StreamError('input_unreadable', "Can't read this file.")
   // Small files are read inline for now; long ones are cut to the prompt budget with a warning.
   try {
-    const { material, shown, warning } = await fileMaterial(file, { signal })
+    const { material, shown, warning, timedOut } = await fileMaterial(file, { signal, now })
     if (warning) warnings.push(warning)
-    return { material, shown }
+    return { material, shown, timedOut }
   } catch (err) {
     if (err instanceof ExtractError) throw new StreamError('input_unreadable', err.message)
     throw err

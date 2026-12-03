@@ -28,6 +28,7 @@ export async function extractPdf(file: AiFile, pages: PageCollector, signal?: Ab
     }
     for (let n = 1; n <= doc.numPages; n++) {
       signal?.throwIfAborted()
+      if (!pages.inTime()) break
       let text = ''
       try {
         const page = await doc.getPage(n)
