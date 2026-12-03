@@ -1,0 +1,17 @@
+.cluster.ghost { border-style: dashed; opacity: 0.85; }
+.node.ghost { pointer-events: none; opacity: 0.8; border-style: dashed; border-color: var(--indigo); }
+.node.ghost::before { background: var(--indigo); }
+.ghost-edges { pointer-events: none; }
+.edge.ghost path { stroke: var(--indigo); stroke-dasharray: 6 5; }
+.ghost-accept {
+  margin-left: 8px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--indigo); background: var(--surface);
+  color: var(--text); font: inherit; font-size: 0.6em; font-weight: 600; cursor: pointer;
+}
+.ghost-accept:hover { background: var(--surface-2); }
+.proposal-bar {
+  position: absolute; left: 50%; bottom: 76px; transform: translateX(-50%); z-index: 25;
+  display: flex; align-items: center; gap: 12px; padding: 10px 14px; font-size: 13px;
+}
+.proposal-bar strong { font-size: 14px; }
+.proposal-bar .muted { color: var(--muted); }
+.proposal-bar .error { color: var(--rose); }

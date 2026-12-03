@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useT } from '../i18n/useT'
+import { ThemeToggle } from '../ui/ThemeToggle'
 import { useAuth } from './AuthProvider'
 import './auth.css'
 
@@ -15,6 +16,7 @@ export function LoginScreen() {
 
   return (
     <main className="login">
+      <div className="login-theme"><ThemeToggle compact /></div>
       <div className="login-card">
         <h1>{t('auth.title')}</h1>
         <p className="login-sub">{t('auth.subtitle')}</p>

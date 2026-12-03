@@ -7,7 +7,7 @@ See [docs/work-split/README.md](../../docs/work-split/README.md) for the full sp
 | `types.ts` | C-1 graph model (boards, clusters, nodes, edges) | Track A (timothydhh) | Track B |
 | `ops.ts` | C-1 op format + `applyOps` / `invertOps` / `validateBatch` | Track A (timothydhh) | Track B |
 | `api.ts` | C-2 `KanvasApi`: every backend call the app makes | Track B (Nathanael Joshua) | Track A |
-| `ai.ts` | C-3 AI job requests + NDJSON stream events | Track B (Nathanael Joshua) | Track A |
+| `ai.ts` | C-3 AI job requests + NDJSON stream events | Track C (nicklj22) | Track A, Track B |
 
 `types.ts` and `ops.ts` are starter drafts so the other files compile. Track A owns them from here.
 

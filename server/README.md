@@ -33,7 +33,11 @@ npm run dev            # http://localhost:8787/health
 | `src/boards/` | `submitOps` (validation, idempotency, conflicts), `BoardRepo` (in-memory and Postgres), routes `GET /boards/:id` and `POST /boards/:id/ops` |
 | `src/projects/` | Workspaces, folders, projects (B0.6): `service.ts` (SQL + role checks), `routes.ts` (Zod-validated HTTP) |
 | `src/sharing/` | Members, email + link invites, roles, leave, accept, claim on sign-in (B0.7) |
+<<<<<<< HEAD
 | `src/files/` | Uploads (B1.3): `ObjectStorage` (Supabase Storage / memory), `POST /projects/:id/files`, `GET /files/:id` with 1-hour signed URLs |
+=======
+| `src/queue/` | Background jobs on Postgres (B1.4): `enqueue`, `handle(kind, fn)`, retries with backoff, crash recovery, dedupe keys |
+>>>>>>> origin/main
 | `src/db/` | `Sql` interface + `pg` pool (`DATABASE_URL`); `testDb.ts` runs the migrations on PGlite for tests |
 
 ## Conventions
