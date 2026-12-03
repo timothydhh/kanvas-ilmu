@@ -1,0 +1,66 @@
+import { STATUS_COLOR, STATUS_LABEL } from '../theme'
+import type { Connection } from '../NodeBrief'
+import type { ViewNode } from '../types'
+import './quick-look.css'
+
+/**
+ * The full-size reading view of a node, shown inside an ExpandCard. Read-only:
+ * editing and AI shortcuts stay in the node brief. Connections are links that
+ * jump to the neighbouring node without leaving the reading view.
+ */
+export function QuickLook({ node, boxName, connections, onJump, onOpenBrief }: {
+  node: ViewNode
+  boxName?: string
+  connections: Connection[]
+  onJump: (id: string) => void
+  onOpenBrief: () => void
+}) {
+  const status = node.status
+  return (
+    <article className="quick-look">
+      <header>
+        {boxName && <div className="ql-box">{boxName}</div>}
+        <h2>{node.title}</h2>
+        <div className="ql-meta">
+          {node.type && <span className="chip">{node.type}</span>}
+          <span className="ql-status"><i style={{ background: STATUS_COLOR[status] }} />{STATUS_LABEL[status]}</span>
+        </div>
+      </header>
+      {node.takeaway && <p className="ql-takeaway">{node.takeaway}</p>}
+      {node.content ? (
+        node.content.split(/\n{2,}/).map((para, i) => <p key={i} className="ql-body">{para}</p>)
+      ) : (
+        <p className="ql-empty">No content yet. Open the brief to add some.</p>
+      )}
+      {node.quiz && (
+        <section>
+          <h3>Quick check</h3>
+          <p className="ql-body">{node.quiz.q}</p>
+          <ol className="ql-quiz">
+            {node.quiz.options.map((o) => <li key={o}>{o}</li>)}
+          </ol>
+        </section>
+      )}
+      {connections.length > 0 && (
+        <section>
+          <h3>Connected to</h3>
+          <ul className="ql-conn">
+            {connections.map((c) => (
+              <li key={c.node.id + c.direction}>
+                <button type="button" onClick={() => onJump(c.node.id)}>
+                  <span aria-hidden>{c.direction === 'in' ? '←' : '→'}</span>
+                  <strong>{c.node.title}</strong>
+                  <em>{c.label}</em>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      <footer>
+        <button type="button" className="btn" onClick={onOpenBrief}>Open brief</button>
+        <span className="ql-hint">Space or Esc to close · ← → for the next node</span>
+      </footer>
+    </article>
+  )
+}
