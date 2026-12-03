@@ -250,6 +250,15 @@ describe('review fixes (#12)', () => {
     expect((await db.query(`select created_by from projects where id = $1`, [p])).rows).toEqual([{ created_by: null }])
   })
 
+  it('only the server creates file rows: even an owner cannot insert one (review on #60)', async () => {
+    const ws = await workspaceOf(ALICE)
+    const [{ id: p }] = await as<{ id: string }>(ALICE, `insert into projects (workspace_id, name, type, created_by) values ($1, 'Files', 'study', $2) returning id`, [ws, ALICE])
+    const forged = `insert into files (project_id, name, mime_type, size_bytes, storage_path, created_by) values ($1, 'x.pdf', 'application/pdf', 1, 'other-project/secret.pdf', $2)`
+    expect(await fails(ALICE, forged, [p, ALICE])).toMatch(/permission denied/)
+    await db.query(`insert into files (project_id, name, mime_type, size_bytes, storage_path, created_by) values ($1, 'ok.pdf', 'application/pdf', 1, 'p/ok.pdf', $2)`, [p, ALICE])
+    expect(await as(ALICE, `select name from files where project_id = $1`, [p])).toEqual([{ name: 'ok.pdf' }]) // reading still works
+  })
+
   it('tables added by later migrations start closed to clients', async () => {
     await db.exec(`create table public.later_table (id int); insert into public.later_table values (1);`)
     expect(await fails(ALICE, `select * from later_table`)).toMatch(/permission denied/)
