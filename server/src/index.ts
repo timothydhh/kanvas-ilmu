@@ -1,5 +1,7 @@
 import { serve } from '@hono/node-server'
 import { createApp, defaultStorage } from './app'
+import { registerExtractFileJob } from './aiPorts/extractJob'
+import { createPgAiPorts } from './aiPorts/pgPorts'
 import { loadConfig } from './config'
 import { createPgSql } from './db/sql'
 import { createQueue } from './queue/queue'
@@ -13,7 +15,11 @@ const storage = defaultStorage(config)
 // Thumbnails (B1.7) also need storage, so only their handler depends on it.
 const queue = sql ? createQueue(sql) : null
 if (queue && sql) {
-  if (storage) registerThumbnailJob(queue, { sql, storage })
+  if (storage) {
+    registerThumbnailJob(queue, { sql, storage })
+    // Track C's file extraction (C1.2) stores its chunks through the C-4 chunks port (#94).
+    registerExtractFileJob(queue, createPgAiPorts({ sql, storage, queue, maxFileBytes: config.MAX_FILE_BYTES }))
+  }
   queue.start()
 }
 const app = createApp(config, { sql, storage, queue })
