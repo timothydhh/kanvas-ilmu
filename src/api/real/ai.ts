@@ -15,7 +15,7 @@ export type RealAi = KanvasApi['ai']
 export interface RealAiOptions {
   /** Server origin, e.g. `https://api.example.com`. The AI routes are mounted under `/ai`. */
   baseUrl: string
-  /** Access token for `Authorization: Bearer`, or null when signed out. May reject with an ApiError. */
+  /** Access token for `Authorization: Bearer`, or null when signed out, which fails the call without a request. May reject with an ApiError. */
   getToken: () => string | null | Promise<string | null>
   /** Defaults to the global fetch. */
   fetch?: typeof fetch
@@ -44,6 +44,8 @@ const RETRYABLE = new Set<ApiErrorCode>(['conflict', 'rate_limited', 'offline', 
 // Enough for any ApiError body; a proxy's error page can be far bigger and only its status matters.
 const MAX_ERROR_BODY = 64 * 1024
 const SIGN_IN_AGAIN = "Couldn't confirm you're signed in. Sign in again."
+// What the C-2 client (./client.ts) says when there is no token.
+const SIGN_IN = 'Sign in to continue.'
 
 const ABORTED = Symbol('aborted')
 /** Marks a getToken failure, so it isn't reported as a network problem. */
@@ -137,10 +139,7 @@ export function createRealAi(options: RealAiOptions): RealAi {
   // Called as a plain function: `options.fetch(...)` would bind `this` to `options`, which browsers reject.
   const fetchImpl = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init))
 
-  const headers = (token: string | null): Record<string, string> => ({
-    'Content-Type': 'application/json',
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-  })
+  const headers = (token: string): Record<string, string> => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${token}` })
 
   async function* run(request: AiJobRequest, signal?: AbortSignal): AsyncGenerator<AiStreamEvent> {
     const abort = watchAbort(signal)
@@ -159,6 +158,8 @@ export function createRealAi(options: RealAiOptions): RealAi {
       try {
         const token = await abort.race(tokenFrom(getToken))
         if (token === ABORTED) return cancelled()
+        // Every AI route needs a token, so a request without one could only get a 401.
+        if (token === null) return { type: 'error', code: 'internal', message: SIGN_IN, retryable: false }
         const init: RequestInit = { method: 'POST', headers: { ...headers(token), Accept: 'application/x-ndjson' }, body: JSON.stringify(request), signal }
         response = await abort.race(fetchImpl(`${root}/ai/jobs`, init))
       } catch (err) {
@@ -226,6 +227,7 @@ export function createRealAi(options: RealAiOptions): RealAi {
     let response: Response
     try {
       const token = await tokenFrom(getToken)
+      if (token === null) throw apiError('unauthorized', SIGN_IN)
       response = await fetchImpl(`${root}/ai/jobs/${encodeURIComponent(jobId)}/outcome`, { method: 'POST', headers: headers(token), body: JSON.stringify(outcome) })
     } catch (err) {
       if (isApiError(err)) throw err
