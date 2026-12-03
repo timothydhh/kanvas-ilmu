@@ -1,0 +1,113 @@
+import type { AiJobKind, AiJobRequest } from '../../../src/shared/ai'
+import { HttpError } from '../errors'
+import type { ModelAdapter } from './model'
+import type { AiCaller, KeysPort, Provider } from './ports'
+import { AnthropicAdapter, type Effort } from './providers/anthropic'
+
+export interface ModelRef {
+  provider: Provider
+  model: string
+}
+
+export interface GatewayConfig {
+  default: ModelRef
+  /** Per job kind, e.g. a cheaper model for `expand_node`. */
+  byKind: Partial<Record<AiJobKind, ModelRef>>
+  /** Platform keys. A caller's own key (BYOK) wins over these. */
+  platformKeys: Partial<Record<Provider, string>>
+  effort: Effort
+}
+
+export type AdapterFactory = (options: { model: string; apiKey: string; effort: Effort }) => ModelAdapter
+
+export const PROVIDERS: readonly Provider[] = ['anthropic', 'openai', 'gemini', 'openrouter', 'ollama']
+const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
+const KINDS: readonly AiJobKind[] = ['generate_map', 'expand_node', 'import_markdown', 'chat']
+export const DEFAULT_MODEL: ModelRef = { provider: 'anthropic', model: 'claude-opus-5-5' }
+
+export const DEFAULT_ADAPTERS: Partial<Record<Provider, AdapterFactory>> = {
+  anthropic: (o) => new AnthropicAdapter(o),
+}
+
+/** "anthropic:claude-opus-5-5". Splits on the first colon, since some model ids contain one. */
+export function parseModelRef(value: string): ModelRef {
+  const at = value.indexOf(':')
+  const provider = value.slice(0, at) as Provider
+  const model = value.slice(at + 1).trim()
+  if (at < 1 || !PROVIDERS.includes(provider) || !model) {
+    throw new Error(`"${value}" is not a model; use provider:model, with provider one of ${PROVIDERS.join(', ')}`)
+  }
+  return { provider, model }
+}
+
+/**
+ * Reads AI_MODEL, AI_MODEL_<KIND> (e.g. AI_MODEL_EXPAND_NODE), AI_EFFORT and <PROVIDER>_API_KEY.
+ * Throws on a malformed value, so a typo fails at startup instead of on the first job.
+ */
+export function gatewayConfigFromEnv(env: Record<string, string | undefined>): GatewayConfig {
+  const byKind: GatewayConfig['byKind'] = {}
+  for (const kind of KINDS) {
+    const value = env[`AI_MODEL_${kind.toUpperCase()}`]
+    if (value) byKind[kind] = parseModelRef(value)
+  }
+  const platformKeys: GatewayConfig['platformKeys'] = {}
+  for (const provider of PROVIDERS) {
+    const key = env[`${provider.toUpperCase()}_API_KEY`]
+    if (key) platformKeys[provider] = key
+  }
+  const effort = (env.AI_EFFORT ?? 'medium') as Effort
+  if (!EFFORTS.includes(effort)) throw new Error(`AI_EFFORT must be one of ${EFFORTS.join(', ')}`)
+  return { default: env.AI_MODEL ? parseModelRef(env.AI_MODEL) : DEFAULT_MODEL, byKind, platformKeys, effort }
+}
+
+export interface ModelRouter {
+  /** Resolves before the stream starts, so a missing key is a plain HTTP error. */
+  forJob(caller: AiCaller, request: AiJobRequest): Promise<ModelAdapter>
+}
+
+export function isModelRouter(value: ModelAdapter | ModelRouter): value is ModelRouter {
+  return 'forJob' in value
+}
+
+/** For jobs that call no model (Markdown import). Calling it is a bug. */
+export const NO_MODEL: ModelAdapter = {
+  provider: null,
+  model: 'none',
+  generate() {
+    throw new Error('this job does not use a model')
+  },
+}
+
+export function createModelRouter(deps: {
+  config: GatewayConfig
+  keys: KeysPort
+  adapters?: Partial<Record<Provider, AdapterFactory>>
+}): ModelRouter {
+  const { config, keys } = deps
+  const adapters = deps.adapters ?? DEFAULT_ADAPTERS
+  const configured = [config.default, ...Object.values(config.byKind)]
+  const isConfigured = (ref: ModelRef) => configured.some((c) => c.provider === ref.provider && c.model === ref.model)
+
+  return {
+    async forJob(caller, request) {
+      if (request.kind === 'import_markdown') return NO_MODEL
+      const choice = request.model
+      const ref: ModelRef = choice ?? config.byKind[request.kind] ?? config.default
+      const factory = adapters[ref.provider]
+      if (!factory) throw new HttpError('invalid_input', `${ref.provider} models are not supported yet`)
+
+      const ownKey = await keys.providerKey(caller, ref.provider)
+      // On the platform's key, only the models we chose to pay for.
+      if (choice && !ownKey && !isConfigured(choice)) {
+        throw new HttpError('forbidden', `${choice.provider} ${choice.model} needs your own API key`)
+      }
+      const apiKey = ownKey ?? config.platformKeys[ref.provider]
+      if (!apiKey) {
+        throw choice
+          ? new HttpError('invalid_input', `add your own ${choice.provider} API key to use ${choice.model}`)
+          : new HttpError('internal', 'AI is not configured on this server')
+      }
+      return factory({ model: ref.model, apiKey, effort: config.effort })
+    },
+  }
+}

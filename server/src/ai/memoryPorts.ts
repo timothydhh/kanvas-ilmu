@@ -2,22 +2,25 @@ import { randomUUID } from 'node:crypto'
 import type { AiJobOutcome } from '../../../src/shared/ai'
 import type { BoardSnapshot, Id } from '../../../src/shared/types'
 import { HttpError } from '../errors'
-import type {
-  AiConversation,
-  AiFile,
-  AiJobFinish,
-  AiJobStart,
-  AiJobStatus,
-  AiMessage,
-  AiPorts,
-  AiTask,
-  BoardsPort,
-  ConversationsPort,
-  FilesPort,
-  JobsPort,
-  KeysPort,
-  Provider,
-  QueuePort,
+import {
+  AI_TABLE_LIMITS,
+  type AiConversation,
+  type AiFile,
+  type AiJobFinish,
+  type AiJobStart,
+  type AiJobStatus,
+  type AiMessage,
+  type AiPorts,
+  type AiTask,
+  type BoardsPort,
+  type ConversationsPort,
+  type FilesPort,
+  type JobsPort,
+  type KeysPort,
+  type OutlineCachePort,
+  type OutlineKey,
+  type Provider,
+  type QueuePort,
 } from './ports'
 
 /** Same roles as `project_members.role` in the schema. */
@@ -40,9 +43,9 @@ export interface MemoryTask extends AiTask {
 
 interface MemoryBoard {
   id: Id
+  projectId: Id
   version: number
   snapshot: BoardSnapshot
-  members: Map<Id, MemberRole>
 }
 
 interface MemoryFile extends AiFile {
@@ -57,27 +60,40 @@ interface MemoryConversation extends AiConversation {
 
 const READ_ONLY_ROLES = new Set<MemberRole>(['viewer', 'commenter'])
 
+// The form Postgres prints a uuid in, so an id round-trips unchanged.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+
 /** In-memory C-4 ports for tests and local development. Not for production. */
 export class MemoryAiPorts implements AiPorts {
+  private readonly projectMembers = new Map<Id, Map<Id, MemberRole>>()
   private readonly boardRows = new Map<Id, MemoryBoard>()
   private readonly fileRows = new Map<Id, MemoryFile>()
   private readonly jobRows = new Map<Id, MemoryJob>()
   private readonly taskRows: MemoryTask[] = []
   private readonly keyRows = new Map<string, string>()
   private readonly conversationRows = new Map<Id, MemoryConversation>()
+  private readonly messageIds = new Set<Id>()
+  private readonly outlineRows = new Map<string, Record<string, unknown>>()
 
   constructor(
     private readonly now: () => string = () => new Date().toISOString(),
     private readonly newId: () => Id = randomUUID,
   ) {}
 
-  /** Test/dev helper: a board with its members' roles. */
-  addBoard(id: Id, init: { members: Record<Id, MemberRole>; snapshot?: BoardSnapshot; version?: number }): void {
+  /**
+   * Test/dev helper: a board and its members' roles. Roles belong to the project, as in the schema,
+   * so boards added with the same `projectId` share them. Without one the board gets its own project.
+   */
+  addBoard(id: Id, init: { members: Record<Id, MemberRole>; projectId?: Id; snapshot?: BoardSnapshot; version?: number }): void {
+    const projectId = init.projectId ?? `project-${id}`
+    const members = this.projectMembers.get(projectId) ?? new Map<Id, MemberRole>()
+    for (const [userId, role] of Object.entries(init.members)) members.set(userId, role)
+    this.projectMembers.set(projectId, members)
     this.boardRows.set(id, {
       id,
+      projectId,
       version: init.version ?? 0,
       snapshot: structuredClone(init.snapshot ?? { clusters: [], nodes: [], edges: [] }),
-      members: new Map(Object.entries(init.members)),
     })
   }
 
@@ -121,7 +137,7 @@ export class MemoryAiPorts implements AiPorts {
   readonly boards: BoardsPort = {
     get: async (caller, boardId, options = {}) => {
       const b = this.boardRows.get(boardId)
-      const role = b?.members.get(caller.id)
+      const role = b && this.projectMembers.get(b.projectId)?.get(caller.id)
       if (!b || !role) throw new HttpError('not_found', `board ${boardId} not found`)
       if ((options.access ?? 'edit') === 'edit' && READ_ONLY_ROLES.has(role)) {
         throw new HttpError('forbidden', `a ${role} cannot change board ${boardId}`)
@@ -178,11 +194,20 @@ export class MemoryAiPorts implements AiPorts {
 
   readonly conversations: ConversationsPort = {
     create: async (caller, input) => {
-      await this.boards.get(caller, input.boardId, { access: 'read' })
+      let projectId: Id
+      if (input.boardId !== undefined) {
+        await this.boards.get(caller, input.boardId, { access: 'read' })
+        projectId = this.boardRows.get(input.boardId)!.projectId
+      } else {
+        if (!this.projectMembers.get(input.projectId)?.has(caller.id)) throw new HttpError('not_found', `project ${input.projectId} not found`)
+        projectId = input.projectId
+      }
+      if (input.title !== undefined) checkLength('title', input.title, AI_TABLE_LIMITS.conversationTitle)
       const at = this.now()
       const c: MemoryConversation = {
         id: this.newId(),
-        boardId: input.boardId,
+        projectId,
+        boardId: input.boardId ?? null,
         title: input.title ?? null,
         summary: null,
         createdAt: at,
@@ -196,8 +221,12 @@ export class MemoryAiPorts implements AiPorts {
     get: async (caller, conversationId) => publicConversation(this.ownConversation(caller.id, conversationId)),
     appendMessage: async (caller, conversationId, message) => {
       const c = this.ownConversation(caller.id, conversationId)
+      checkLength('text', message.text, AI_TABLE_LIMITS.messageText)
+      if (message.id !== undefined && !UUID.test(message.id)) throw new HttpError('invalid_input', `message id ${message.id} is not a lowercase UUID`)
+      const id = message.id ?? this.newId()
+      if (this.messageIds.has(id)) throw new HttpError('conflict', `message ${id} already exists`)
       const m: AiMessage = {
-        id: this.newId(),
+        id,
         conversationId,
         role: message.role,
         text: message.text,
@@ -205,6 +234,7 @@ export class MemoryAiPorts implements AiPorts {
         batchId: message.batchId ?? null,
         createdAt: this.now(),
       }
+      this.messageIds.add(id)
       c.messages.push(m)
       c.updatedAt = m.createdAt
       return structuredClone(m)
@@ -215,8 +245,24 @@ export class MemoryAiPorts implements AiPorts {
     },
     setSummary: async (caller, conversationId, summary) => {
       const c = this.ownConversation(caller.id, conversationId)
+      checkLength('summary', summary, AI_TABLE_LIMITS.conversationSummary)
       c.summary = summary
       c.updatedAt = this.now()
+    },
+  }
+
+  readonly outlineCache: OutlineCachePort = {
+    get: async (key) => {
+      const outline = this.outlineRows.get(outlineKey(key))
+      return outline ? structuredClone(outline) : null
+    },
+    put: async (key, outline) => {
+      const n = charLength(key.fileHash)
+      if (n < AI_TABLE_LIMITS.fileHashMin || n > AI_TABLE_LIMITS.fileHashMax) {
+        throw new HttpError('invalid_input', `file hash must be ${AI_TABLE_LIMITS.fileHashMin} to ${AI_TABLE_LIMITS.fileHashMax} characters`)
+      }
+      const k = outlineKey(key)
+      if (!this.outlineRows.has(k)) this.outlineRows.set(k, structuredClone(outline))
     },
   }
 
@@ -230,4 +276,17 @@ export class MemoryAiPorts implements AiPorts {
 function publicConversation(c: MemoryConversation): AiConversation {
   const { userId: _userId, messages: _messages, ...rest } = c
   return { ...rest }
+}
+
+function outlineKey(key: OutlineKey): string {
+  return JSON.stringify([key.fileHash, key.promptVersion, key.model])
+}
+
+/** Characters as Postgres `length()` counts them: code points, not UTF-16 units. */
+function charLength(s: string): number {
+  return [...s].length
+}
+
+function checkLength(field: string, value: string, max: number): void {
+  if (charLength(value) > max) throw new HttpError('invalid_input', `${field} is longer than ${max} characters`)
 }

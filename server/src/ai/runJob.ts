@@ -3,7 +3,7 @@ import type { AiErrorCode, AiJobRequest, AiStage, AiStreamEvent } from '../../..
 import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../../../src/shared/ops'
 import type { GraphNode, Id } from '../../../src/shared/types'
 import { HttpError } from '../errors'
-import { cleanDraft, ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft } from './draft'
+import { cleanDraft, ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type PlaceableDraft } from './draft'
 import { ModelError, type ModelAdapter, type ModelUsage } from './model'
 import type { AiBoard, AiCaller, AiFile, AiJobFinish, AiPorts } from './ports'
 import { EXPAND_SYSTEM, expandMessages, OUTLINE_SYSTEM, outlineMessages, type OutlineMaterial } from './prompts'
@@ -110,20 +110,23 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
       yield progress('connect')
       ops = placeExpandDraft(res.output, node, request.mode, newId)
     } else {
-      let draft
+      let draft: PlaceableDraft
       if (request.kind === 'import_markdown') {
-        draft = markdownToDraft(request.markdown)
-        if (!draft.nodes.length) throw new StreamError('input_unreadable', 'No headings or bullet points to import.')
+        const imported = markdownToDraft(request.markdown)
+        if (!imported.draft.nodes.length) throw new StreamError('input_unreadable', 'No bullet points to import. Headings become boxes and the bullets under them become nodes.')
+        // No cleanDraft: two bullets with the same title under different headings are both the user's.
+        draft = imported.draft
+        warnings.push(...imported.warnings)
       } else {
         const res = await model.generate({ task: 'outline', system: OUTLINE_SYSTEM, messages: outlineMessages(material!), schema: MapDraftSchema, signal })
         usage = res.usage
-        draft = res.output
+        const cleaned = cleanDraft(res.output)
+        warnings.push(...cleaned.warnings)
+        draft = cleaned.draft
       }
       yield progress('outline')
-      const cleaned = cleanDraft(draft)
-      warnings.push(...cleaned.warnings)
       yield progress('connect')
-      ops = placeMapDraft(cleaned.draft, {
+      ops = await placeMapDraft(draft, {
         snapshot: board.snapshot,
         newId,
         anchor: request.kind === 'generate_map' ? request.anchor : undefined,
