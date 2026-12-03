@@ -1,5 +1,5 @@
 import { MAX_QUESTIONS, PROMPT_FIELDS } from './friend/prompt'
-import type { ModelAdapter, ModelMessage, ModelResult, StructuredRequest } from './model'
+import type { ModelAdapter, ModelMessage, ModelResult, ModelUsage, StreamEnd, StructuredRequest } from './model'
 import { ModelError } from './model'
 
 /** Returns the raw output for one call. Throw a ModelError to simulate a provider failure. */
@@ -10,6 +10,10 @@ export interface FakeModelOptions {
   /** Wait this long on every call, so tests can abort mid-call. */
   delayMs?: number
   model?: string
+  /** `streamJson` sends the output's JSON in pieces of this many characters. Default 64. */
+  chunkChars?: number
+  /** And waits this long before each piece, so tests can see work done before the output ends. */
+  chunkDelayMs?: number
 }
 
 /** A model that needs no network and no key: scripted outputs, checked against the request's schema like a real one. */
@@ -30,18 +34,41 @@ export class FakeModelAdapter implements ModelAdapter {
     signal?.throwIfAborted()
 
     const raw = (this.options.script ?? defaultScript)({ task, system, messages })
-    const chars = system.length + messages.reduce((sum, m) => sum + m.content.length, 0)
-    // Roughly 4 characters per token, so cost and eval numbers move when inputs grow.
-    const usage = { model: this.model, tokensIn: Math.ceil(chars / 4), tokensOut: Math.ceil((JSON.stringify(raw) ?? '').length / 4), costUsd: 0 }
+    const usage = this.usageOf(request, raw)
     const parsed = schema.safeParse(raw)
     if (!parsed.success) throw new ModelError('invalid_output', `fake output for ${task} does not match the schema`, false, usage)
     return { output: parsed.data, usage }
+  }
+
+  /** Like a real stream, the pieces are not checked against the schema: the caller checks each one. */
+  async *streamJson(request: StructuredRequest<unknown>): AsyncGenerator<string, StreamEnd, void> {
+    const { task, system, messages, signal } = request
+    this.calls.push({ task, messages: structuredClone(messages) })
+    if (this.options.delayMs) await sleep(this.options.delayMs, signal)
+    signal?.throwIfAborted()
+
+    const raw = (this.options.script ?? defaultScript)({ task, system, messages })
+    const text = JSON.stringify(raw) ?? ''
+    const size = this.options.chunkChars ?? 64
+    for (let at = 0; at < text.length; at += size) {
+      if (this.options.chunkDelayMs) await sleep(this.options.chunkDelayMs, signal)
+      signal?.throwIfAborted()
+      yield text.slice(at, at + size)
+    }
+    return { usage: this.usageOf(request, raw), complete: true }
+  }
+
+  // Roughly 4 characters per token, so cost and eval numbers move when inputs grow.
+  private usageOf({ system, messages }: StructuredRequest<unknown>, raw: unknown): ModelUsage {
+    const chars = system.length + messages.reduce((sum, m) => sum + m.content.length, 0)
+    return { model: this.model, tokensIn: Math.ceil(chars / 4), tokensOut: Math.ceil((JSON.stringify(raw) ?? '').length / 4), costUsd: 0 }
   }
 }
 
 /**
  * Deterministic answers for the tasks the skeleton runs:
  * 'outline' gives one box of five linked concepts named after the material,
+ * 'outline_boxes' gives the same five as a streamed map (C1.5) in two boxes, with links across them,
  * 'expand' gives two nodes for `deeper` and one otherwise, named after the highlighted passage when there is one,
  * else after the node,
  * 'friend' follows Study Friend flow A: one question for a new goal, then a starter map (see `fakeFriendTurn`).
@@ -62,6 +89,29 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
         { from: 'k2', to: 'k3', label: 'prerequisite of' },
         { from: 'k4', to: 'k3', label: 'contrasts with' },
         { from: 'k2', to: 'k5', label: 'used in' },
+      ],
+    }
+  }
+
+  if (task === 'outline_boxes') {
+    const subject = (field('Topic') ?? first.replace(/^Material:\s*/, '').split('\n').find((l) => l.trim()) ?? 'Your material').slice(0, 60)
+    const node = (i: number, t: string, links: { to: string; label: string }[] = []) => ({ key: `k${i}`, title: `${t}: ${subject}`, takeaway: `${t} for ${subject}.`, ...(links.length ? { links } : {}) })
+    return {
+      boxes: [
+        {
+          key: 'b1',
+          name: `${subject}: basics`,
+          nodes: [
+            node(1, 'Overview', [{ to: 'k2', label: 'prerequisite of' }]),
+            // k5 is in the next box, so this link waits for it.
+            node(2, 'Key ideas', [
+              { to: 'k3', label: 'prerequisite of' },
+              { to: 'k5', label: 'used in' },
+            ]),
+            node(3, 'Worked example'),
+          ],
+        },
+        { key: 'b2', name: `${subject}: practice`, nodes: [node(4, 'Common pitfalls', [{ to: 'k3', label: 'contrasts with' }]), node(5, 'Practice questions')] },
       ],
     }
   }
