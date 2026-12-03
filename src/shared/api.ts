@@ -80,6 +80,12 @@ export interface Folder {
 
 export type ProjectType = 'study' | 'project'
 
+/**
+ * A calendar day, `YYYY-MM-DD` (e.g. "2026-12-10"). No time, no timezone: the same day
+ * for every viewer. Send an `<input type="date">` value as-is; never go through `Date`.
+ */
+export type CalendarDate = string
+
 export interface MemberPreview {
   userId: Id
   name: string
@@ -93,9 +99,9 @@ export interface Project {
   name: string
   type: ProjectType
   /** Study projects. */
-  examDate?: IsoDate
+  examDate?: CalendarDate
   /** Work projects. */
-  deadline?: IsoDate
+  deadline?: CalendarDate
   pinned: boolean
   /** 0–1. Coverage for study projects, task completion for work projects. */
   progress: number
@@ -172,11 +178,15 @@ export interface CreateProjectInput {
   folderId: Id | null
   name: string
   type: ProjectType
-  examDate?: IsoDate
-  deadline?: IsoDate
+  examDate?: CalendarDate
+  deadline?: CalendarDate
 }
 
-export type UpdateProjectInput = Partial<Pick<Project, 'name' | 'folderId' | 'examDate' | 'deadline' | 'pinned'>>
+/** Omitted keys stay as they are. `examDate: null` / `deadline: null` clear the date. */
+export type UpdateProjectInput = Partial<Pick<Project, 'name' | 'folderId' | 'pinned'>> & {
+  examDate?: CalendarDate | null
+  deadline?: CalendarDate | null
+}
 
 export interface CreateFolderInput {
   workspaceId: Id
@@ -203,6 +213,7 @@ export interface KanvasApi {
     /** Redirects to Google; the session arrives via onSessionChange. */
     signInWithGoogle(): Promise<void>
     signOut(): Promise<void>
+    /** Fires on later changes only, not once on subscribe: call getSession() for the first value. */
     onSessionChange(cb: (session: Session | null) => void): Unsubscribe
   }
 
@@ -215,9 +226,11 @@ export interface KanvasApi {
     create(input: CreateFolderInput): Promise<Folder>
     /** Rename, move (parentId) or reorder (order). */
     update(id: Id, patch: UpdateFolderInput): Promise<Folder>
+    /** Also archives its sub-folders and their projects (those not already archived). */
     archive(id: Id): Promise<void>
-    /** Restorable for 30 days. */
+    /** Restorable for 30 days. Also trashes its sub-folders and their projects (those not already trashed). */
     trash(id: Id): Promise<void>
+    /** Undoes exactly the archive/trash of this folder: items archived or trashed separately stay that way. */
     restore(id: Id): Promise<void>
   }
 
