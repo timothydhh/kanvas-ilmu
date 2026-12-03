@@ -30,6 +30,12 @@ const ConfigSchema = z.object({
     .string()
     .refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes, base64-encoded')
     .optional(),
+  /**
+   * Free AI allowance per user per calendar month (UTC), on the platform's key. Unset = no limit.
+   * The numbers are a product decision (PRD §14 Q2). Users with their own key skip it.
+   */
+  AI_QUOTA_MONTHLY_JOBS: z.coerce.number().int().nonnegative().optional(),
+  AI_QUOTA_MONTHLY_COST_USD: z.coerce.number().nonnegative().optional(),
   /** Private Storage bucket for uploads. */
   STORAGE_BUCKET: z.string().min(3).default('files'),
   /** Reported by /health. Set by the deploy pipeline. */

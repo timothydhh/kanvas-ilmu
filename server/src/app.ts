@@ -13,6 +13,13 @@ import { memoryStorage, supabaseStorage, type ObjectStorage } from './files/stor
 import type { Config } from './config'
 import { createPgSql, type Sql } from './db/sql'
 import { HttpError, toHttpError } from './errors'
+import type { ModelAdapter } from './ai/model'
+import { createModelRouter, gatewayConfigFromEnv, type ModelRouter } from './ai/gateway'
+import { createAiRoutes } from './ai/routes'
+import { createPgAiPorts } from './aiPorts/pgPorts'
+import { parseSecret } from './keys/crypto'
+import { createQueue } from './queue/queue'
+import { quotaMiddleware } from './quota/quota'
 
 export type AppEnv = { Variables: { requestId: string; user: AuthUser } }
 
@@ -23,6 +30,10 @@ export interface AppDeps {
   sql?: Sql | null
   /** File storage. Defaults to Supabase Storage when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; in-memory in development; null otherwise. */
   storage?: ObjectStorage | null
+  /** The model (or router) AI jobs use. Defaults to the gateway router from env (AI_MODEL, ANTHROPIC_API_KEY, …). */
+  aiModel?: ModelAdapter | ModelRouter
+  /** For quota tests. */
+  now?: () => Date
 }
 
 function defaultVerifier(config: Config): VerifyToken | null {
@@ -84,6 +95,24 @@ export function createApp(config: Config, deps: AppDeps = {}) {
   registerProjectRoutes(app, auth, sql)
   registerSharingRoutes(app, auth, sql, config.APP_ORIGIN)
   registerFileRoutes(app, auth, sql, storage, config.MAX_FILE_BYTES)
+
+  // AI (B1.6): Track C's routes behind auth and the quota hook, on the real C-4 ports (B0.10).
+  if (sql && storage) {
+    const ports = createPgAiPorts({
+      sql,
+      storage,
+      queue: createQueue(sql),
+      maxFileBytes: config.MAX_FILE_BYTES,
+      keySecret: config.PROVIDER_KEY_SECRET ? parseSecret(config.PROVIDER_KEY_SECRET) : undefined,
+    })
+    const model = deps.aiModel ?? createModelRouter({ config: gatewayConfigFromEnv(process.env), keys: ports.keys })
+    app.use('/ai/*', auth, quotaMiddleware(sql, { monthlyJobs: config.AI_QUOTA_MONTHLY_JOBS, monthlyCostUsd: config.AI_QUOTA_MONTHLY_COST_USD }, deps.now))
+    app.route('/ai', createAiRoutes(ports, { model }))
+  } else {
+    app.all('/ai/*', auth, () => {
+      throw new HttpError('offline', 'AI is not configured on this server', undefined, 503)
+    })
+  }
 
   app.notFound((c) => c.json(new HttpError('not_found', `no route for ${c.req.method} ${c.req.path}`).toBody(), 404))
 
