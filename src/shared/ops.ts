@@ -33,11 +33,14 @@ type OptionalNodeKey = 'type' | 'takeaway' | 'content' | 'sources' | 'fields'
 /**
  * What `update_node` may change. `id` is fixed and position goes through
  * `move_nodes`. `clusterId: null` makes the node loose; for the optional keys
- * `null` removes the field.
+ * `null` removes the field. `fields` merges one level deep (see patchNode).
  */
+/** A `fields` patch: each key sets a value, or removes it with `null`. */
+export type FieldsPatch = { [K in keyof NodeFields]?: NodeFields[K] | null }
+
 export type NodePatch = Partial<Pick<GraphNode, 'clusterId' | 'kind' | 'title'>> & {
-  [K in OptionalNodeKey]?: GraphNode[K] | null
-}
+  [K in Exclude<OptionalNodeKey, 'fields'>]?: GraphNode[K] | null
+} & { fields?: FieldsPatch | null }
 export type ClusterPatch = Partial<Omit<Cluster, 'id'>>
 
 export type Op =
@@ -222,7 +225,7 @@ class WorkingBoard {
       case 'update_node': {
         const n = this.nodes.get(o.id)
         if (!n) throw new OpError('missing_node', `node ${o.id} not found`, i)
-        this.nodes.set(o.id, patchObject(n, o.patch))
+        this.nodes.set(o.id, patchNode(n, o.patch))
         return
       }
       case 'move_nodes':
@@ -284,11 +287,44 @@ const NULL_IS_VALUE = new Set(['clusterId'])
 function patchObject<T extends { id: Id }>(obj: T, patch: object): T {
   const out: Record<string, unknown> = { ...obj }
   for (const [k, v] of Object.entries(patch)) {
-    if (k === 'id') continue
+    if (k === 'id' || k === '__proto__') continue
     if (v === undefined || (v === null && !NULL_IS_VALUE.has(k))) delete out[k]
     else out[k] = v
   }
   return out as T
+}
+
+/**
+ * Node patches merge `fields` one level deep: `{ fields: { dueDate } }` sets
+ * only dueDate, a `null` inside removes that key, and `fields: null` removes
+ * all of them. An empty result removes `fields`.
+ */
+function patchNode(n: GraphNode, patch: NodePatch): GraphNode {
+  const f = patch.fields
+  if (f === undefined || f === null) return patchObject(n, patch)
+  const merged: Record<string, unknown> = { ...(n.fields ?? {}) }
+  for (const [k, v] of Object.entries(f)) {
+    // Allow-list: a key like "__proto__" must never reach the assignment below
+    // (JSON.parse keeps it as an own key, and assigning it sets the prototype).
+    if (!FIELD_KEYS.has(k)) continue
+    if (v === null || v === undefined) delete merged[k]
+    else merged[k] = v
+  }
+  return patchObject(n, { ...patch, fields: Object.keys(merged).length ? merged : null })
+}
+
+/** Inverse patch for an update_node: like snapshotKeys, but `fields` only restores the sub-keys the patch touched. */
+function inverseNodePatch(n: GraphNode, patch: NodePatch): NodePatch {
+  const inv = snapshotKeys(n, Object.keys(patch)) as NodePatch
+  const f = patch.fields
+  if (f !== undefined && f !== null) {
+    if (n.fields === undefined) inv.fields = null
+    else {
+      const old = n.fields as Record<string, unknown>
+      inv.fields = Object.fromEntries(Object.keys(f).map((k) => [k, old[k] === undefined ? null : old[k]])) as FieldsPatch
+    }
+  }
+  return inv
 }
 
 /** Current values of `keys`, with `null` for absent keys so applying it removes them. */
@@ -358,7 +394,7 @@ export function invertOps(before: BoardSnapshot, ops: readonly Op[]): Op[] {
       case 'update_node': {
         const n = b.nodes.get(o.id)
         if (!n) throw new OpError('missing_node', `node ${o.id} not found`, i)
-        steps.push([{ op: 'update_node', id: o.id, patch: snapshotKeys(n, Object.keys(o.patch)) as NodePatch }])
+        steps.push([{ op: 'update_node', id: o.id, patch: inverseNodePatch(n, o.patch) }])
         break
       }
       case 'move_nodes': {
@@ -481,7 +517,28 @@ const isText = (v: unknown, max: number): v is string => isStr(v, max) && v.trim
 const isId = (v: unknown): v is Id => isText(v, LIMITS.maxIdLength)
 const oneOf = (v: unknown, list: readonly string[]) => typeof v === 'string' && list.includes(v)
 const isList = (v: unknown, every: (x: unknown) => boolean) => Array.isArray(v) && v.length <= LIMITS.maxListLength && v.every(every)
-const isIsoDate = (v: unknown) => isStr(v, 40) && !Number.isNaN(Date.parse(v))
+/** Real calendar date with zero-padded parts. */
+function validYmd(y: number, m: number, d: number) {
+  if (m < 1 || m > 12 || d < 1) return false
+  const days = [31, (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0 ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+  return d <= days[m - 1]
+}
+const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+const DATETIME_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,9})?)?(?:Z|[+-](\d{2}):(\d{2}))$/
+/** Strict ISO-8601 timestamp with `Z` or an offset, e.g. 2026-12-02T10:00:00Z. Doesn't rely on Date.parse (differs between engines). */
+const isIsoDateTime = (v: unknown) => {
+  if (typeof v !== 'string') return false
+  const m = DATETIME_RE.exec(v)
+  if (!m) return false
+  const [y, mo, d, h, mi, sec, oh, om] = m.slice(1).map((x) => (x === undefined ? 0 : Number(x)))
+  return validYmd(y, mo, d) && h <= 23 && mi <= 59 && sec <= 59 && oh <= 23 && om <= 59
+}
+/** `YYYY-MM-DD` or a full ISO timestamp (task start/due dates). */
+const isIsoDate = (v: unknown) => {
+  if (typeof v !== 'string') return false
+  const m = DATE_RE.exec(v)
+  return m ? validYmd(Number(m[1]), Number(m[2]), Number(m[3])) : isIsoDateTime(v)
+}
 const { world } = LIMITS
 const inWorld = (x: number, y: number) => x >= world.minX && x <= world.maxX && y >= world.minY && y <= world.maxY
 const unknownKey = (o: Rec, allowed: Set<string>) => Object.keys(o).find((k) => !allowed.has(k))
@@ -513,8 +570,8 @@ function fieldsProblem(f: unknown): Problem {
   if (f.assignees !== undefined && !isList(f.assignees, isId)) return bad('fields.assignees must be a list of user ids')
   if (f.taskStatus !== undefined && !oneOf(f.taskStatus, TASK_STATUSES)) return bad(`fields.taskStatus must be one of ${TASK_STATUSES.join(', ')}`)
   if (f.priority !== undefined && !oneOf(f.priority, PRIORITIES)) return bad(`fields.priority must be one of ${PRIORITIES.join(', ')}`)
-  if (f.startDate !== undefined && !isIsoDate(f.startDate)) return bad('fields.startDate must be an ISO date')
-  if (f.dueDate !== undefined && !isIsoDate(f.dueDate)) return bad('fields.dueDate must be an ISO date')
+  if (f.startDate !== undefined && !isIsoDate(f.startDate)) return bad('fields.startDate must be YYYY-MM-DD or an ISO timestamp')
+  if (f.dueDate !== undefined && !isIsoDate(f.dueDate)) return bad('fields.dueDate must be YYYY-MM-DD or an ISO timestamp')
   if (f.checklist !== undefined && !isList(f.checklist, (c) => isObj(c) && isId(c.id) && isStr(c.text, 1000) && typeof c.done === 'boolean')) {
     return bad('fields.checklist items need id, text, and done')
   }
@@ -591,8 +648,19 @@ function opShapeProblem(o: unknown): Problem {
       }
       return null // field rules run on the resulting node
     }
-    case 'update_node':
-      return isId(o.id) ? patchProblem(o.patch, NODE_PATCH_KEYS, NODE_OPTIONAL) : bad('update_node needs an id')
+    case 'update_node': {
+      if (!isId(o.id)) return bad('update_node needs an id')
+      const p = patchProblem(o.patch, NODE_PATCH_KEYS, NODE_OPTIONAL)
+      if (p) return p
+      // Unknown keys inside a fields patch are rejected before anything is applied, like add_node does.
+      const f = (o.patch as Rec).fields
+      if (f !== undefined && f !== null) {
+        if (!isObj(f)) return bad('fields must be an object, or null to remove it')
+        const extra = unknownKey(f, FIELD_KEYS)
+        if (extra) return bad(`unknown field fields.${extra}`)
+      }
+      return null
+    }
     case 'move_nodes': {
       if (!Array.isArray(o.moves) || o.moves.length === 0) return bad('move_nodes needs at least one move')
       if (o.moves.length > LIMITS.maxNodesPerBoard) return { code: 'limit_exceeded', message: 'too many moves' }
@@ -635,7 +703,7 @@ function batchHeaderProblems(batch: Rec): BatchError[] {
   }
   if (!oneOf(batch.state, ['proposed', 'applied', 'rejected'])) push('invalid_value', 'state must be proposed, applied, or rejected')
   if (!Number.isInteger(batch.baseVersion) || (batch.baseVersion as number) < 0) push('invalid_value', 'baseVersion must be a non-negative integer')
-  if (!isIsoDate(batch.createdAt)) push('invalid_value', 'createdAt must be an ISO date')
+  if (!isIsoDateTime(batch.createdAt)) push('invalid_value', 'createdAt must be an ISO timestamp with Z or an offset')
   return errs
 }
 

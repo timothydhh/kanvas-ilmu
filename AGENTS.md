@@ -61,6 +61,8 @@ Settled decisions (don't relitigate without a new decision record):
 - Every board change is an `OpBatch`. Components never mutate graph state directly.
 - `validateBatch` never throws and is safe on untrusted input. Client and server use the same one.
 - In patches, `null` removes an optional field (`undefined` disappears in JSON). `clusterId: null` = loose node.
+- `fields` patches merge one level deep: `{ fields: { dueDate } }` changes only `dueDate`; `null` inside removes a key; `fields: null` removes all.
+- Task dates are `YYYY-MM-DD` or a full ISO timestamp; `createdAt` must be a full ISO timestamp with `Z` or an offset. Checked with regexes, not `Date.parse`.
 - Node position only changes through `move_nodes`.
 - Unknown keys are rejected.
 - Mastery status is private per user and is **not** on the shared `GraphNode`.
