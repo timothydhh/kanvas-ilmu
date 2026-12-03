@@ -7,7 +7,7 @@ import NodeBrief, { type Connection, type SpawnKind } from './NodeBrief'
 import ZoomControls from './ZoomControls'
 import { buildSubItems, demoComments, demoProgress, demoTeamProgress, WORLD } from './data'
 import { demoBoard } from './shared/fixtures/demoBoard'
-import type { Op, OpBatch } from './shared/ops'
+import { LIMITS, type Op, type OpBatch } from './shared/ops'
 import type { EdgeLabel, MasteryStatus as SharedMastery } from './shared/types'
 import { loadBoardStore, type BoardApi, type BoardStore } from './store/boardStore'
 import { createProgressStore, type ProgressStore } from './store/progressStore'
@@ -508,8 +508,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
 
   /** Ask the AI to expand a node (A1.9). The answer comes back as a proposal, reviewed on the canvas. */
   const expandNode = useCallback(
-    async (nodeId: string, kind: SpawnKind) => {
-      if (!ai) return spawnChild(nodeId, kind)
+    async (nodeId: string, kind: SpawnKind, selection?: string) => {
+      if (!ai) return spawnChild(nodeId, kind, selection)
       if (expandCtrl.current) return // one job at a time (the shortcut buttons are disabled meanwhile)
       const mode = { explain: 'deeper', example: 'example', analogy: 'analogy' }[kind] as 'deeper' | 'example' | 'analogy'
       const ctrl = new AbortController()
@@ -524,7 +524,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         let jobId: string | undefined
         let batch: OpBatch | null = null
         let failure: string | undefined
-        for await (const ev of ai.run({ kind: 'expand_node', boardId: store.boardId, baseVersion: store.getVersion(), nodeId, mode }, ctrl.signal)) {
+        for await (const ev of ai.run({ kind: 'expand_node', boardId: store.boardId, baseVersion: store.getVersion(), nodeId, mode, ...(selection?.trim() ? { selection: selection.trim().slice(0, LIMITS.maxContentLength) } : {}) }, ctrl.signal)) {
           if (ev.type === 'job') jobId = ev.jobId
           else if (ev.type === 'done') batch = ev.batch
           else if (ev.type === 'error') failure = ev.message
@@ -1182,7 +1182,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             onClose={() => setBriefNodeId(null)}
             onSetStatus={(s) => setNodeStatus(briefNode.id, s)}
             busy={expanding}
-            onSpawn={(kind, snippet) => (snippet ? spawnChild(briefNode.id, kind, snippet) : void expandNode(briefNode.id, kind))}
+            onSpawn={(kind, snippet) => void expandNode(briefNode.id, kind, snippet)}
             onAddComment={(text) =>
               setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { author: 'You', text }] }))
             }
