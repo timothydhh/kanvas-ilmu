@@ -19,3 +19,9 @@ export function expandMessages(node: GraphNode, mode: ExpandMode): ModelMessage[
   if (node.takeaway) lines.push(`Takeaway: ${node.takeaway}`)
   return [{ role: 'user', content: lines.join('\n') }]
 }
+
+/** The follow-up turn for the one retry (PRD §8.3 step 4): what was wrong with the last answer. */
+export function retryMessage(problems: string[]): ModelMessage {
+  const lines = ['Your last answer could not be used:', ...problems.map((p) => `- ${p}`), 'Answer again in the same format, without these problems.']
+  return { role: 'user', content: lines.join('\n') }
+}
