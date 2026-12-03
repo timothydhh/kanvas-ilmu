@@ -3,13 +3,18 @@ import type { AppEnv } from '../app'
 import type { requireUser } from '../auth'
 import type { Sql } from '../db/sql'
 import { HttpError } from '../errors'
+import { createBoard, listBoards, renameBoard, setProgress } from './manage'
 import { loadBoard, PostgresBoardRepo, requireBoardRole } from './pgRepo'
 import { submitOps } from './submitOps'
 
 /**
- * Board routes (Track B, B1.2):
- *   GET  /boards/:id      → C-2 `BoardWithContent` (viewer and up)
- *   POST /boards/:id/ops  → C-2 `SubmitOpsResult` (editor and up; body is an `OpBatch`)
+ * Board routes (Track B, B1.2 and the rest of C-2 `boards` for B1.1):
+ *   GET   /projects/:id/boards           → C-2 `Board[]` (viewer and up)
+ *   POST  /projects/:id/boards  {name}   → C-2 `Board` (editor and up)
+ *   GET   /boards/:id                    → C-2 `BoardWithContent` (viewer and up)
+ *   PATCH /boards/:id           {name}   → C-2 `Board` (editor and up)
+ *   POST  /boards/:id/ops                → C-2 `SubmitOpsResult` (editor and up; body is an `OpBatch`)
+ *   PUT   /boards/:id/progress/:nodeId {status}  private mastery (viewer and up), 204
  * Without a database configured, both answer 503 so a misconfigured deploy is obvious.
  */
 export function registerBoardRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof requireUser>, sql: Sql | null) {
@@ -32,5 +37,14 @@ export function registerBoardRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof r
     const body = await c.req.json()
     const result = await submitOps({ repo: new PostgresBoardRepo(db(), user.id), userId: user.id }, id, body)
     return c.json(result)
+  })
+
+  const body = async (c: { req: { json(): Promise<unknown> } }) => ((await c.req.json()) ?? {}) as Record<string, unknown>
+  app.get('/projects/:id/boards', auth, async (c) => c.json(await listBoards(db(), c.get('user').id, c.req.param('id'))))
+  app.post('/projects/:id/boards', auth, async (c) => c.json(await createBoard(db(), c.get('user').id, c.req.param('id'), (await body(c)).name), 201))
+  app.patch('/boards/:id', auth, async (c) => c.json(await renameBoard(db(), c.get('user').id, c.req.param('id'), (await body(c)).name)))
+  app.put('/boards/:id/progress/:nodeId', auth, async (c) => {
+    await setProgress(db(), c.get('user').id, c.req.param('id'), c.req.param('nodeId'), (await body(c)).status)
+    return c.body(null, 204)
   })
 }
