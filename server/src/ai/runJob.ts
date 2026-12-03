@@ -4,12 +4,14 @@ import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../../../s
 import type { GraphNode, Id } from '../../../src/shared/types'
 import { HttpError } from '../errors'
 import { dropKnownTitles } from './context'
-import { ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft, type PlaceableDraft } from './draft'
+import { ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft, type MapDraft, type PlaceableDraft } from './draft'
 import { focusOnProposal, friendTurn, openConversation, usageEvent } from './friend/engine'
 import { ModelError, type ModelAdapter, type ModelUsage, type StructuredRequest } from './model'
 import type { AiBoard, AiCaller, AiConversation, AiFile, AiJobFinish, AiPorts } from './ports'
-import { EXPAND_SYSTEM, expandMessages, OUTLINE_SYSTEM, outlineMessages, retryNote, type OutlineMaterial } from './prompts'
+import { EXPAND_SYSTEM, expandMessages, outlineMessages, outlineSystem, retryNote, type OutlineMaterial } from './prompts'
 import { ExtractError, fileMaterial } from './extract/material'
+import { groundDraft, type Grounding } from './ground'
+import { fileHashOf, outlineCacheKey, readCachedOutline, storeOutline } from './outline'
 import { repairDraft, type RepairedDraft } from './validate'
 
 export interface JobDeps {
@@ -94,12 +96,14 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     })
   }
 
+  // Hashed once: it keys the outline cache and goes on the job record.
+  const fileHash = job.file ? fileHashOf(job.file.bytes) : undefined
   // Created here rather than in prepareJob, so a request refused before the stream leaves no empty conversation.
   const conversation = request.kind === 'chat' ? await openConversation(caller, request, job.conversation, ports) : undefined
   const { id: jobId } = await ports.jobs.start(caller, {
     kind: request.kind,
     boardId: board.id,
-    inputRef: conversation ? { conversationId: conversation.id } : inputRefOf(request),
+    inputRef: conversation ? { conversationId: conversation.id } : inputRefOf(request, fileHash),
     ...(usesModel ? { model: model.model, ...(model.provider ? { provider: model.provider } : {}) } : {}),
   })
   const batchId = newId('batch')
@@ -119,7 +123,8 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     }
 
     const warnings: string[] = []
-    const material = turn ? turn.material : await ingest(job, warnings, signal)
+    // A Friend starter map comes from chat, not a file, so it has no pages to ground in.
+    const ingested = turn?.material ? { material: turn.material, shown: [] } : await ingest(job, warnings, signal)
     yield progress('ingest')
 
     signal?.throwIfAborted()
@@ -137,6 +142,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
       ops = placeExpandDraft(res.value, node, request.mode, newId, { snapshot: board.snapshot, warnings })
     } else {
       let draft: PlaceableDraft
+      let grounding: Grounding | undefined
       let existing: Map<string, Id> | undefined
       const targetClusterId = request.kind === 'generate_map' ? request.targetClusterId : undefined
       if (request.kind === 'import_markdown') {
@@ -146,20 +152,33 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
         draft = imported.draft
         warnings.push(...imported.warnings)
       } else {
-        const call = { task: 'outline', system: OUTLINE_SYSTEM, messages: outlineMessages(material!), schema: MapDraftSchema, signal }
-        const res = await generateWithRetry(
-          model,
-          call,
-          (output): Usable<RepairedDraft> => {
-            const repaired = repairDraft(output, { snapshot: board.snapshot, targetClusterId })
-            return repaired.draft.nodes.length ? { ok: true, value: repaired } : { ok: false, problems: ['No new nodes were left after cleaning.', ...repaired.warnings] }
-          },
-          charge,
-        )
-        if (res.retried) warnings.push(RETRIED)
-        warnings.push(...res.value.warnings)
-        draft = res.value.draft
-        existing = res.value.existing
+        const { material, shown } = ingested!
+        // Repairs a draft for this board (C1.3), keeping the outline as the model wrote it for the cache and grounding.
+        const use = (output: MapDraft): Usable<{ outline: MapDraft; repaired: RepairedDraft }> => {
+          const repaired = repairDraft(output, { snapshot: board.snapshot, targetClusterId })
+          return repaired.draft.nodes.length ? { ok: true, value: { outline: output, repaired } } : { ok: false, problems: ['No new nodes were left after cleaning.', ...repaired.warnings] }
+        }
+        const logError = deps.logError ?? ((message: string, err: unknown) => console.error(message, err))
+        const cacheKey = fileHash ? outlineCacheKey(fileHash, model.model) : null
+        const cached = cacheKey ? await readCachedOutline(ports.outlineCache, cacheKey, logError) : null
+        const hit = cached ? use(cached) : null
+        let used: { outline: MapDraft; repaired: RepairedDraft }
+        if (hit?.ok) {
+          // No model call: zero tokens and zero cost show the regeneration was free (C1.9).
+          charge({ model: model.model, tokensIn: 0, tokensOut: 0, costUsd: 0 })
+          used = hit.value
+        } else {
+          const call = { task: 'outline', system: outlineSystem(material), messages: outlineMessages(material), schema: MapDraftSchema, signal }
+          const res = await generateWithRetry(model, call, use, charge)
+          if (res.retried) warnings.push(RETRIED)
+          used = res.value
+          if (cacheKey) await storeOutline(ports.outlineCache, cacheKey, used.outline, logError)
+        }
+        // From the outline before repair, which may merge nodes; placement looks the pages up by draft key.
+        if (job.file) grounding = groundDraft(used.outline, job.file.id, shown)
+        warnings.push(...used.repaired.warnings)
+        draft = used.repaired.draft
+        existing = used.repaired.existing
       }
       yield progress('outline')
       yield progress('connect')
@@ -169,6 +188,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
         anchor: request.kind === 'generate_map' ? request.anchor : undefined,
         targetClusterId,
         existing,
+        grounding,
       })
     }
 
@@ -249,28 +269,29 @@ function addUsage(a: ModelUsage, b: ModelUsage): ModelUsage {
   return { model: b.model, tokensIn: a.tokensIn + b.tokensIn, tokensOut: a.tokensOut + b.tokensOut, ...(cost === undefined ? {} : { costUsd: cost }) }
 }
 
-async function ingest({ request, file }: PreparedJob, warnings: string[], signal: AbortSignal | undefined): Promise<OutlineMaterial | null> {
+/** `shown`: the pages or slides whose text is in the material, for grounding. */
+async function ingest({ request, file }: PreparedJob, warnings: string[], signal: AbortSignal | undefined): Promise<{ material: OutlineMaterial; shown: number[] } | null> {
   if (request.kind !== 'generate_map') return null
   const input = request.input
-  if (input.kind === 'topic') return { topic: input.topic }
-  if (input.kind === 'text') return { text: input.text }
+  if (input.kind === 'topic') return { material: { topic: input.topic }, shown: [] }
+  if (input.kind === 'text') return { material: { text: input.text }, shown: [] }
   if (input.kind === 'url') throw new StreamError('input_unreadable', 'Reading web pages is not available yet.')
   if (!file) throw new StreamError('input_unreadable', "Can't read this file.")
   // Small files are read inline for now; long ones are cut to the prompt budget with a warning.
   try {
-    const { material, warning } = await fileMaterial(file, { signal })
+    const { material, shown, warning } = await fileMaterial(file, { signal })
     if (warning) warnings.push(warning)
-    return material
+    return { material, shown }
   } catch (err) {
     if (err instanceof ExtractError) throw new StreamError('input_unreadable', err.message)
     throw err
   }
 }
 
-function inputRefOf(request: AiJobRequest): Record<string, unknown> {
+function inputRefOf(request: AiJobRequest, fileHash: string | undefined): Record<string, unknown> {
   if (request.kind === 'generate_map') {
     const i = request.input
-    return i.kind === 'file' ? { input: 'file', fileId: i.fileId } : { input: i.kind }
+    return i.kind === 'file' ? { input: 'file', fileId: i.fileId, ...(fileHash ? { fileHash } : {}) } : { input: i.kind }
   }
   if (request.kind === 'expand_node') return { nodeId: request.nodeId, mode: request.mode }
   return { input: 'markdown' }

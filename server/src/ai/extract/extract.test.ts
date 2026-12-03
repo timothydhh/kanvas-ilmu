@@ -195,22 +195,24 @@ describe('extractText: other formats', () => {
 
 describe('fileMaterial', () => {
   it('marks each page with text and skips empty ones', async () => {
-    const { material, warning } = await fileMaterial(aiFile('bio.pdf', MIME.pdf, makePdf([['One'], [], ['Three']])))
+    const { material, shown, warning } = await fileMaterial(aiFile('bio.pdf', MIME.pdf, makePdf([['One'], [], ['Three']])))
     expect(material).toEqual({ text: '[page 1]\nOne\n\n[page 3]\nThree', pages: 'page' })
+    expect(shown).toEqual([1, 3])
     expect(warning).toBeUndefined()
   })
 
   it('marks slides as slides and leaves files without pages unmarked', async () => {
     expect((await fileMaterial(aiFile('d.pptx', MIME.pptx, makePptx([{ paragraphs: ['Hi'] }])))).material).toEqual({ text: '[slide 1]\nHi', pages: 'slide' })
-    expect((await fileMaterial(aiFile('n.txt', MIME.txt, strToU8('Plain notes'))))).toEqual({ material: { text: 'Plain notes' } })
+    expect((await fileMaterial(aiFile('n.txt', MIME.txt, strToU8('Plain notes'))))).toEqual({ material: { text: 'Plain notes' }, shown: [] })
   })
 
   it('keeps within the budget and says which pages the map covers', async () => {
     const pages = Array.from({ length: 10 }, (_, i) => [`Page ${i + 1} ${'text '.repeat(15)}`])
-    const { material, warning } = await fileMaterial(aiFile('long.pdf', MIME.pdf, makePdf(pages)), { maxChars: 250 })
+    const { material, shown, warning } = await fileMaterial(aiFile('long.pdf', MIME.pdf, makePdf(pages)), { maxChars: 250 })
     expect(material.text.length).toBeLessThanOrEqual(250)
     expect(material.text.startsWith('[page 1]\nPage 1')).toBe(true)
     const last = Math.max(...[...material.text.matchAll(/\[page (\d+)\]/g)].map((m) => Number(m[1])))
+    expect(shown).toEqual(Array.from({ length: last }, (_, i) => i + 1))
     expect(warning).toBe(`long.pdf is long, so this map covers pages 1 to ${last} of 10.`)
   })
 
