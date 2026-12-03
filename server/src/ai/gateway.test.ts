@@ -4,7 +4,7 @@ import type { AiJobRequest } from '../../../src/shared/ai'
 import { sampleBoard } from '../../../src/shared/fixtures/sampleBoard'
 import { HttpError } from '../errors'
 import { FakeModelAdapter } from './fakeModel'
-import { createModelRouter, DEFAULT_MODEL, gatewayConfigFromEnv, NO_MODEL, parseModelRef, type AdapterFactory, type GatewayConfig } from './gateway'
+import { createModelRouter, DEFAULT_MODEL, gatewayConfigFromEnv, modelRefFor, NO_MODEL, parseModelRef, type AdapterFactory, type GatewayConfig } from './gateway'
 import { MemoryAiPorts } from './memoryPorts'
 import { createAiRoutes, type AiEnv } from './routes'
 
@@ -56,6 +56,18 @@ describe('gateway config', () => {
     })
     expect(() => gatewayConfigFromEnv({ AI_EFFORT: 'extreme' })).toThrow()
     expect(() => gatewayConfigFromEnv({ AI_MODEL_CHAT: 'claude' })).toThrow()
+  })
+})
+
+describe('modelRefFor', () => {
+  const config: GatewayConfig = { default: DEFAULT_MODEL, byKind: { expand_node: { provider: 'openai', model: 'm' } }, platformKeys: {}, effort: 'low' }
+
+  it('takes the picked model, else the one set for the kind, else the default; none for a Markdown import', () => {
+    const picked = { provider: 'gemini' as const, model: 'g' }
+    expect(modelRefFor(config, { kind: 'expand_node', model: picked })).toEqual(picked)
+    expect(modelRefFor(config, { kind: 'expand_node' })).toEqual({ provider: 'openai', model: 'm' })
+    expect(modelRefFor(config, { kind: 'chat' })).toEqual(DEFAULT_MODEL)
+    expect(modelRefFor(config, { kind: 'import_markdown', model: picked })).toBeNull()
   })
 })
 

@@ -1,7 +1,8 @@
 import type { MiddlewareHandler } from 'hono'
 import type { Sql } from '../db/sql'
 import { HttpError } from '../errors'
-import { PROVIDERS, type GatewayConfig } from '../ai/gateway'
+import { JOB_KINDS, modelRefFor, PROVIDERS, type GatewayConfig } from '../ai/gateway'
+import type { AiJobKind } from '../../../src/shared/ai'
 import type { KeysPort, Provider } from '../ai/ports'
 
 /**
@@ -48,17 +49,16 @@ export async function checkQuota(sql: Sql, userId: string, limits: QuotaLimits, 
 }
 
 /**
- * The provider a job request will run on, resolved the way the gateway router does
- * (`createModelRouter` in ai/gateway.ts): the request's own `model`, else the per-kind model, else the default.
- * Null for jobs that call no model. Keep in step with the router.
+ * The provider a job request will run on, by the gateway router's own rule (`modelRefFor` in ai/gateway.ts).
+ * It reads the body before the route checks it, so anything malformed is ignored. Null for jobs that call no
+ * model, and for a body without a known kind, which the route refuses anyway.
  */
 export function jobProvider(config: GatewayConfig, body: unknown): Provider | null {
-  const b = (typeof body === 'object' && body !== null ? body : {}) as { kind?: unknown; model?: { provider?: unknown } }
-  if (b.kind === 'import_markdown') return null
-  const chosen = b.model?.provider
-  if (typeof chosen === 'string' && (PROVIDERS as readonly string[]).includes(chosen)) return chosen as Provider
-  const byKind = typeof b.kind === 'string' ? config.byKind[b.kind as keyof GatewayConfig['byKind']] : undefined
-  return (byKind ?? config.default).provider
+  const b = (typeof body === 'object' && body !== null ? body : {}) as { kind?: unknown; model?: { provider?: unknown; model?: unknown } }
+  if (!JOB_KINDS.includes(b.kind as AiJobKind)) return null
+  const { provider, model } = b.model ?? {}
+  const picked = PROVIDERS.includes(provider as Provider) && typeof model === 'string' ? { provider: provider as Provider, model } : undefined
+  return modelRefFor(config, { kind: b.kind as AiJobKind, model: picked })?.provider ?? null
 }
 
 export interface QuotaOptions {

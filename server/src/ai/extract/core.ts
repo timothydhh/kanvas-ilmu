@@ -13,6 +13,8 @@ export interface Extraction {
   pageCount: number | null
   /** A cap stopped reading before the end of the file. */
   truncated: boolean
+  /** The time limit was that cap. It depends on how busy the server was, so another read may get further. */
+  timedOut: boolean
 }
 
 export interface ExtractLimits {
@@ -23,6 +25,11 @@ export interface ExtractLimits {
   maxZipEntries: number
   /** Uncompressed XML read from a PPTX or DOCX. More than this is refused: a real deck is far below it. */
   maxXmlBytes: number
+  /**
+   * Time spent reading a PDF, checked before each page: reading stops there and keeps the pages read so far.
+   * pdf.js reads a page without yielding, so one slow page can still run past it. The other formats are bounded by size.
+   */
+  maxMs: number
 }
 
 export const EXTRACT_LIMITS: Readonly<ExtractLimits> = {
@@ -30,12 +37,15 @@ export const EXTRACT_LIMITS: Readonly<ExtractLimits> = {
   maxPages: 2_000,
   maxZipEntries: 20_000,
   maxXmlBytes: 16 * 1024 * 1024,
+  maxMs: 30_000,
 }
 
 export interface ExtractOptions {
   limits?: Partial<ExtractLimits>
   /** Checked between pages. */
   signal?: AbortSignal
+  /** The clock in milliseconds, for tests. */
+  now?: () => number
 }
 
 /** `unsupported`: a type we can't read yet. `unreadable`: damaged or locked. `too_large`: over a safety cap. */
@@ -52,13 +62,27 @@ export class ExtractError extends Error {
   }
 }
 
-/** Collects pages in order and enforces the page and character caps. */
+/** Collects pages in order and enforces the page, character and time caps. */
 export class PageCollector {
   readonly pages: ExtractedPage[] = []
   truncated = false
+  timedOut = false
   private chars = 0
+  private readonly endsAt: number
 
-  constructor(private readonly limits: Pick<ExtractLimits, 'maxChars' | 'maxPages'>) {}
+  constructor(
+    private readonly limits: Pick<ExtractLimits, 'maxChars' | 'maxPages' | 'maxMs'>,
+    private readonly now: () => number = Date.now,
+  ) {
+    this.endsAt = now() + limits.maxMs
+  }
+
+  /** Whether there is time to read another page. Ask before each slow one; false means stop and keep what was read. */
+  inTime(): boolean {
+    if (this.now() < this.endsAt) return true
+    this.truncated = this.timedOut = true
+    return false
+  }
 
   /** Adds the next page. Returns false once a cap is reached: stop reading then. */
   add(page: number | null, text: string): boolean {
