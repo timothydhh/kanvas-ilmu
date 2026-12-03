@@ -14,7 +14,7 @@ import { boardPath, navigate, useRoute } from './router'
  * The app around the canvas: login, then the dashboard at `/` and a board at `/board/:id`.
  * `renderBoard` is how the canvas plugs in (`<BoardView boardId api />` from src/App.tsx).
  */
-export function AppShell({ api, renderBoard }: { api: KanvasApi; renderBoard: (boardId: string, api: KanvasApi) => ReactNode }) {
+export function AppShell({ api, renderBoard }: { api: KanvasApi; renderBoard: (boardId: string, api: KanvasApi, opts: { focusNodeId?: string }) => ReactNode }) {
   return (
     <AuthProvider api={api}>
       <RequireAuth login={<LoginScreen />}>
@@ -24,14 +24,14 @@ export function AppShell({ api, renderBoard }: { api: KanvasApi; renderBoard: (b
   )
 }
 
-function Routes({ api, renderBoard }: { api: KanvasApi; renderBoard: (boardId: string, api: KanvasApi) => ReactNode }) {
+function Routes({ api, renderBoard }: { api: KanvasApi; renderBoard: (boardId: string, api: KanvasApi, opts: { focusNodeId?: string }) => ReactNode }) {
   const route = useRoute()
   if (route.name === 'invite') return <InviteAccept api={api} token={route.token} />
-  if (route.name === 'board') return <BoardRoute api={api} boardId={route.boardId} renderBoard={renderBoard} />
-  return <Dashboard api={api} onOpenBoard={(id) => navigate(boardPath(id))} />
+  if (route.name === 'board') return <BoardRoute api={api} boardId={route.boardId} nodeId={route.nodeId} renderBoard={renderBoard} />
+  return <Dashboard api={api} onOpenBoard={(id, nodeId) => navigate(boardPath(id, nodeId))} />
 }
 
-function BoardRoute({ api, boardId, renderBoard }: { api: KanvasApi; boardId: Id; renderBoard: (boardId: string, api: KanvasApi) => ReactNode }) {
+function BoardRoute({ api, boardId, nodeId, renderBoard }: { api: KanvasApi; boardId: Id; nodeId?: Id; renderBoard: (boardId: string, api: KanvasApi, opts: { focusNodeId?: string }) => ReactNode }) {
   const { session } = useAuth()
   const [aiOpen, setAiOpen] = useState(false)
 
@@ -56,7 +56,7 @@ function BoardRoute({ api, boardId, renderBoard }: { api: KanvasApi; boardId: Id
 
   return (
     <>
-      {renderBoard(boardId, api)}
+      {renderBoard(boardId, api, { focusNodeId: nodeId })}
       <AccountChip onBack={() => navigate('/')} onAskAi={session ? () => setAiOpen(true) : undefined} />
       {aiOpen && <AiPromptDialog api={api} boardId={boardId} onAccept={accept} onClose={() => setAiOpen(false)} />}
     </>
