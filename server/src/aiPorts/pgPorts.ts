@@ -20,6 +20,8 @@ import type {
   AiMessage,
   AiPorts,
   AiTask,
+  FileChunk,
+  FileChunks,
   MessageAction,
   NewConversation,
   NewMessage,
@@ -93,6 +95,16 @@ export function createPgAiPorts(deps: PgPortsDeps): AiPorts {
     )
     if (!rows[0]) throw notFound('conversation')
     return rows[0]
+  }
+
+  /** Throws not_found unless the caller can read the file, as `files.get` does. */
+  async function readableFile(caller: AiCaller, fileId: Id): Promise<void> {
+    if (!isUuid(fileId)) throw notFound('file')
+    const { rows } = await sql.query<{ role: Role | null }>(
+      `select public.project_role_of(f.project_id, $2::uuid) as role from files f where f.id = $1`,
+      [fileId, caller.id],
+    )
+    if (!rows[0]?.role) throw notFound('file')
   }
 
   type MsgRow = { id: string; conversation_id: string; role: AiMessage['role']; text: string; actions: MessageAction[] | null; batch_id: string | null; created_at: unknown }
@@ -294,7 +306,49 @@ export function createPgAiPorts(deps: PgPortsDeps): AiPorts {
         )
       },
     },
+
+    chunks: {
+      async replace(caller, fileId, extractorVersion, chunks) {
+        await readableFile(caller, fileId)
+        await replaceChunks(sql, fileId, extractorVersion, chunks)
+      },
+      async list(caller, fileId) {
+        await readableFile(caller, fileId)
+        return listChunks(sql, fileId)
+      },
+    },
   }
+}
+
+/**
+ * What the chunk tables refuse: a repeated index (23505), a check constraint (23514), a fractional
+ * number or an unpaired surrogate (22P02), a NUL (22P05, 22021). The replace is one statement, so
+ * it rolled back whole.
+ */
+const REJECTED_CHUNKS = new Set(['23505', '23514', '22P02', '22P05', '22021'])
+
+async function replaceChunks(sql: Sql, fileId: Id, extractorVersion: string, chunks: FileChunk[]): Promise<void> {
+  // Only the stored fields, so an extra key on a chunk never reaches the table.
+  const rows = chunks.map((c) => ({ index: c.index, page: c.page, text: c.text }))
+  try {
+    await sql.query(`select public.replace_file_chunks($1, $2, $3::jsonb)`, [fileId, extractorVersion, JSON.stringify(rows)])
+  } catch (e) {
+    if (isDbError(e) && e.code && REJECTED_CHUNKS.has(e.code)) {
+      throw new HttpError('invalid_input', `these chunks can't be stored: ${e.message}`, undefined, undefined, false)
+    }
+    throw e
+  }
+}
+
+async function listChunks(sql: Sql, fileId: Id): Promise<FileChunks | null> {
+  const { rows } = await sql.query<{ extractor_version: string; chunks: FileChunk[] }>(
+    `select e.extractor_version,
+            coalesce((select jsonb_agg(jsonb_build_object('index', c.chunk_index, 'page', c.page, 'text', c.text) order by c.chunk_index)
+                        from file_chunks c where c.file_id = e.file_id), '[]'::jsonb) as chunks
+       from file_extractions e where e.file_id = $1`,
+    [fileId],
+  )
+  return rows[0] ? { extractorVersion: rows[0].extractor_version, chunks: rows[0].chunks } : null
 }
 
 const validHash = (h: string) => typeof h === 'string' && h.length >= AI_TABLE_LIMITS.fileHashMin && h.length <= AI_TABLE_LIMITS.fileHashMax
