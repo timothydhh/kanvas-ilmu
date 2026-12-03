@@ -319,11 +319,11 @@ describe('POST /ai/jobs: errors during the stream', () => {
 class ScriptedModel implements ModelAdapter {
   readonly provider = null
   readonly model = 'scripted'
-  readonly calls: ModelMessage[][] = []
+  readonly calls: { system: string; messages: ModelMessage[] }[] = []
   constructor(private readonly answers: unknown[]) {}
 
   async generate<T>(request: StructuredRequest<T>): Promise<ModelResult<T>> {
-    this.calls.push(request.messages)
+    this.calls.push({ system: request.system, messages: request.messages })
     const usage = { model: this.model, tokensIn: 100, tokensOut: 10, costUsd: 0.01 }
     const answer = this.answers[this.calls.length - 1]
     const raw = typeof answer === 'function' ? answer() : answer
@@ -346,8 +346,9 @@ describe('retrying output that cannot be used', () => {
     expect(batch.ops.find((o) => o.op === 'add_edge')).toMatchObject({ label: 'part of' })
 
     expect(model.calls).toHaveLength(2)
-    expect(model.calls[1][0]).toEqual(model.calls[0][0])
-    expect(model.calls[1][1]).toEqual({ role: 'user', content: 'Your last answer could not be used:\n- nodes: expected an array\nAnswer again in the same format, without these problems.' })
+    // Same turns; the problems go in the system prompt because user turns are data.
+    expect(model.calls[1].messages).toEqual(model.calls[0].messages)
+    expect(model.calls[1].system).toBe(`${model.calls[0].system}\n\nYour last answer could not be used:\n- nodes: expected an array\nAnswer again in the same format, without these problems.`)
     expect(evs.find((e) => e.type === 'usage')).toEqual({ type: 'usage', model: 'scripted', tokensIn: 200, tokensOut: 20, costUsd: 0.02 })
     expect(evs.some((e) => e.type === 'warning' && e.message.includes('asked once more'))).toBe(true)
     expect(ports.job(jobIdOf(evs))).toMatchObject({ status: 'done', result: { tokensIn: 200, tokensOut: 20, costUsd: 0.02 } })
@@ -369,7 +370,7 @@ describe('retrying output that cannot be used', () => {
     const { app } = setup(model)
     const ops = doneBatch(await events(await post(app, { ...topicJob, targetClusterId: 'c2' }))).ops
     expect(ops.filter((o) => o.op === 'add_node').map((o) => o.op === 'add_node' && o.title)).toEqual(['Refraction', 'Lenses'])
-    expect(model.calls[1][1].content).toContain('No new nodes were left after cleaning.')
+    expect(model.calls[1].system).toContain('No new nodes were left after cleaning.')
   })
 
   it('retries an expand answer that misses the schema', async () => {

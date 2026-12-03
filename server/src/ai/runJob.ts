@@ -6,7 +6,7 @@ import { HttpError } from '../errors'
 import { ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type PlaceableDraft } from './draft'
 import { ModelError, type ModelAdapter, type ModelUsage, type StructuredRequest } from './model'
 import type { AiBoard, AiCaller, AiFile, AiJobFinish, AiPorts } from './ports'
-import { EXPAND_SYSTEM, expandMessages, OUTLINE_SYSTEM, outlineMessages, retryMessage } from './prompts'
+import { EXPAND_SYSTEM, expandMessages, OUTLINE_SYSTEM, outlineMessages, retryNote } from './prompts'
 import { repairDraft, type RepairedDraft } from './validate'
 
 export interface JobDeps {
@@ -195,7 +195,7 @@ type Usable<T> = { ok: true; value: T } | { ok: false; problems: string[] }
 
 /**
  * Calls the model, and once more if the output misses the schema or `use` finds nothing usable in it (PRD §8.3 step 4).
- * The retry sends the same turns plus one that lists the problems. Every call's usage goes to `charge`.
+ * The retry sends the same turns, with the problems added to the system prompt. Every call's usage goes to `charge`.
  */
 async function generateWithRetry<O, T>(
   model: ModelAdapter,
@@ -206,9 +206,9 @@ async function generateWithRetry<O, T>(
   let problems: string[] = []
   for (const retried of [false, true]) {
     request.signal?.throwIfAborted()
-    const messages = retried ? [...request.messages, retryMessage(problems)] : request.messages
+    const system = retried ? `${request.system}\n\n${retryNote(problems)}` : request.system
     try {
-      const res = await model.generate({ ...request, messages })
+      const res = await model.generate({ ...request, system })
       charge(res.usage)
       const used = use(res.output)
       if (used.ok) return { value: used.value, retried }
