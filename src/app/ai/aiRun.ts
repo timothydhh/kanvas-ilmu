@@ -1,6 +1,6 @@
 /** Pure logic for the AI prompt (A1.7): building requests and folding the C-3 stream into UI state. No React. */
 import type { AiErrorCode, AiJobRequest, AiStage, AiStreamEvent } from '../../shared/ai'
-import type { OpBatch, Op } from '../../shared/ops'
+import { OP_SCHEMA_VERSION, type OpBatch, type Op } from '../../shared/ops'
 import type { Id } from '../../shared/types'
 import type { StringKey } from '../../i18n'
 
@@ -55,6 +55,24 @@ export interface AiRunState {
   ops: Op[]
   batch?: OpBatch
   error?: { code: AiErrorCode | 'client'; message: string; retryable: boolean }
+}
+
+/**
+ * What arrived before a run failed, as a proposed batch. C-3: ops sent before an error stay usable, so the user can
+ * still review them on the canvas. `undefined` when nothing arrived or the job never started.
+ */
+export function partialBatch(run: AiRunState, boardId: Id, baseVersion: number): OpBatch | undefined {
+  if (run.phase !== 'failed' || !run.jobId || run.ops.length === 0) return undefined
+  return {
+    batchId: globalThis.crypto.randomUUID(),
+    schemaVersion: OP_SCHEMA_VERSION,
+    boardId,
+    author: { type: 'ai', id: run.jobId },
+    ops: run.ops,
+    state: 'proposed',
+    baseVersion,
+    createdAt: new Date().toISOString(),
+  }
 }
 
 export const initialRun: AiRunState = { phase: 'idle', fraction: 0, warnings: [], ops: [] }

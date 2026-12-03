@@ -124,6 +124,7 @@ export const en = {
   'ai.proposal.accept': 'Review on canvas',
   'ai.proposal.reject': 'Reject',
   'ai.proposal.partial': 'Got {count} changes before it stopped.',
+  'ai.proposal.acceptPartial': 'Review what arrived',
   'ai.warning': 'Heads up: {message}',
   'ai.error.empty': 'Add something for the AI to work from.',
   'ai.error.noFile': 'Choose a file first.',
