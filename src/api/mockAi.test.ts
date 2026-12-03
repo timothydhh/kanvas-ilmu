@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest'
+import type { AiJobRequest, AiStreamEvent } from '../shared/ai'
+import { createMockApi } from './index'
+
+async function setup() {
+  const api = createMockApi()
+  await api.auth.signInWithEmail('ana@example.com')
+  const [ws] = await api.workspaces.list()
+  const project = await api.projects.create({ workspaceId: ws.id, folderId: null, name: 'Bio', type: 'study' })
+  const [board] = await api.boards.list(project.id)
+  return { api, board }
+}
+
+async function collect(run: AsyncIterable<AiStreamEvent>) {
+  const out: AiStreamEvent[] = []
+  for await (const ev of run) out.push(ev)
+  return out
+}
+
+describe('mock AI chat', () => {
+  it('answers a Friend turn without a proposal', async () => {
+    const { api, board } = await setup()
+    const req: AiJobRequest = { kind: 'chat', boardId: board.id, baseVersion: 0, conversationId: null, message: 'Help me learn photosynthesis' }
+    const events = await collect(api.ai.run(req))
+    expect(events.map((e) => e.type)).toEqual(['job', 'message_start', 'message_delta', 'message_delta', 'message_end', 'choices', 'usage', 'done'])
+    const job = events[0]
+    if (job.type !== 'job' || !job.conversationId) throw new Error('expected a new conversation id')
+    expect(events.map((e) => (e.type === 'message_delta' ? e.text : '')).join('')).toContain('photosynthesis')
+    expect(events[events.length - 1]).toEqual({ type: 'done', batch: null })
+
+    // A follow-up turn keeps its conversation.
+    const next = await collect(api.ai.run({ ...req, conversationId: job.conversationId, message: 'The basics' }))
+    expect(next[0]).toMatchObject({ type: 'job', kind: 'chat', conversationId: job.conversationId })
+  })
+
+  it('ends a cancelled turn with a cancelled error', async () => {
+    const { api, board } = await setup()
+    const ac = new AbortController()
+    ac.abort()
+    const events = await collect(api.ai.run({ kind: 'chat', boardId: board.id, baseVersion: 0, conversationId: null, message: 'Hi' }, ac.signal))
+    expect(events[events.length - 1]).toMatchObject({ type: 'error', code: 'cancelled' })
+  })
+})
