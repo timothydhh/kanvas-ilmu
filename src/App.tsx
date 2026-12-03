@@ -24,6 +24,8 @@ import { ProposalLayer } from './canvas/ProposalLayer'
 import { canSplitByBox, ghostBounds, opsForBoxes, previewProposal, translateProposal } from './canvas/proposal'
 import type { AiJobOutcome } from './shared/ai'
 import { Toolbar } from './canvas/Toolbar'
+import { Minimap } from './canvas/Minimap'
+import { CommandPalette, type Command } from './canvas/CommandPalette'
 import { PLACE_TOOLS, TOOL_BY_KEY, type Tool } from './canvas/tools'
 import { ExpandCard } from './ui/ExpandCard'
 import type { Rect } from './ui/expandMath'
@@ -150,6 +152,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
 
   // Latest state for event listeners registered once.
   const [tool, setTool] = useState<Tool>('select')
+  const [paletteOpen, setPaletteOpen] = useState(false)
   /** The box being drawn with the Box tool (world coordinates). */
   const [boxDraft, setBoxDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   /** A rectangle drag on the canvas: drawing a box, or a Ctrl/Cmd marquee that selects nodes. */
@@ -181,12 +184,12 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
     [briefIdForAbort],
   )
-  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection })
-  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection }
+  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen })
+  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen }
 
   const camera = useCanvasCamera({
     initial: { x: 40, y: 60, scale: 0.5 },
-    enabled: () => !live.current.sub && !live.current.wheel && !live.current.look,
+    enabled: () => !live.current.sub && !live.current.wheel && !live.current.look && !live.current.paletteOpen,
     onSpaceTap: () => {
       const id = live.current.selectedNodeId
       if (id) openLookRef.current(id)
@@ -430,12 +433,26 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           { id: 'new-box', label: 'New box here', onSelect: () => created(newBoxAt(board, t.at.x, t.at.y), 'box', true) },
         )
       }
+      if (canEdit) items.push({ id: 'layout', label: 'Auto-layout board', separatorBefore: items.length > 0, onSelect: () => void autoLayout() })
       items.push({ id: 'fit-all', label: 'Fit to screen', separatorBefore: items.length > 0, onSelect: () => board.clusters.length && fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) })
       return items
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [store, canEdit, setNodeStatus, created, run, fitBounds],
   )
+  /** Re-lay out every box and node with the shared ELK layout (T9). One batch, so one undo step. */
+  const autoLayout = useCallback(async () => {
+    const board = store.getSnapshot()
+    if (board.nodes.length === 0) return showToast('Nothing to arrange yet')
+    const { layoutBoard, layoutOps } = await import('./shared/layout')
+    const xs = [...board.clusters.map((c) => c.x), ...board.nodes.map((n) => n.x)]
+    const ys = [...board.clusters.map((c) => c.y), ...board.nodes.map((n) => n.y)]
+    const layout = await layoutBoard(board, { origin: { x: Math.min(...xs), y: Math.min(...ys) } })
+    const ops = layoutOps(board, layout)
+    if (ops.length === 0) return showToast('Already tidy')
+    run(ops, () => window.setTimeout(() => { if (live.current.graph.clusters.length) fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) }, 80), 'Rearranged. Press Ctrl+Z to undo.')
+  }, [store, run, showToast, fitBounds])
+
   const worldAt = (e: { clientX: number; clientY: number }) => screenToWorld(camera.camRef.current, e.clientX, e.clientY)
   const onNodeMenu = (id: string) => (e: React.MouseEvent) => ctx.onContextMenu({ kind: 'node', id })(e)
   const onBoxMenu = (id: string) => (e: React.MouseEvent) => ctx.onContextMenu({ kind: 'box', id, at: worldAt(e) })(e)
@@ -711,6 +728,52 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       }),
     }
   }, [graph, effectiveStatus])
+
+  // Cmd/Ctrl+K opens the command palette from anywhere on the board.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k' && !live.current.sub) {
+        e.preventDefault()
+        setPaletteOpen(true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+  const buildCommands = (): Command[] => {
+    const act = (id: string, label: string, run: () => void, hint?: string): Command => ({ id, label, group: 'Action', hint, run })
+    const sel = live.current.selectedNodeId
+    const list: Command[] = [
+      act('tool-select', 'Tool: Select', () => setTool('select'), 'V'),
+      act('tool-hand', 'Tool: Hand (pan)', () => setTool('hand'), 'H'),
+      ...(canEdit
+        ? [
+            act('tool-box', 'Tool: Box', () => setTool('box'), 'B'),
+            act('tool-node', 'Tool: Node', () => setTool('node'), 'N'),
+            act('tool-sticky', 'Tool: Sticky note', () => setTool('sticky'), 'S'),
+            act('tool-text', 'Tool: Text label', () => setTool('text'), 'T'),
+            act('tool-connect', 'Tool: Connector', () => setTool('connect'), 'C'),
+            act('layout', 'Auto-layout board', () => void autoLayout()),
+            act('ask-ai', 'Ask AI', () => window.dispatchEvent(new CustomEvent('kanvas:ask-ai')), '/'),
+          ]
+        : []),
+      act('undo', 'Undo', () => historyRef.current?.undo(), 'Ctrl+Z'),
+      act('redo', 'Redo', () => historyRef.current?.redo(), 'Shift+Ctrl+Z'),
+      act('fit', 'Fit to screen', () => graph.clusters.length && fitBounds(clusterBounds(graph.clusters), { pad: 90 })),
+      act('zoom-in', 'Zoom in', () => camera.zoomBy(1.25)),
+      act('zoom-out', 'Zoom out', () => camera.zoomBy(0.8)),
+      act('continue', 'Continue learning', continueLearning),
+      act('layer', layer === 'personal' ? 'Show the team layer' : 'Show my personal layer', () => setLayer((l) => (l === 'personal' ? 'team' : 'personal'))),
+      ...(sel ? [act('look', 'Quick Look the selected node', () => openLook(sel), 'Space'), act('brief', 'Open the selected node\'s brief', () => openBrief(sel), 'O')] : []),
+      ...(sel && canEdit ? [act('delete', 'Delete the selected node', () => run(deleteNode(sel), () => setSelectedNodeId(null), 'Deleted. Press Ctrl+Z to undo.'), 'Del')] : []),
+    ]
+    for (const c of graph.clusters) list.push({ id: `box-${c.id}`, label: `Zoom to box: ${c.name}`, group: 'Box', run: () => fitBounds({ x: c.x, y: c.y, w: c.w, h: c.h }, { pad: 120 }) })
+    for (const n of graph.nodes) {
+      const box = graph.clusters.find((c) => c.id === n.clusterId)?.name
+      list.push({ id: `node-${n.id}`, label: `Go to: ${n.title}`, group: 'Node', hint: box ?? 'Node', run: () => { setSelectedNodeId(n.id); focusOn(n.x + NODE_W / 2, n.y + NODE_H / 2, 1); bloom(n.id) } })
+    }
+    return list
+  }
 
   /** Reading order for Quick Look's arrows: box by box, then top to bottom, left to right. */
   const lookOrder = useMemo(() => {
@@ -1088,6 +1151,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             <button type="button" className="btn" onClick={() => resolveProposal(pending, pending.acceptedNodes, false)}>Discard</button>
           </div>
         )}
+        <Minimap graph={graph} camRef={camera.camRef} onJump={(wx, wy) => focusOn(wx, wy, camera.camRef.current.targetScale)} />
         <Toolbar tool={tool} onTool={setTool} canEdit={canEdit} onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai'))} />
 
         <footer className="hud-bottom">
@@ -1170,6 +1234,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           </ExpandCard>
         )
       })()}
+      {paletteOpen && <CommandPalette items={buildCommands()} onClose={() => setPaletteOpen(false)} />}
       {link && (
         <ContextMenu
           x={link.screen.x}
