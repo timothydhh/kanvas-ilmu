@@ -1,0 +1,10 @@
+# Only the server image is built from this repo (server/Dockerfile, context = repo root).
+# Allow-list: send the server and src/shared, nothing else (no .env, no node_modules).
+*
+!server/
+!src/shared/
+server/node_modules
+server/dist
+server/.env
+server/.env.*
+**/*.test.ts

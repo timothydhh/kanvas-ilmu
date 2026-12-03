@@ -1,3 +1,4 @@
+import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js'
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiError, SaveStatus, Session } from '../../shared/api'
 import type { AuthAdapter, AuthEvent } from './auth'
@@ -17,11 +18,13 @@ function fakeServer(respond: (c: Call) => Response | Promise<Response>) {
   return { fetch: fetchFn, calls }
 }
 
-function fakeAuth(token: string | null = 'tok') {
+type TokenSource = string | null | (() => Promise<string | null>)
+
+function fakeAuth(token: TokenSource = 'tok') {
   let listener: ((s: Session | null, e: AuthEvent) => void) | null = null
   const auth: AuthAdapter = {
     getSession: async () => null,
-    accessToken: async () => token,
+    accessToken: typeof token === 'function' ? token : async () => token,
     signInWithEmail: async () => {},
     signInWithGoogle: async () => {},
     signOut: async () => {},
@@ -34,7 +37,7 @@ function fakeAuth(token: string | null = 'tok') {
 }
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-const api = (respond: (c: Call) => Response | Promise<Response>, token: string | null = 'tok') => {
+const api = (respond: (c: Call) => Response | Promise<Response>, token: TokenSource = 'tok') => {
   const server = fakeServer(respond)
   const a = fakeAuth(token)
   return { ...server, ...a, api: createRealApi({ baseUrl: 'https://api.test/', auth: a.auth, fetch: server.fetch }) }
@@ -78,6 +81,44 @@ describe('real C-2 client (B1.1)', () => {
     const { api: c, calls } = api(() => json({}), null)
     await expect(c.workspaces.list()).rejects.toMatchObject({ code: 'unauthorized' })
     expect(calls).toHaveLength(0)
+  })
+
+  it('keeps a write retryable when the token refresh hits a network error, and reports offline', async () => {
+    const offline: ApiError = { kind: 'api_error', code: 'offline', message: "Can't reach the server.", retryable: true }
+    let refreshFails = true
+    const { api: c, calls } = api(() => json({ version: 1, duplicate: false }), async () => {
+      if (refreshFails) throw offline
+      return 'tok'
+    })
+    await expect(c.boards.submitOps({ boardId: 'b' } as never)).rejects.toMatchObject({ code: 'offline', retryable: true })
+    expect(calls).toHaveLength(0)
+    expect(c.status.get()).toBe('offline')
+    refreshFails = false
+    await c.boards.submitOps({ boardId: 'b' } as never)
+    expect(c.status.get()).toBe('saved')
+  })
+
+  it('a 503 without a body reports offline in the save status', async () => {
+    const { api: c } = api(() => new Response('<html>', { status: 503 }))
+    await expect(c.projects.update('p', { name: 'x' })).rejects.toMatchObject({ code: 'offline', retryable: true })
+    expect(c.status.get()).toBe('offline')
+  })
+
+  it('a refused write does not clear an earlier failed save; only a successful write does', async () => {
+    let mode: 'server' | 'bad' | 'ok' = 'server'
+    const { api: c } = api(() => {
+      if (mode === 'server') return json({ kind: 'api_error', code: 'internal', message: 'boom', retryable: true }, 500)
+      if (mode === 'bad') return json({ kind: 'api_error', code: 'forbidden', message: 'no', retryable: false }, 403)
+      return json({})
+    })
+    await c.projects.update('p', { name: 'x' }).catch(() => {})
+    expect(c.status.get()).toBe('error')
+    mode = 'bad'
+    await c.projects.update('p', { name: 'x' }).catch(() => {})
+    expect(c.status.get()).toBe('error')
+    mode = 'ok'
+    await c.projects.update('p', { name: 'x' })
+    expect(c.status.get()).toBe('saved')
   })
 
   it('save status: saving while writes are in flight, error only for failures a retry could fix, offline on network loss', async () => {
@@ -127,6 +168,35 @@ describe('real C-2 client (B1.1)', () => {
     expect(got).toEqual([session, session])
   })
 
+  it('claims invites once per user, not on every SIGNED_IN (tab refocus, other tabs)', async () => {
+    const { api: c, calls, emit } = api(() => json({ projectIds: [] }))
+    c.auth.onSessionChange(() => {})
+    const a: Session = { user: { id: 'u', email: 'a@x.co', name: 'a' }, expiresAt: '2026-12-03T00:00:00.000Z' }
+    const b: Session = { user: { id: 'v', email: 'b@x.co', name: 'b' }, expiresAt: '2026-12-03T00:00:00.000Z' }
+    emit(a, 'SIGNED_IN')
+    emit(a, 'SIGNED_IN')
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    emit(null, 'SIGNED_OUT')
+    emit(b, 'SIGNED_IN')
+    emit(b, 'SIGNED_IN')
+    await vi.waitFor(() => expect(calls).toHaveLength(2))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(calls).toHaveLength(2)
+  })
+
+  it('retries the invite claim on the next SIGNED_IN if it failed', async () => {
+    let fail = true
+    const { api: c, calls, emit } = api(() => (fail ? Promise.reject(new TypeError('Failed to fetch')) : json({ projectIds: [] })))
+    c.auth.onSessionChange(() => {})
+    const a: Session = { user: { id: 'u', email: 'a@x.co', name: 'a' }, expiresAt: '2026-12-03T00:00:00.000Z' }
+    emit(a, 'SIGNED_IN')
+    await vi.waitFor(() => expect(calls).toHaveLength(1))
+    await new Promise((r) => setTimeout(r, 0))
+    fail = false
+    emit(a, 'SIGNED_IN')
+    await vi.waitFor(() => expect(calls).toHaveLength(2))
+  })
+
   it('uploads with progress over XHR', async () => {
     const sent: { url?: string; auth?: string; body?: FormData } = {}
     const xhr = {
@@ -172,5 +242,33 @@ describe('Supabase auth adapter', () => {
     handler('INITIAL_SESSION', null)
     handler('SIGNED_OUT', null)
     expect(events).toEqual(['SIGNED_OUT'])
+  })
+
+  const withGetSession = (result: { data: { session: unknown }; error: unknown }) =>
+    supabaseAuth({ url: 'https://x.supabase.co', anonKey: 'anon', client: { auth: { getSession: async () => result } } as never })
+
+  it('accessToken: a refresh that failed on the network is a retryable offline error, not signed out', async () => {
+    const auth = withGetSession({ data: { session: null }, error: new AuthRetryableFetchError('Failed to fetch', 0) })
+    await expect(auth.accessToken()).rejects.toMatchObject({ kind: 'api_error', code: 'offline', retryable: true })
+  })
+
+  it('accessToken: null when signed out or the refresh token was rejected', async () => {
+    expect(await withGetSession({ data: { session: null }, error: null }).accessToken()).toBeNull()
+    expect(await withGetSession({ data: { session: null }, error: new AuthApiError('Invalid Refresh Token', 400, 'refresh_token_not_found') }).accessToken()).toBeNull()
+    expect(await withGetSession({ data: { session: { access_token: 't' } }, error: null }).accessToken()).toBe('t')
+  })
+
+  it('signOut falls back to this device only when signing out everywhere fails', async () => {
+    const signOut = vi.fn(async (o?: { scope?: string }) => ({ error: o?.scope === 'local' ? null : new AuthRetryableFetchError('Failed to fetch', 0) }))
+    const auth = supabaseAuth({ url: 'https://x.supabase.co', anonKey: 'anon', client: { auth: { signOut } } as never })
+    await auth.signOut()
+    expect(signOut.mock.calls.map((c) => c[0])).toEqual([undefined, { scope: 'local' }])
+  })
+
+  it('signOut does not fall back when it succeeds', async () => {
+    const signOut = vi.fn(async () => ({ error: null }))
+    const auth = supabaseAuth({ url: 'https://x.supabase.co', anonKey: 'anon', client: { auth: { signOut } } as never })
+    await auth.signOut()
+    expect(signOut).toHaveBeenCalledTimes(1)
   })
 })
