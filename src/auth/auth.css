@@ -39,3 +39,5 @@
   padding: 4px 10px; border-radius: 999px; cursor: pointer;
   border: 1px solid var(--border-strong); background: var(--surface-2); font-size: 12px;
 }
+
+.login-theme { position: fixed; top: 16px; right: 16px; }

@@ -462,6 +462,13 @@ kbd {
 .lightbox-meta { display: flex; align-items: center; gap: 10px; font-size: 12.5px; margin-top: 16px; }
 .lightbox-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 22px; }
 
+/* ---------- in-place editing ---------- */
+.inline-edit {
+  width: 100%; font: inherit; font-weight: 700; color: var(--text, #e7ebf5);
+  background: rgba(2, 6, 23, 0.55); border: 1px solid var(--emerald, #34d399); border-radius: 8px; padding: 2px 6px; outline: none;
+}
+.cluster-label .inline-edit { width: 280px; font-size: inherit; }
+
 /* ---------- board loading / error ---------- */
 .board-status {
   position: fixed; inset: 0;
