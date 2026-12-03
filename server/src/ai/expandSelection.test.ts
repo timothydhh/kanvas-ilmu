@@ -60,13 +60,17 @@ describe('expand_node selection: schema', () => {
     expect(AiJobRequestSchema.safeParse(job).success).toBe(true)
   })
 
-  it('rejects an empty, blank, too long or non-string selection', () => {
-    for (const bad of ['', '   \n', 'x'.repeat(LIMITS.maxContentLength + 1), 42, null, ['BPE']]) expect(parse(bad).success).toBe(false)
+  it('rejects a too long or non-string selection', () => {
+    for (const bad of ['x'.repeat(LIMITS.maxContentLength + 1), 42, null, ['BPE']]) expect(parse(bad).success).toBe(false)
+  })
+
+  it('takes an empty or blank selection as no selection', () => {
+    for (const blank of ['', '   \n']) expect(parse(blank)).toMatchObject({ success: true, data: { selection: '' } })
   })
 
   it('answers 400 for a bad selection before calling the model', async () => {
     const { app, model } = setup()
-    const res = await post(app, { ...job, selection: ' ' })
+    const res = await post(app, { ...job, selection: 42 })
     expect(res.status).toBe(400)
     expect(await res.json()).toMatchObject({ code: 'invalid_input' })
     expect(model.calls).toHaveLength(0)
