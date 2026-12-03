@@ -1,0 +1,93 @@
+import type { MiddlewareHandler } from 'hono'
+import type { Sql } from '../db/sql'
+import { HttpError } from '../errors'
+import { PROVIDERS, type GatewayConfig } from '../ai/gateway'
+import type { KeysPort, Provider } from '../ai/ports'
+
+/**
+ * Per-user AI quota (B1.6, PRD §8.5): a monthly allowance on the platform's key. A job that runs on
+ * the user's own provider key (BYOK) is limited only by that key, so it skips the check.
+ *
+ * The limits are a product decision (PRD §14 Q2) and come from config; with none set, the
+ * hook lets everything through. Only job starts (`POST /ai/jobs`) are checked, and Markdown
+ * import (no model) doesn't count. Months are calendar months in UTC.
+ */
+export interface QuotaLimits {
+  /** Model jobs per user per month. */
+  monthlyJobs?: number
+  /** Recorded model cost (ai_jobs.cost_usd) per user per month. */
+  monthlyCostUsd?: number
+}
+
+export interface QuotaUsage {
+  jobs: number
+  costUsd: number
+}
+
+export async function monthlyUsage(sql: Sql, userId: string, now = new Date()): Promise<QuotaUsage> {
+  const { rows } = await sql.query<{ jobs: number; cost: string | null }>(
+    `select count(*)::int as jobs, sum(cost_usd)::text as cost from ai_jobs
+      where user_id = $1 and kind <> 'import_markdown'
+        and created_at >= date_trunc('month', $2::timestamptz at time zone 'utc') at time zone 'utc'`,
+    [userId, now.toISOString()],
+  )
+  return { jobs: rows[0]?.jobs ?? 0, costUsd: Number(rows[0]?.cost ?? 0) }
+}
+
+const noLimits = (l: QuotaLimits) => l.monthlyJobs === undefined && l.monthlyCostUsd === undefined
+
+/** Throws `quota_exceeded` (429, not retryable) when the caller is over a limit. */
+export async function checkQuota(sql: Sql, userId: string, limits: QuotaLimits, now = new Date()): Promise<void> {
+  if (noLimits(limits)) return
+  const used = await monthlyUsage(sql, userId, now)
+  const overJobs = limits.monthlyJobs !== undefined && used.jobs >= limits.monthlyJobs
+  const overCost = limits.monthlyCostUsd !== undefined && used.costUsd >= limits.monthlyCostUsd
+  if (overJobs || overCost) {
+    throw new HttpError('quota_exceeded', "you've used this month's free AI allowance; it resets on the 1st", undefined, undefined, false)
+  }
+}
+
+/**
+ * The provider a job request will run on, resolved the way the gateway router does
+ * (`createModelRouter` in ai/gateway.ts): the request's own `model`, else the per-kind model, else the default.
+ * Null for jobs that call no model. Keep in step with the router.
+ */
+export function jobProvider(config: GatewayConfig, body: unknown): Provider | null {
+  const b = (typeof body === 'object' && body !== null ? body : {}) as { kind?: unknown; model?: { provider?: unknown } }
+  if (b.kind === 'import_markdown') return null
+  const chosen = b.model?.provider
+  if (typeof chosen === 'string' && (PROVIDERS as readonly string[]).includes(chosen)) return chosen as Provider
+  const byKind = typeof b.kind === 'string' ? config.byKind[b.kind as keyof GatewayConfig['byKind']] : undefined
+  return (byKind ?? config.default).provider
+}
+
+export interface QuotaOptions {
+  sql: Sql
+  limits: QuotaLimits
+  /** The same port the model router reads, so "has a usable own key" means exactly what the router means. */
+  keys: KeysPort
+  /** Which provider this job will use; null when it uses no model or no provider key could apply. */
+  providerFor: (body: unknown) => Provider | null
+  now?: () => Date
+}
+
+/** The quota hook for `/ai/*`, after auth. */
+export function quotaMiddleware(opts: QuotaOptions): MiddlewareHandler<{ Variables: { user: { id: string } } }> {
+  const now = opts.now ?? (() => new Date())
+  return async (c, next) => {
+    // Only job starts count. Other routes (e.g. reporting a job's outcome) are never refused here.
+    if (c.req.method !== 'POST' || c.req.path.replace(/\/+$/, '') !== '/ai/jobs' || noLimits(opts.limits)) return next()
+    // Hono caches the parsed body, so the route reads the same one.
+    const body: unknown = await c.req.json().catch(() => undefined)
+    // Markdown import calls no model, so it stays available over the allowance.
+    if ((body as { kind?: unknown } | undefined)?.kind === 'import_markdown') return next()
+
+    const userId = c.get('user').id
+    // A job that will run on the user's own (usable) key costs the platform nothing.
+    const provider = opts.providerFor(body)
+    if (provider && (await opts.keys.providerKey({ id: userId }, provider))) return next()
+
+    await checkQuota(opts.sql, userId, opts.limits, now())
+    await next()
+  }
+}

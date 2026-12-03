@@ -4,6 +4,8 @@ import type { AppEnv } from '../app'
 import type { requireUser } from '../auth'
 import type { Sql } from '../db/sql'
 import { HttpError } from '../errors'
+import type { ObjectStorage } from '../files/storage'
+import { signThumbnail } from '../thumbnails/job'
 import * as svc from './service'
 
 /**
@@ -50,7 +52,9 @@ function parse<T>(schema: z.ZodType<T>, value: unknown): T {
   return r.data
 }
 
-export function registerProjectRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof requireUser>, sql: Sql | null) {
+/** `storage` signs `Project.thumbnailUrl` (B1.7); without it, projects are listed without thumbnails. */
+export function registerProjectRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof requireUser>, sql: Sql | null, storage: ObjectStorage | null = null) {
+  const sign: svc.SignThumbnail = (projectId, path) => signThumbnail(storage, projectId, path)
   const db = () => {
     if (!sql) throw new HttpError('offline', 'the database is not configured on this server', undefined, 503)
     return sql
@@ -77,12 +81,12 @@ export function registerProjectRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof
         ...(q.pinned !== undefined ? { pinned: q.pinned === 'true' } : {}),
         ...(q.include ? { include: q.include } : {}),
         ...(q.limit !== undefined ? { limit: q.limit } : {}),
-      }),
+      }, sign),
     )
   })
-  app.get('/projects/:id', auth, async (c) => c.json(await svc.getProject(db(), uid(c), c.req.param('id'))))
+  app.get('/projects/:id', auth, async (c) => c.json(await svc.getProject(db(), uid(c), c.req.param('id'), sign)))
   app.post('/projects', auth, async (c) => c.json(await svc.createProject(db(), uid(c), parse(CreateProject, await c.req.json())), 201))
-  app.patch('/projects/:id', auth, async (c) => c.json(await svc.updateProject(db(), uid(c), c.req.param('id'), parse(UpdateProject, await c.req.json()))))
+  app.patch('/projects/:id', auth, async (c) => c.json(await svc.updateProject(db(), uid(c), c.req.param('id'), parse(UpdateProject, await c.req.json()), sign)))
   for (const action of ['archive', 'trash', 'restore'] as const) {
     app.post(`/projects/:id/${action}`, auth, async (c) => (await svc.setProjectLifecycle(db(), uid(c), c.req.param('id'), action), c.body(null, 204)))
   }

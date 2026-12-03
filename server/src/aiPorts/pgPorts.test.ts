@@ -134,4 +134,14 @@ describe('Postgres ports: Track B rules beyond the contract', () => {
     await t.sql.query(`delete from project_members where project_id = $1 and user_id = $2`, [h.projectId, h.viewer.id])
     await expect(h.ports.conversations.get(h.viewer, c.id)).rejects.toMatchObject({ code: 'not_found' })
   })
+
+  it('lets every member who can read the file read its chunks, and drops them with the file', async () => {
+    const h = await seed()
+    const chunks = [{ index: 0, page: 1, text: 'Limits.' }]
+    await h.ports.chunks.replace(h.owner, h.readyFile.id, 'v1', chunks)
+    expect(await h.ports.chunks.list(h.viewer, h.readyFile.id)).toEqual({ extractorVersion: 'v1', chunks })
+    await t.sql.query(`delete from files where id = $1`, [h.readyFile.id])
+    await expect(h.ports.chunks.list(h.owner, h.readyFile.id)).rejects.toMatchObject({ code: 'not_found' })
+    expect((await t.sql.query(`select 1 from file_chunks where file_id = $1`, [h.readyFile.id])).rows).toEqual([])
+  })
 })

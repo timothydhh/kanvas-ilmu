@@ -18,7 +18,9 @@ await build({
   // src/shared/ sits outside server/, so its bare imports (elkjs) fall back to the server's install.
   nodePaths: [here('node_modules')],
   // pg's optional native binding; never installed.
-  external: ['pg-native'],
+  // pdfjs-dist loads its worker and font data from its own folder at run time, so it can't be bundled:
+  // the Dockerfile copies it next to the bundle instead.
+  external: ['pg-native', 'pdfjs-dist'],
   // Bundled CommonJS dependencies still call require() for Node built-ins.
   banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
   logLevel: 'info',

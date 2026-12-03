@@ -125,6 +125,10 @@ export const AI_TABLE_LIMITS = {
   conversationSummary: 20_000,
   fileHashMin: 16,
   fileHashMax: 128,
+  /** One extracted chunk's text. The extractor's chunks are at most 2,000 UTF-16 units (C1.2). */
+  chunkText: 10_000,
+  /** `extractorVersion` in `ChunksPort.replace`: 1 to this many characters. */
+  extractorVersion: 100,
 } as const
 
 // Friend conversations (tables in B1.5, Friend PRD §8.4). Private to their user.
@@ -208,6 +212,44 @@ export interface OutlineCachePort {
   put(key: OutlineKey, outline: Record<string, unknown>): Promise<void>
 }
 
+// Extracted file text (C1.2), per file, for grounding (C1.6) and the map pipeline (C1.9)
+
+/** One piece of a file's extracted text. */
+export interface FileChunk {
+  /** 0-based position across the whole file. Unique within a file. */
+  index: number
+  /** The page or slide (1-based) the text is on, or null for formats without pages. */
+  page: number | null
+  /**
+   * At most `AI_TABLE_LIMITS.chunkText` characters (code points). Postgres text can't hold NUL
+   * (U+0000) or an unpaired surrogate, so either throws HttpError('invalid_input'): strip them first.
+   */
+  text: string
+}
+
+export interface FileChunks {
+  /** The `extractorVersion` the chunks were stored with, so stale ones can be re-extracted. */
+  extractorVersion: string
+  /** In index order. Empty if the file had no text. */
+  chunks: FileChunk[]
+}
+
+/**
+ * A file's chunks are readable by anyone who can read the file, and go when the file goes.
+ * A file the caller can't read throws HttpError('not_found'), as in `FilesPort`.
+ */
+export interface ChunksPort {
+  /**
+   * Replaces everything stored for the file, all at once: a reader sees the old chunks or the new
+   * ones, never a mix, and a task that runs twice leaves one copy. Anything the table would reject
+   * (a repeated or negative index, a page below 1, text too long) throws HttpError('invalid_input')
+   * and keeps what was there.
+   */
+  replace(caller: AiCaller, fileId: Id, extractorVersion: string, chunks: FileChunk[]): Promise<void>
+  /** null if nothing was ever stored for the file. */
+  list(caller: AiCaller, fileId: Id): Promise<FileChunks | null>
+}
+
 export interface AiPorts {
   boards: BoardsPort
   files: FilesPort
@@ -216,4 +258,5 @@ export interface AiPorts {
   keys: KeysPort
   conversations: ConversationsPort
   outlineCache: OutlineCachePort
+  chunks: ChunksPort
 }

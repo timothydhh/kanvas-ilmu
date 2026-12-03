@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { AiJobRequest } from '../../../src/shared/ai'
+import type { AiJobOutcome, AiJobRequest } from '../../../src/shared/ai'
 import { LIMITS } from '../../../src/shared/ops'
 
 const id = z.string().min(1).max(LIMITS.maxIdLength)
@@ -51,10 +51,24 @@ export const AiJobRequestSchema = z.discriminatedUnion('kind', [
   }),
 ])
 
-// Fails to compile when C-3 and this schema drift apart, e.g. when a new job kind lands in ai.ts.
+const count = z.number().int().min(0).max(LIMITS.maxNodesPerBoard)
+
+/** C-3 `AiJobOutcome`. Same rules as the mock API: whole counts, and no more accepted than proposed. */
+export const AiJobOutcomeSchema = z
+  .strictObject({
+    decision: z.enum(['accepted_all', 'accepted_partial', 'rejected']),
+    proposedNodes: count,
+    acceptedNodes: count,
+    editedNodes: count.optional(),
+  })
+  .refine((o) => o.acceptedNodes <= o.proposedNodes, { message: 'acceptedNodes is more than proposedNodes', path: ['acceptedNodes'] })
+  .refine((o) => o.editedNodes === undefined || o.editedNodes <= o.acceptedNodes, { message: 'editedNodes is more than acceptedNodes', path: ['editedNodes'] })
+
+// Fails to compile when C-3 and these schemas drift apart, e.g. when a new job kind lands in ai.ts.
 type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
 type Assert<T extends true> = T
 export type SchemaMatchesC3 = Assert<Same<z.infer<typeof AiJobRequestSchema>, AiJobRequest>>
+export type OutcomeMatchesC3 = Assert<Same<z.infer<typeof AiJobOutcomeSchema>, AiJobOutcome>>
 
 /** One line per problem, e.g. "input.topic: Too small". */
 export function describeIssues(error: z.ZodError): string {
