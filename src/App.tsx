@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
-import { SEMANTIC_ZOOM_THRESHOLD } from './camera'
+import { screenToWorld, SEMANTIC_ZOOM_THRESHOLD } from './camera'
 import { isTyping, useCanvasCamera, type Bounds } from './useCanvasCamera'
 import RadialWheel, { type WheelTarget } from './RadialWheel'
 import SubCanvas, { layoutItems } from './SubCanvas'
@@ -15,6 +15,13 @@ import { createLocalBoardApi } from './store/localBoardApi'
 import { setActiveBoardStore, useBoardSnapshot, useProgress } from './store/activeBoard'
 import { toViewGraph } from './store/view'
 import { createHistory } from './store/history'
+import { ContextMenu, useContextMenu, type MenuItem } from './ui/ContextMenu'
+import { can } from './settings/permissions'
+import { InlineEdit } from './canvas/InlineEdit'
+import {
+  addConnectedNode, BOX_THEMES, deleteBox, deleteNode, duplicateNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
+  type Built,
+} from './canvas/boardActions'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
 import type {
   ViewCluster,
@@ -107,12 +114,24 @@ interface CanvasProps {
   progressStore: ProgressStore
   team: Record<string, SharedMastery>
   initialComments: Record<string, NodeComment[]>
+  /** The viewer's role allows editing the board. Viewers and commenters get no editing actions. */
+  canEdit: boolean
+  /** Fly to this node and select it (global search opens /board/:id?node=ID). Unknown ids are ignored. */
+  focusNodeId?: string
 }
 
-function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProps) {
+type CtxTarget =
+  | { kind: 'node'; id: string }
+  | { kind: 'box'; id: string; at: { x: number; y: number } }
+  | { kind: 'canvas'; at: { x: number; y: number } }
+
+function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId }: CanvasProps) {
   const snapshot = useBoardSnapshot(store)
   const progress = useProgress(progressStore)
   const [comments, setComments] = useState(initialComments)
+  const ctx = useContextMenu<CtxTarget>()
+  /** The node title or box name being edited in place. */
+  const [editing, setEditing] = useState<{ kind: 'node' | 'box'; id: string } | null>(null)
   /** Live positions while a node is dragged. Committed as one move_nodes batch on release. */
   const [dragPos, setDragPos] = useState<ReadonlyMap<string, { x: number; y: number }>>(new Map())
   const graph = useMemo(() => toViewGraph(snapshot, progress, team, comments, dragPos), [snapshot, progress, team, comments, dragPos])
@@ -158,9 +177,25 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
   const snapshot0 = useRef(snapshot)
   snapshot0.current = snapshot
 
+  /** True once the camera has been placed for this board, so later focus changes ease instead of jumping. */
+  const placed = useRef(false)
   useEffect(() => {
-    if (snapshot0.current.clusters.length) fitBounds(clusterBounds(live.current.graph.clusters), { snap: true, pad: 90 })
+    // A requested node wins over the overview (the focus effect below places the camera).
+    const wanted = focusNodeId && snapshot0.current.nodes.some((n) => n.id === focusNodeId)
+    if (!wanted && snapshot0.current.clusters.length) fitBounds(clusterBounds(live.current.graph.clusters), { snap: true, pad: 90 })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitBounds])
+
+  useEffect(() => {
+    if (!focusNodeId) return
+    const n = snapshot0.current.nodes.find((x) => x.id === focusNodeId)
+    if (!n) return
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    setSelectedNodeId(n.id)
+    focusOn(n.x + NODE_W / 2, n.y + NODE_H / 2, 1, reduceMotion || !placed.current)
+    placed.current = true
+    bloomRef.current(n.id)
+  }, [focusNodeId, focusOn])
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
@@ -209,6 +244,8 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
     setBloomId(id)
     window.setTimeout(() => setBloomId((b) => (b === id ? null : b)), 450)
   }
+  const bloomRef = useRef(bloom)
+  bloomRef.current = bloom
 
   // ---- mastery (private progress; fog of war is derived from it) ----
   const markLearning = useCallback(
@@ -225,6 +262,87 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
     },
     [layer, progressStore, showToast],
   )
+
+  // ---- editing actions (one OpBatch each, so one undo step) ----
+  /** Commit ops; on success select/edit the thing that was created. */
+  const run = useCallback(
+    (ops: Op[], then?: () => void, done?: string) => {
+      const r = store.commit(ops)
+      if (!r.ok) return showToast(`Couldn't do that: ${r.errors[0]?.message}`)
+      then?.()
+      if (done) showToast(done)
+    },
+    [store, showToast],
+  )
+  const created = useCallback(
+    (b: Built | null, kind: 'node' | 'box', edit: boolean) => {
+      if (!b) return
+      run(b.ops, () => {
+        if (kind === 'node') setSelectedNodeId(b.id)
+        if (edit) setEditing({ kind, id: b.id })
+      })
+    },
+    [run],
+  )
+  const menuItems = useCallback(
+    (t: CtxTarget): MenuItem[] => {
+      const board = store.getSnapshot()
+      const g = live.current.graph
+      if (t.kind === 'node') {
+        const n = g.nodes.find((x) => x.id === t.id)
+        if (!n) return []
+        const mark = (['learning', 'mastered', 'review'] as const)
+          .filter((s) => s !== n.status)
+          .map((s): MenuItem => ({ id: `mark-${s}`, label: `Mark as ${STATUS_LABEL[s].toLowerCase()}`, onSelect: () => setNodeStatus(n.id, s) }))
+        const items: MenuItem[] = [{ id: 'open', label: 'Open brief', onSelect: () => openBrief(n.id) }]
+        if (canEdit) {
+          items.push(
+            { id: 'rename', label: 'Edit title', onSelect: () => setEditing({ kind: 'node', id: n.id }) },
+            { id: 'connect', label: 'Add connected node', onSelect: () => created(addConnectedNode(board, n.id), 'node', true) },
+            { id: 'duplicate', label: 'Duplicate', onSelect: () => created(duplicateNode(board, n.id), 'node', false) },
+          )
+        }
+        mark.forEach((m, i) => items.push(i === 0 ? { ...m, separatorBefore: true } : m))
+        if (canEdit) {
+          items.push({ id: 'delete', label: 'Delete', danger: true, separatorBefore: true, onSelect: () => run(deleteNode(n.id), () => setSelectedNodeId((s) => (s === n.id ? null : s)), 'Deleted. Press Ctrl+Z to undo.') })
+        }
+        return items
+      }
+      if (t.kind === 'box') {
+        const box = board.clusters.find((c) => c.id === t.id)
+        if (!box) return []
+        const items: MenuItem[] = [{ id: 'fit', label: 'Zoom to this box', onSelect: () => fitBounds({ x: box.x, y: box.y, w: box.w, h: box.h }, { pad: 120 }) }]
+        if (canEdit) {
+          items.push(
+            { id: 'new-node', label: 'New node here', onSelect: () => created(newNodeAt(board, t.at.x, t.at.y), 'node', true) },
+            { id: 'rename', label: 'Rename box', onSelect: () => setEditing({ kind: 'box', id: box.id }) },
+          )
+          BOX_THEMES.filter((th) => th !== box.theme).forEach((th, i) =>
+            items.push({ id: `color-${th}`, label: `Color: ${th}`, separatorBefore: i === 0, onSelect: () => run(recolorBox(box.id, th)) }),
+          )
+          items.push(
+            { id: 'del-keep', label: 'Delete box, keep nodes', danger: true, separatorBefore: true, onSelect: () => run(deleteBox(box.id, true), undefined, 'Box deleted. Press Ctrl+Z to undo.') },
+            { id: 'del-all', label: 'Delete box and its nodes', danger: true, onSelect: () => run(deleteBox(box.id, false), undefined, 'Box and nodes deleted. Press Ctrl+Z to undo.') },
+          )
+        }
+        return items
+      }
+      const items: MenuItem[] = []
+      if (canEdit) {
+        items.push(
+          { id: 'new-node', label: 'New node here', onSelect: () => created(newNodeAt(board, t.at.x, t.at.y), 'node', true) },
+          { id: 'new-box', label: 'New box here', onSelect: () => created(newBoxAt(board, t.at.x, t.at.y), 'box', true) },
+        )
+      }
+      items.push({ id: 'fit-all', label: 'Fit to screen', separatorBefore: items.length > 0, onSelect: () => board.clusters.length && fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) })
+      return items
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [store, canEdit, setNodeStatus, created, run, fitBounds],
+  )
+  const worldAt = (e: { clientX: number; clientY: number }) => screenToWorld(camera.camRef.current, e.clientX, e.clientY)
+  const onNodeMenu = (id: string) => (e: React.MouseEvent) => ctx.onContextMenu({ kind: 'node', id })(e)
+  const onBoxMenu = (id: string) => (e: React.MouseEvent) => ctx.onContextMenu({ kind: 'box', id, at: worldAt(e) })(e)
 
   const openBrief = useCallback(
     (id: string) => {
@@ -458,6 +576,10 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
           ref={camera.viewportRef}
           className={`viewport ${camera.dragging ? 'is-grabbing' : ''} ${camera.spacePan ? 'is-space-pan' : ''}`}
           {...camera.handlers}
+          onContextMenu={(e) => {
+            if (live.current.wheel) return e.preventDefault()
+            ctx.onContextMenu({ kind: 'canvas', at: worldAt(e) })(e)
+          }}
           onClick={(e) => {
             if (camera.wasDragged()) return
             const t = e.target as HTMLElement
@@ -476,12 +598,21 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
                 <div
                   key={c.id}
                   data-cluster-id={c.id}
+                  onContextMenu={onBoxMenu(c.id)}
                   className={`cluster ${c.unlocked ? '' : 'is-locked'}`}
                   style={{ left: c.x, top: c.y, width: c.w, height: c.h, '--c': THEME_COLOR[c.theme] } as CSSProperties}
                 >
                   <div className="cluster-label">
                     <span className="cluster-dot" />
-                    <span className="cluster-name">{c.name}</span>
+                    {editing?.kind === 'box' && editing.id === c.id ? (
+                      <InlineEdit initial={c.name} label="Box name" onCancel={() => setEditing(null)} onCommit={(v) => {
+                        setEditing(null)
+                        const name = v.trim()
+                        if (name && name !== c.name) run(renameBox(c.id, name))
+                      }} />
+                    ) : (
+                      <span className="cluster-name" onDoubleClick={canEdit ? (e) => { e.stopPropagation(); setEditing({ kind: 'box', id: c.id }) } : undefined}>{c.name}</span>
+                    )}
                     <span className="cluster-progress">{cov.done}/{cov.count}</span>
                     {!c.unlocked && <span className="cluster-lock">🔒 Locked</span>}
                   </div>
@@ -536,7 +667,8 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
                     bloomId === n.id && 'node-bloom',
                   ].filter(Boolean).join(' ')}
                   style={{ left: n.x, top: n.y, width: NODE_W, '--status': STATUS_COLOR[status] } as CSSProperties}
-                  onPointerDown={(e) => camera.startItemDrag(n.id, e)}
+                  onContextMenu={onNodeMenu(n.id)}
+                  onPointerDown={(e) => canEdit && camera.startItemDrag(n.id, e)}
                   onClick={(e) => {
                     e.stopPropagation()
                     if (!camera.wasDragged()) setSelectedNodeId(n.id)
@@ -551,7 +683,15 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
                     <span className="node-type">{n.type}</span>
                     {detailed && n.comments.length > 0 && <span className="node-comments">💬 {n.comments.length}</span>}
                   </div>
-                  <div className="node-title">{n.title}</div>
+                  {editing?.kind === 'node' && editing.id === n.id ? (
+                    <InlineEdit initial={n.title} label="Node title" onCancel={() => setEditing(null)} onCommit={(v) => {
+                      setEditing(null)
+                      const title = v.trim()
+                      if (title && title !== n.title) run(renameNode(n.id, title))
+                    }} />
+                  ) : (
+                    <div className="node-title">{n.title}</div>
+                  )}
                   {detailed && <div className="node-takeaway">{n.takeaway}</div>}
                   {detailed && selected && <div className="node-hint">Double-click for brief · hold Shift for wheel</div>}
                 </div>
@@ -660,6 +800,7 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
         />
       )}
 
+      {ctx.menu && <ContextMenu x={ctx.menu.x} y={ctx.menu.y} label={ctx.menu.target.kind === 'node' ? 'Node actions' : ctx.menu.target.kind === 'box' ? 'Box actions' : 'Canvas actions'} items={menuItems(ctx.menu.target)} onClose={ctx.close} />}
       {toast && <div className="toast panel">{toast}</div>}
     </div>
   )
@@ -669,15 +810,17 @@ interface BoardViewProps {
   boardId: string
   /** A full KanvasApi works; the canvas only uses api.boards. */
   api: BoardApi
+  /** Fly to this node and select it once the board has loaded. Unknown ids are ignored. */
+  focusNodeId?: string
 }
 
 /**
  * The canvas for one board (seam with the app shell: rendered at /board/:id).
  * Loads the board, keeps it in a BoardStore, and saves every edit as an op batch.
  */
-export function BoardView({ boardId, api }: BoardViewProps) {
+export function BoardView({ boardId, api, focusNodeId }: BoardViewProps) {
   const [state, setState] = useState<
-    { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; store: BoardStore; progress: ProgressStore }
+    { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; store: BoardStore; progress: ProgressStore; canEdit: boolean }
   >({ status: 'loading' })
 
   useEffect(() => {
@@ -685,11 +828,20 @@ export function BoardView({ boardId, api }: BoardViewProps) {
     let store: BoardStore | undefined
     setState({ status: 'loading' })
     loadBoardStore(api, boardId)
-      .then(({ store: s, progress }) => {
+      .then(async ({ store: s, progress, projectId }) => {
         store = s
+        // Role from the project when the API has one (the standalone demo has none and can edit).
+        let canEdit = true
+        if (api.projects) {
+          try {
+            canEdit = can((await api.projects.get(projectId)).role, 'edit')
+          } catch {
+            canEdit = false
+          }
+        }
         if (cancelled) return s.dispose()
         setActiveBoardStore(s)
-        setState({ status: 'ready', store: s, progress: createProgressStore(api, boardId, progress) })
+        setState({ status: 'ready', store: s, progress: createProgressStore(api, boardId, progress), canEdit })
       })
       .catch((err: unknown) => {
         if (!cancelled) setState({ status: 'error', message: err instanceof Error ? err.message : (err as { message?: string })?.message ?? 'Could not load the board' })
@@ -710,8 +862,10 @@ export function BoardView({ boardId, api }: BoardViewProps) {
       key={boardId}
       store={state.store}
       progressStore={state.progress}
+      canEdit={state.canEdit}
       team={boardId === DEMO_BOARD_ID ? demoTeamProgress : {}}
       initialComments={boardId === DEMO_BOARD_ID ? demoComments : {}}
+      focusNodeId={focusNodeId}
     />
   )
 }
