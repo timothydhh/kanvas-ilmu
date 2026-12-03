@@ -40,6 +40,33 @@ function message(text: string, extra: Record<string, unknown> = {}) {
   })
 }
 
+/** A streamed reply that writes `pieces` as text deltas, then stops for `stop`. */
+function sse(pieces: string[], stop = 'end_turn', model = 'claude-opus-5-5') {
+  const events: Record<string, unknown>[] = [
+    {
+      type: 'message_start',
+      message: { id: 'msg_1', type: 'message', role: 'assistant', model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 1000, output_tokens: 1 } },
+    },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    ...pieces.map((text) => ({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } })),
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 500 } },
+    { type: 'message_stop' },
+  ]
+  const body = events.map((e) => `event: ${String(e.type)}\ndata: ${JSON.stringify(e)}\n\n`).join('')
+  return new Response(body, { headers: { 'content-type': 'text/event-stream' } })
+}
+
+/** Runs a stream to its end: the pieces it yielded and what it returned. */
+async function drain(gen: AsyncGenerator<string, unknown>) {
+  const pieces: string[] = []
+  for (;;) {
+    const next = await gen.next()
+    if (next.done) return { pieces, end: next.value }
+    pieces.push(next.value)
+  }
+}
+
 function apiError(status: number, type: string) {
   return Response.json({ type: 'error', error: { type, message: `upstream says ${type} for ${KEY}` } }, { status })
 }
@@ -141,6 +168,34 @@ describe('AnthropicAdapter', () => {
 })
 
 describe('usageOf', () => {
+  it('streams the JSON text as it arrives, with the schema and without checking it', async () => {
+    // Breaks ExpandDraftSchema on purpose: streamed pieces are checked by the caller, not here.
+    const pieces = ['{"nodes":[', '{"key":"k1","title":""}', ']}']
+    const { fetch, calls } = stub(() => sse(pieces))
+    const { pieces: got, end } = await drain(adapter(fetch).streamJson(request()))
+
+    expect(got).toEqual(pieces)
+    expect(end).toEqual({ usage: { model: 'claude-opus-5-5', tokensIn: 1000, tokensOut: 500, costUsd: 0.014 }, complete: true })
+    expect(calls[0].body).toMatchObject({ stream: true, output_config: { effort: 'medium', format: { type: 'json_schema' } }, fallbacks: 'default' })
+    expect(JSON.stringify(calls[0].body.output_config)).toContain('"title"')
+  })
+
+  it('marks a streamed answer cut off at the token limit as incomplete', async () => {
+    const { fetch } = stub(() => sse(['{"nodes":[{"key":"k1"'], 'max_tokens'))
+    const { end } = await drain(adapter(fetch).streamJson(request()))
+    expect(end).toMatchObject({ complete: false })
+  })
+
+  it('rejects a streamed refusal and maps stream failures like generate does', async () => {
+    const refusal = await drain(adapter(stub(() => sse([], 'refusal')).fetch).streamJson(request())).catch((e: unknown) => e)
+    expect(refusal).toMatchObject({ code: 'provider_error', retryable: false })
+
+    const overloaded = await drain(adapter(stub(() => apiError(529, 'overloaded_error')).fetch).streamJson(request())).catch((e: unknown) => e)
+    expect(overloaded).toBeInstanceOf(ModelError)
+    expect(overloaded).toMatchObject({ code: 'provider_error', retryable: true })
+    expect(String((overloaded as Error).message)).not.toContain(KEY)
+  })
+
   it('prices known models, counts cache tokens as input, and leaves unknown models unpriced', () => {
     expect(usageOf('claude-sonnet-5-5', { input_tokens: 1_000_000, output_tokens: 100_000 }).costUsd).toBeCloseTo(3)
     const cached = usageOf('claude-opus-5-5', { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 1_000_000, cache_read_input_tokens: 1_000_000 })
