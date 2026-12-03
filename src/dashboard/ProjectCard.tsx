@@ -85,13 +85,13 @@ export function ProjectCard({ api, project, actions, draggable, onOpen, onDragSt
   const members = project.members.map((m) => m.name)
 
   return (
-    <article className="card" draggable={draggable} onDragStart={(e) => { e.dataTransfer.setData('text/plain', project.id); onDragStart?.() }} onDragEnd={onDragEnd} onContextMenu={onContextMenu} onKeyDown={onKeyDown}>
+    <article className="card" data-project-id={project.id} draggable={draggable} onDragStart={(e) => { e.dataTransfer.setData('text/plain', project.id); onDragStart?.() }} onDragEnd={onDragEnd} onContextMenu={onContextMenu} onKeyDown={onKeyDown}>
       <button type="button" className="card-main" aria-label={t('dashboard.project.open', { name: project.name })} onClick={() => void open()}>
         <Thumbnail snapshot={board?.snapshot ?? null} url={serverThumb} onImageError={() => setFailedUrl(project.thumbnailUrl ?? null)} />
         <div className="card-info">
           <h3>{project.pinned && <span title={t('dashboard.project.pinned')}>📌 </span>}{project.name}</h3>
           <div className="card-meta">
-            <span className="chip">{project.type === 'study' ? t('dashboard.project.study') : t('dashboard.project.work')}</span>
+            <span className="proj-chip">{project.type === 'study' ? t('dashboard.project.study') : t('dashboard.project.work')}</span>
             <span>{t(project.type === 'study' ? 'dashboard.project.covered' : 'dashboard.project.done', { percent })}</span>
           </div>
           <div className="progress" role="presentation"><i style={{ width: `${percent}%` }} /></div>
