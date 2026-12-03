@@ -149,6 +149,14 @@ describe('extractText: PPTX', () => {
 })
 
 describe('extractText: other formats', () => {
+  it('drops a lone surrogate from an entity, so the text can be stored, and keeps real emoji', async () => {
+    const xml = '<w:document xmlns:w="w"><w:body><w:p><w:r><w:t>A&#xD800;&#x1F600;B&#xDC00;</w:t></w:r></w:p></w:body></w:document>'
+    const docx = zipSync({ '[Content_Types].xml': strToU8('<Types/>'), 'word/document.xml': strToU8(xml) })
+    const out = await extractText(aiFile('notes.docx', MIME.docx, docx))
+    expect(out.pages).toEqual([{ page: null, text: 'A\u{1F600}B' }])
+    expect(encodeURIComponent(out.pages[0].text)).toBeTruthy() // throws on a lone surrogate
+  })
+
   it('reads a Word document as one page without a number, one line per paragraph', async () => {
     const out = await extractText(aiFile('notes.docx', MIME.docx, makeDocx(['Heading', 'First   paragraph.', '', 'Second &amp; last.'])))
     expect(out).toEqual({ unit: null, pageCount: null, truncated: false, pages: [{ page: null, text: 'Heading\nFirst paragraph.\nSecond &amp; last.' }] })
