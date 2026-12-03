@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
-import { ModelError, type ModelAdapter, type ModelResult, type ModelUsage, type StructuredRequest } from '../model'
+import { ModelError, type ModelAdapter, type ModelResult, type ModelUsage, type StreamEnd, type StructuredRequest } from '../model'
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
@@ -64,6 +64,34 @@ export class AnthropicAdapter implements ModelAdapter {
     const parsed = request.schema.safeParse(response.parsed_output)
     if (!parsed.success) throw new ModelError('invalid_output', `The ${request.task} output does not match the schema.`)
     return { output: parsed.data, usage: usageOf(response.model, response.usage) }
+  }
+
+  async *streamJson(request: StructuredRequest<unknown>): AsyncGenerator<string, StreamEnd, void> {
+    const fallback = FALLBACK_MODELS.has(this.model)
+    // The schema without the SDK's parser, which would fail the whole answer for one bad field at the end.
+    const { schema } = betaZodOutputFormat(request.schema)
+    let final
+    try {
+      const stream = this.client.beta.messages.stream(
+        {
+          model: this.model,
+          max_tokens: this.maxTokens,
+          system: request.system,
+          messages: request.messages,
+          output_config: { effort: this.effort, format: { type: 'json_schema', schema } },
+          ...(fallback ? { betas: [FALLBACK_BETA], fallbacks: 'default' as const } : {}),
+        },
+        { signal: request.signal },
+      )
+      for await (const event of stream) {
+        if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') yield event.delta.text
+      }
+      final = await stream.finalMessage()
+    } catch (err) {
+      throw toModelError(err, request.signal)
+    }
+    if (final.stop_reason === 'refusal') throw new ModelError('provider_error', 'The model declined this request.', false)
+    return { usage: usageOf(final.model, final.usage), complete: final.stop_reason !== 'max_tokens' }
   }
 }
 
