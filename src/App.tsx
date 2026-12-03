@@ -19,10 +19,12 @@ import { ContextMenu, useContextMenu, type MenuItem } from './ui/ContextMenu'
 import { can } from './settings/permissions'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
+import { Toolbar } from './canvas/Toolbar'
+import { PLACE_TOOLS, TOOL_BY_KEY, type Tool } from './canvas/tools'
 import { ExpandCard } from './ui/ExpandCard'
 import type { Rect } from './ui/expandMath'
 import {
-  addConnectedNode, BOX_THEMES, deleteBox, deleteNode, duplicateNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
+  addConnectedNode, addSiblingNode, newNoteAt, BOX_THEMES, deleteBox, deleteNode, duplicateNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
   type Built,
 } from './canvas/boardActions'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
@@ -149,11 +151,15 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const toastTimer = useRef<number>()
 
   // Latest state for event listeners registered once.
+  const [tool, setTool] = useState<Tool>('select')
+  /** The box being drawn with the Box tool (world coordinates). */
+  const [boxDraft, setBoxDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const boxStart = useRef<{ x: number; y: number } | null>(null)
   /** Quick Look: the node shown full size, and the rect it grows from. */
   const [look, setLook] = useState<{ id: string; from: Rect | null } | null>(null)
 
-  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look })
-  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look }
+  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool })
+  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool }
 
   const camera = useCanvasCamera({
     initial: { x: 40, y: 60, scale: 0.5 },
@@ -527,11 +533,24 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       } else if (e.key === 'Escape') {
         setBriefNodeId(null)
         setShowCoverage(false)
+        setTool('select')
+        setBoxDraft(null)
+        boxStart.current = null
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector('dialog[open]')) {
+        const key = e.key.toLowerCase()
+        const t = TOOL_BY_KEY.get(key)
+        if (t && (canEdit || !t.edit)) setTool(t.id)
+        else if (key === 'o' && live.current.selectedNodeId) openBrief(live.current.selectedNodeId)
+        else if (e.key === '/' && canEdit) {
+          e.preventDefault()
+          window.dispatchEvent(new CustomEvent('kanvas:ask-ai'))
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [openWheelAt, camera.mouseRef])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openWheelAt, camera.mouseRef, canEdit])
 
   // ---- guided path (spec 5.1) ----
   const continueLearning = () => {
@@ -562,10 +581,12 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const coverage = useMemo(() => {
     const pct = (nodes: ViewNode[]) =>
       nodes.length ? Math.round((nodes.filter((n) => effectiveStatus(n) === 'mastered').length / nodes.length) * 100) : 0
+    // Sticky notes and text labels aren't learning content, so they don't count.
+    const counted = graph.nodes.filter((n) => n.kind !== 'note')
     return {
-      total: pct(graph.nodes),
+      total: pct(counted),
       perCluster: graph.clusters.map((c) => {
-        const nodes = graph.nodes.filter((n) => n.clusterId === c.id)
+        const nodes = counted.filter((n) => n.clusterId === c.id)
         return { cluster: c, pct: pct(nodes), done: nodes.filter((n) => effectiveStatus(n) === 'mastered').length, count: nodes.length }
       }),
     }
@@ -591,6 +612,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     setSelectedNodeId(id)
     setLook({ id, from: el ? el.getBoundingClientRect() : null })
   }, [])
+  /** Put keyboard focus back on a node (after in-place editing) so Tab / Enter keep building the map. */
+  const focusNodeSoon = (id: string) => window.setTimeout(() => document.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`)?.focus(), 40)
   const openLookRef = useRef(openLook)
   openLookRef.current = openLook
 
@@ -610,8 +633,35 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       <div className={`main-view ${sub ? 'is-hidden' : ''}`}>
         <div
           ref={camera.viewportRef}
-          className={`viewport ${camera.dragging ? 'is-grabbing' : ''} ${camera.spacePan ? 'is-space-pan' : ''}`}
+          className={`viewport tool-${tool} ${camera.dragging ? 'is-grabbing' : ''} ${camera.spacePan ? 'is-space-pan' : ''}`}
           {...camera.handlers}
+          onPointerDownCapture={(e) => {
+            // Box tool: dragging draws a box instead of panning.
+            if (tool !== 'box' || !canEdit || e.button !== 0 || (e.target as HTMLElement).closest('.toolbar')) return
+            e.stopPropagation()
+            e.currentTarget.setPointerCapture(e.pointerId)
+            const w = worldAt(e)
+            boxStart.current = w
+            setBoxDraft({ x: w.x, y: w.y, w: 0, h: 0 })
+          }}
+          onPointerMoveCapture={(e) => {
+            const s = boxStart.current
+            if (!s) return
+            e.stopPropagation()
+            const w = worldAt(e)
+            setBoxDraft({ x: Math.min(s.x, w.x), y: Math.min(s.y, w.y), w: Math.abs(w.x - s.x), h: Math.abs(w.y - s.y) })
+          }}
+          onPointerUpCapture={(e) => {
+            const s = boxStart.current
+            if (!s) return
+            e.stopPropagation()
+            boxStart.current = null
+            const d = boxDraft
+            setBoxDraft(null)
+            setTool('select')
+            const big = d && d.w >= 60 && d.h >= 60
+            created(big ? newBoxAt(store.getSnapshot(), d.x, d.y, d.w, d.h) : newBoxAt(store.getSnapshot(), s.x, s.y), 'box', true)
+          }}
           onContextMenu={(e) => {
             if (live.current.wheel) return e.preventDefault()
             ctx.onContextMenu({ kind: 'canvas', at: worldAt(e) })(e)
@@ -619,7 +669,22 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           onClick={(e) => {
             if (camera.wasDragged()) return
             const t = e.target as HTMLElement
-            if (!t.closest('[data-node-id]')) setSelectedNodeId(null)
+            if (t.closest('[data-node-id]') || t.closest('.toolbar')) return
+            if (canEdit && PLACE_TOOLS.has(tool)) {
+              const at = worldAt(e)
+              const board = store.getSnapshot()
+              setTool('select')
+              created(tool === 'node' ? newNodeAt(board, at.x, at.y) : newNoteAt(board, at.x, at.y, tool === 'text'), 'node', true)
+              return
+            }
+            setSelectedNodeId(null)
+          }}
+          onDoubleClick={(e) => {
+            // Double-click empty canvas (or empty space in a box) to make a node there.
+            const t = e.target as HTMLElement
+            if (!canEdit || tool !== 'select' || t.closest('[data-node-id]') || t.closest('.cluster-label') || t.closest('.toolbar') || t.closest('input')) return
+            const at = worldAt(e)
+            created(newNodeAt(store.getSnapshot(), at.x, at.y), 'node', true)
           }}
         >
           <div ref={camera.gridRef} className="grid-layer" />
@@ -628,6 +693,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             className={`world ${detailed ? 'is-detailed' : 'is-overview'}`}
             style={{ width: WORLD.w, height: WORLD.h }}
           >
+            {boxDraft && <div className="cluster-draft" style={{ left: boxDraft.x, top: boxDraft.y, width: boxDraft.w, height: boxDraft.h }} />}
             {graph.clusters.map((c) => {
               const cov = coverage.perCluster.find((p) => p.cluster.id === c.id)!
               return (
@@ -699,6 +765,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   className={[
                     'node',
                     selected && 'is-selected',
+                    n.kind === 'note' && (n.type === 'Text' ? 'is-text' : 'is-sticky'),
                     cluster && !cluster.unlocked && 'fog-node',
                     bloomId === n.id && 'node-bloom',
                   ].filter(Boolean).join(' ')}
@@ -707,11 +774,22 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   onFocus={() => setSelectedNodeId(n.id)}
                   onKeyDown={(e) => {
                     if (e.target !== e.currentTarget) return
-                    if (e.key === 'Enter') openBrief(n.id)
-                    else ctx.onKeyDown({ kind: 'node', id: n.id })(e)
+                    const board = store.getSnapshot()
+                    if (canEdit && e.key === 'Tab' && !e.shiftKey) {
+                      e.preventDefault()
+                      created(addConnectedNode(board, n.id), 'node', true) // Tab: connected child
+                    } else if (canEdit && e.key === 'Enter') {
+                      e.preventDefault()
+                      created(addSiblingNode(board, n.id), 'node', true) // Enter: sibling
+                    } else if (e.key === 'Enter') openBrief(n.id)
+                    else if (canEdit && e.key === 'F2') setEditing({ kind: 'node', id: n.id })
+                    else if (canEdit && (e.key === 'Delete' || e.key === 'Backspace')) {
+                      e.preventDefault()
+                      run(deleteNode(n.id), () => setSelectedNodeId(null), 'Deleted. Press Ctrl+Z to undo.')
+                    } else ctx.onKeyDown({ kind: 'node', id: n.id })(e)
                   }}
                   onContextMenu={onNodeMenu(n.id)}
-                  onPointerDown={(e) => canEdit && camera.startItemDrag(n.id, e)}
+                  onPointerDown={(e) => canEdit && tool === 'select' && camera.startItemDrag(n.id, e)}
                   onClick={(e) => {
                     e.stopPropagation()
                     if (!camera.wasDragged()) setSelectedNodeId(n.id)
@@ -722,13 +800,14 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   }}
                 >
                   <div className="node-head">
-                    <span className="node-status" title={STATUS_LABEL[status]} />
-                    <span className="node-type">{n.type}</span>
+                    {n.kind !== 'note' && <span className="node-status" title={STATUS_LABEL[status]} />}
+                    {n.kind !== 'note' && <span className="node-type">{n.type}</span>}
                     {detailed && n.comments.length > 0 && <span className="node-comments">💬 {n.comments.length}</span>}
                   </div>
                   {editing?.kind === 'node' && editing.id === n.id ? (
-                    <InlineEdit initial={n.title} label="Node title" onCancel={() => setEditing(null)} onCommit={(v) => {
+                    <InlineEdit initial={n.title} label="Node title" onCancel={() => { setEditing(null); focusNodeSoon(n.id) }} onCommit={(v) => {
                       setEditing(null)
+                      focusNodeSoon(n.id)
                       const title = v.trim()
                       if (title && title !== n.title) run(renameNode(n.id, title))
                     }} />
@@ -789,6 +868,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             </div>
           </div>
         )}
+
+        <Toolbar tool={tool} onTool={setTool} canEdit={canEdit} onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai'))} />
 
         <footer className="hud-bottom">
           <div className="hints panel">

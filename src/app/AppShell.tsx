@@ -40,8 +40,14 @@ function BoardRoute({ api, boardId, nodeId, renderBoard }: { api: KanvasApi; boa
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') { e.preventDefault(); setAiOpen(true) }
     }
+    // The canvas toolbar (and its `/` key) asks for the dialog with this event.
+    const onAsk = () => setAiOpen(true)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('kanvas:ask-ai', onAsk)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      window.removeEventListener('kanvas:ask-ai', onAsk)
+    }
   }, [])
 
   // The user accepted the proposal. Until the canvas has a proposal preview (A1.8), accepting
