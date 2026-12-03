@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "start": "tsx src/index.ts",
+    "build": "node build.mjs",
+    "start:prod": "node --enable-source-maps dist/index.js",
     "lint": "tsc --noEmit",
     "test": "vitest run",
     "eval": "tsx src/ai/eval/cli.ts"
@@ -26,6 +28,7 @@
     "@electric-sql/pglite": "^0.6.1",
     "@types/node": "^22.20.7",
     "@types/pg": "^8.23.1",
+    "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
