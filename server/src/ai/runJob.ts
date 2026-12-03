@@ -8,7 +8,8 @@ import { ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, p
 import { focusOnProposal, friendTurn, openConversation, usageEvent } from './friend/engine'
 import { ModelError, type ModelAdapter, type ModelUsage, type StructuredRequest } from './model'
 import type { AiBoard, AiCaller, AiConversation, AiFile, AiJobFinish, AiPorts } from './ports'
-import { EXPAND_SYSTEM, expandMessages, OUTLINE_SYSTEM, outlineMessages, retryNote } from './prompts'
+import { EXPAND_SYSTEM, expandMessages, OUTLINE_SYSTEM, outlineMessages, retryNote, type OutlineMaterial } from './prompts'
+import { ExtractError, fileMaterial } from './extract/material'
 import { repairDraft, type RepairedDraft } from './validate'
 
 export interface JobDeps {
@@ -117,12 +118,12 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
       return
     }
 
-    const material = turn ? turn.material : ingest(job)
+    const warnings: string[] = []
+    const material = turn ? turn.material : await ingest(job, warnings, signal)
     yield progress('ingest')
 
     signal?.throwIfAborted()
     let ops: Op[]
-    const warnings: string[] = []
     if (request.kind === 'expand_node') {
       const node = board.snapshot.nodes.find((n) => n.id === request.nodeId) as GraphNode
       const call = { task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(board.snapshot, node, request.mode, { selection: request.selection }), schema: ExpandDraftSchema, signal }
@@ -248,18 +249,22 @@ function addUsage(a: ModelUsage, b: ModelUsage): ModelUsage {
   return { model: b.model, tokensIn: a.tokensIn + b.tokensIn, tokensOut: a.tokensOut + b.tokensOut, ...(cost === undefined ? {} : { costUsd: cost }) }
 }
 
-function ingest({ request, file }: PreparedJob): { topic: string } | { text: string } | null {
+async function ingest({ request, file }: PreparedJob, warnings: string[], signal: AbortSignal | undefined): Promise<OutlineMaterial | null> {
   if (request.kind !== 'generate_map') return null
   const input = request.input
   if (input.kind === 'topic') return { topic: input.topic }
   if (input.kind === 'text') return { text: input.text }
   if (input.kind === 'url') throw new StreamError('input_unreadable', 'Reading web pages is not available yet.')
-  if (file && (file.mimeType.startsWith('text/') || file.mimeType === 'application/markdown')) {
-    const text = new TextDecoder().decode(file.bytes).trim()
-    if (text) return { text }
+  if (!file) throw new StreamError('input_unreadable', "Can't read this file.")
+  // Small files are read inline for now; long ones are cut to the prompt budget with a warning.
+  try {
+    const { material, warning } = await fileMaterial(file, { signal })
+    if (warning) warnings.push(warning)
+    return material
+  } catch (err) {
+    if (err instanceof ExtractError) throw new StreamError('input_unreadable', err.message)
+    throw err
   }
-  // PDF and slide extraction arrives with C1.2.
-  throw new StreamError('input_unreadable', `Can't read ${file?.name ?? 'this file'} yet.`)
 }
 
 function inputRefOf(request: AiJobRequest): Record<string, unknown> {

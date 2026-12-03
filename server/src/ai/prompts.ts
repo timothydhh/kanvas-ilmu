@@ -17,8 +17,13 @@ export interface ExpandMessageOptions extends NodeContextOptions {
   selection?: string
 }
 
-export function outlineMessages(material: { topic: string } | { text: string }): ModelMessage[] {
-  return [{ role: 'user', content: 'topic' in material ? `Topic: ${material.topic}` : `Material:\n${material.text}` }]
+/** `pages` says the text carries `[page N]` or `[slide N]` markers. */
+export type OutlineMaterial = { topic: string } | { text: string; pages?: 'page' | 'slide' }
+
+export function outlineMessages(material: OutlineMaterial): ModelMessage[] {
+  if ('topic' in material) return [{ role: 'user', content: `Topic: ${material.topic}` }]
+  const markers = material.pages ? `Each ${material.pages} starts with a [${material.pages} N] marker.\n` : ''
+  return [{ role: 'user', content: `${markers}Material:\n${material.text}` }]
 }
 
 /** Every mode gets the same surrounding subgraph (C1.7). `options.chunks` is the seam for source passages (C1.2). */
