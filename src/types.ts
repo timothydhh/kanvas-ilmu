@@ -3,7 +3,7 @@
  * (src/shared/types.ts); the View* types are what components render: shared
  * board data joined with the user's private progress, comments, and drag state.
  */
-import type { ClusterTheme, MasteryStatus, QuizItem } from './shared/types'
+import type { ClusterTheme, MasteryStatus, NodeKind, QuizItem } from './shared/types'
 
 export type {
   BoardSnapshot,
@@ -38,6 +38,8 @@ export interface ViewCluster {
 
 export interface ViewNode {
   id: string
+  /** 'note' = sticky note or text label (not counted in coverage). */
+  kind: NodeKind
   /** '' when the node isn't in a box. */
   clusterId: string
   title: string

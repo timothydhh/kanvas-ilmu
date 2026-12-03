@@ -3,7 +3,7 @@ import { checkBatch, invertOps, applyOps, OP_SCHEMA_VERSION, type Op } from '../
 import { demoBoard } from '../shared/fixtures/demoBoard'
 import { sampleBoard } from '../shared/fixtures/sampleBoard'
 import type { BoardSnapshot } from '../shared/types'
-import { addConnectedNode, clusterAt, deleteBox, deleteNode, duplicateNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode } from './boardActions'
+import { addConnectedNode, addSiblingNode, branchOut, clusterAt, connectNodes, groupIntoBox, LINK_LABELS, nodesInRect, deleteBox, deleteNode, deleteNodes, duplicateNode, newBoxAt, newNodeAt, newNoteAt, recolorBox, renameBox, renameNode } from './boardActions'
 
 const batch = (ops: Op[]) => ({ batchId: 'b', schemaVersion: OP_SCHEMA_VERSION, boardId: 'x', author: { type: 'user' as const, id: 'u' }, ops, state: 'applied' as const, baseVersion: 0, createdAt: '2026-12-02T10:00:00Z' })
 const valid = (board: BoardSnapshot, ops: Op[]) => checkBatch(board, batch(ops))
@@ -64,5 +64,100 @@ describe('canvas actions are valid single batches that undo cleanly', () => {
   it('a node dropped in a box gets that box', () => {
     const b = newNodeAt(demoBoard, 300, 300)
     expect(applyOps(demoBoard, b.ops).nodes.find((x) => x.id === b.id)?.clusterId).toBe('c1')
+  })
+})
+
+describe('toolbar and keyboard actions', () => {
+  it('sticky notes and text labels are note nodes that validate', () => {
+    const sticky = newNoteAt(demoBoard, 300, 300, false)
+    const text = newNoteAt(demoBoard, 300, 300, true)
+    for (const b of [sticky, text]) expect(valid(demoBoard, b.ops).errors).toEqual([])
+    const g = applyOps(demoBoard, text.ops)
+    expect(g.nodes.find((n) => n.id === text.id)).toMatchObject({ kind: 'note', type: 'Text', title: 'Text' })
+    expect(applyOps(demoBoard, sticky.ops).nodes.find((n) => n.id === sticky.id)).toMatchObject({ kind: 'note', title: 'Note' })
+  })
+
+  it('a drawn box keeps the size you drew and never goes below the minimum', () => {
+    const b = newBoxAt(demoBoard, 100, 100, 700, 420)
+    expect(applyOps(demoBoard, b.ops).clusters.find((c) => c.id === b.id)).toMatchObject({ w: 700, h: 420 })
+    expect(applyOps(demoBoard, newBoxAt(demoBoard, 0, 0, 5, 5).ops).clusters[demoBoard.clusters.length]).toMatchObject({ w: 40, h: 40 })
+  })
+
+  it('a sibling shares the parent: same incoming edge label, same box, placed below', () => {
+    const b = addSiblingNode(demoBoard, 'n6')! // n6 has incoming edges (n4 prerequisite of n6)
+    expect(valid(demoBoard, b.ops).errors).toEqual([])
+    const g = applyOps(demoBoard, b.ops)
+    const sib = g.nodes.find((n) => n.id === b.id)!
+    const n6 = demoBoard.nodes.find((n) => n.id === 'n6')!
+    expect(sib).toMatchObject({ clusterId: n6.clusterId, x: n6.x })
+    expect(sib.y).toBeGreaterThan(n6.y)
+    const edge = g.edges.find((e) => e.to === b.id)!
+    expect(edge.from).toBe(demoBoard.edges.find((e) => e.to === 'n6')!.from)
+    expect(edge.label).toBe(demoBoard.edges.find((e) => e.to === 'n6')!.label)
+  })
+
+  it('a sibling of a node with no parent has no edge, and a custom label is kept', () => {
+    const root = addSiblingNode(demoBoard, 'n1')!
+    expect(root.ops.some((o) => o.op === 'add_edge')).toBe(false)
+    const custom = addSiblingNode(demoBoard, 'n12')! // reached by a custom "evaluated by" edge
+    const e = custom.ops.find((o) => o.op === 'add_edge') as { label: string; customLabel?: string }
+    expect(e).toMatchObject({ label: 'custom', customLabel: 'evaluated by' })
+    expect(valid(demoBoard, custom.ops).errors).toEqual([])
+  })
+
+  it('a sibling that would form a prerequisite cycle can\'t happen (it only copies the parent edge)', () => {
+    for (const n of demoBoard.nodes) expect(valid(demoBoard, addSiblingNode(demoBoard, n.id)!.ops).errors).toEqual([])
+  })
+
+  it('deleting several nodes is one batch that undoes in one step', () => {
+    const ops = deleteNodes(['n1', 'n2', 'n3'])
+    expect(valid(demoBoard, ops).errors).toEqual([])
+    const after = applyOps(demoBoard, ops)
+    expect(after.nodes.some((n) => ['n1', 'n2', 'n3'].includes(n.id))).toBe(false)
+    expect(norm(applyOps(after, invertOps(demoBoard, ops)))).toBe(norm(demoBoard))
+  })
+})
+
+describe('links and multi-select actions', () => {
+  it('connecting two nodes with each label is valid; a prerequisite cycle is rejected', () => {
+    for (const l of LINK_LABELS) {
+      const ops = connectNodes('n1', 'n12', l)
+      expect(valid(demoBoard, ops).errors.filter((e) => e.code !== 'cycle')).toEqual([])
+    }
+    // n1 -> n3 ... n6 -> n7 are prerequisites; closing a loop back must fail.
+    const closing = connectNodes('n9', 'n1', 'prerequisite of')
+    expect(valid(demoBoard, closing).errors[0]?.code).toBe('cycle')
+  })
+
+  it('branching out from a node makes the node and its edge in one batch', () => {
+    const b = branchOut(demoBoard, 'n1', 400, 700, 'example of')
+    expect(b.ops.map((o) => o.op)).toEqual(['add_node', 'add_edge'])
+    expect(valid(demoBoard, b.ops).errors).toEqual([])
+    const g = applyOps(demoBoard, b.ops)
+    expect(g.edges.find((e) => e.to === b.id)).toMatchObject({ from: 'n1', label: 'example of' })
+    expect(norm(applyOps(g, invertOps(demoBoard, b.ops)))).toBe(norm(demoBoard))
+  })
+
+  it('grouping puts the nodes in a new box that holds them, in one undoable batch', () => {
+    const ids = ['n7', 'n8', 'n9']
+    const b = groupIntoBox(demoBoard, ids)!
+    expect(valid(demoBoard, b.ops).errors).toEqual([])
+    const g = applyOps(demoBoard, b.ops)
+    const box = g.clusters.find((c) => c.id === b.id)!
+    for (const id of ids) {
+      const n = g.nodes.find((x) => x.id === id)!
+      expect(n.clusterId).toBe(b.id)
+      expect(n.x).toBeGreaterThanOrEqual(box.x)
+      expect(n.x + 210).toBeLessThanOrEqual(box.x + box.w)
+      expect(n.y).toBeGreaterThanOrEqual(box.y)
+      expect(n.y + 92).toBeLessThanOrEqual(box.y + box.h)
+    }
+    expect(norm(applyOps(g, invertOps(demoBoard, b.ops)))).toBe(norm(demoBoard))
+    expect(groupIntoBox(demoBoard, [])).toBeNull()
+  })
+
+  it('the marquee picks the nodes it overlaps', () => {
+    expect(nodesInRect(demoBoard, { x: 250, y: 300, w: 500, h: 120 }).sort()).toEqual(['n1', 'n2'])
+    expect(nodesInRect(demoBoard, { x: 5000, y: 5000, w: 10, h: 10 })).toEqual([])
   })
 })
