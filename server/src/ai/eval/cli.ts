@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FakeModelAdapter } from '../fakeModel'
 import { formatFindResult, isFindSetFile, loadFindSet, runFindSet } from './findSet'
+import { formatFriendResult, isFriendSetFile, loadFriendSet, runFriendSet } from './friendSet'
 import { formatResult, loadEvalSet, runEvalSet } from './run'
 
 const SETS_DIR = fileURLToPath(new URL('../../../../evals/sets/', import.meta.url))
@@ -26,6 +27,13 @@ async function main(args: string[]) {
       const result = runFindSet(loadFindSet(file))
       console.log(`${formatFindResult(result)}\n`)
       if (!result.pass) failed++
+      continue
+    }
+    // Friend sets run whole conversations: goal, questions, starter map.
+    if (isFriendSetFile(file)) {
+      const result = await runFriendSet(loadFriendSet(file), model)
+      console.log(`${formatFriendResult(result)}\n`)
+      failed += result.cases.filter((c) => !c.pass).length
       continue
     }
     const result = await runEvalSet(loadEvalSet(file), model)
