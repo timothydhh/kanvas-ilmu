@@ -64,6 +64,11 @@ export type AiJobRequest =
       kind: 'expand_node'
       nodeId: Id
       mode: ExpandMode
+      /**
+       * Text the user highlighted in the node's brief, at most `LIMITS.maxContentLength` characters.
+       * The new nodes are about this passage but still attach to `nodeId`, and the server still places them.
+       */
+      selection?: string
     })
   | (AiJobBase & {
       kind: 'import_markdown'

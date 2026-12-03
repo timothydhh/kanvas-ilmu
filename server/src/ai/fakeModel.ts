@@ -40,7 +40,8 @@ export class FakeModelAdapter implements ModelAdapter {
 /**
  * Deterministic answers for the tasks the skeleton runs:
  * 'outline' gives one box of five linked concepts named after the material,
- * 'expand' gives two nodes for `deeper` and one otherwise.
+ * 'expand' gives two nodes for `deeper` and one otherwise, named after the highlighted passage when there is one,
+ * else after the node.
  */
 export const defaultScript: FakeScript = ({ task, messages }) => {
   const last = messages[messages.length - 1]?.content ?? ''
@@ -62,13 +63,24 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
   }
 
   if (task === 'expand') {
-    const node = field('Node') ?? 'this idea'
+    const subject = jsonString(field('Highlighted passage'))?.slice(0, 60) ?? field('Node') ?? 'this idea'
     const mode = field('Mode')
-    if (mode === 'deeper') return { nodes: [{ key: 'x1', title: `Detail: ${node}` }, { key: 'x2', title: `Why ${node} matters` }] }
-    return { nodes: [{ key: 'x1', title: mode === 'example' ? `Example of ${node}` : `${node} is like…` }] }
+    if (mode === 'deeper') return { nodes: [{ key: 'x1', title: `Detail: ${subject}` }, { key: 'x2', title: `Why ${subject} matters` }] }
+    return { nodes: [{ key: 'x1', title: mode === 'example' ? `Example of ${subject}` : `${subject} is like…` }] }
   }
 
   throw new ModelError('invalid_output', `the fake has no script for task ${task}`)
+}
+
+/** The passage line holds a JSON string; anything else reads as no passage. */
+function jsonString(raw: string | undefined): string | undefined {
+  if (!raw) return undefined
+  try {
+    const value: unknown = JSON.parse(raw)
+    return typeof value === 'string' ? value : undefined
+  } catch {
+    return undefined
+  }
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {

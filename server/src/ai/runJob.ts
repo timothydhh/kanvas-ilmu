@@ -103,7 +103,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     const warnings: string[] = []
     if (request.kind === 'expand_node') {
       const node = board.snapshot.nodes.find((n) => n.id === request.nodeId) as GraphNode
-      const res = await model.generate({ task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(board.snapshot, node, request.mode), schema: ExpandDraftSchema, signal })
+      const res = await model.generate({ task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(board.snapshot, node, request.mode, { selection: request.selection }), schema: ExpandDraftSchema, signal })
       usage = res.usage
       yield progress('outline')
       yield progress('connect')
