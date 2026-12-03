@@ -83,6 +83,21 @@ describe('folders and projects', () => {
   })
 })
 
+describe('project dates (C-2 CalendarDate)', () => {
+  it('stores calendar days as-is, rejects timestamps and impossible dates, and clears with null', async () => {
+    const { api, ws, project } = await setup()
+    expect((await api.projects.update(project.id, { examDate: '2026-12-10' })).examDate).toBe('2026-12-10')
+    for (const bad of ['2026-12-09T17:00:00.000Z', '12/10/2026', '2026-02-31', '2026-13-01']) {
+      expect(await code(api.projects.update(project.id, { examDate: bad }))).toBe('invalid_input')
+    }
+    expect((await api.projects.update(project.id, { name: 'Bio 2' })).examDate).toBe('2026-12-10')
+    expect((await api.projects.update(project.id, { examDate: null })).examDate).toBeUndefined()
+    const work = await api.projects.create({ workspaceId: ws.id, folderId: null, name: 'Launch', type: 'project', deadline: '2027-01-31' })
+    expect(work.deadline).toBe('2027-01-31')
+    expect((await api.projects.update(work.id, { deadline: null })).deadline).toBeUndefined()
+  })
+})
+
 describe('boards.submitOps', () => {
   it('applies, bumps version, and is idempotent by batchId', async () => {
     const { api, board } = await setup()
@@ -188,7 +203,7 @@ describe('ai.run', () => {
     expect(events[0].type).toBe('job')
     const done = last(events)
     expect(done?.type).toBe('done')
-    if (done?.type !== 'done') throw new Error('unreachable')
+    if (done?.type !== 'done' || !done.batch) throw new Error('unreachable')
     expect(done.batch.state).toBe('proposed')
     expect(events.filter((e) => e.type === 'ops').flatMap((e) => (e.type === 'ops' ? e.ops : []))).toEqual(done.batch.ops)
     // Nothing touched the board until it's submitted.
@@ -204,7 +219,7 @@ describe('ai.run', () => {
     expect(last(ex)?.type).toBe('done')
     const md = await collect(api, { kind: 'import_markdown', boardId: board.id, baseVersion: 1, markdown: '# Unit 1\n- One\n- Two\n# Unit 2\n- Three' })
     const done = last(md)
-    expect(done?.type === 'done' && done.batch.ops.filter((o: Op) => o.op === 'add_cluster').length).toBe(2)
+    expect(done?.type === 'done' && done.batch?.ops.filter((o: Op) => o.op === 'add_cluster').length).toBe(2)
     const empty = await collect(api, { kind: 'import_markdown', boardId: board.id, baseVersion: 1, markdown: 'no list here' })
     expect(last(empty)).toMatchObject({ type: 'error', code: 'input_unreadable' })
   })

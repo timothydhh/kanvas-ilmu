@@ -1,0 +1,164 @@
+/**
+ * Pure builders for the canvas editing actions (context menu now, toolbar and
+ * keyboard later). Each returns the ops for ONE batch, so one user action is
+ * one undo step. They only read the board; the BoardStore validates and saves.
+ */
+import type { Op } from '../shared/ops'
+import type { EdgeLabel } from '../shared/types'
+import type { BoardSnapshot, Cluster, ClusterTheme, GraphNode, Id, NodeKind } from '../shared/types'
+
+export const newId = (): Id => crypto.randomUUID()
+
+const THEMES: ClusterTheme[] = ['emerald', 'indigo', 'amber', 'teal']
+const WORLD_MIN = 40
+const WORLD_MAX_X = 2920
+const WORLD_MAX_Y = 2060
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+
+export interface Built {
+  ops: Op[]
+  /** Id of the node or box that was created, to select / edit it afterwards. */
+  id: Id
+}
+
+/** The box that contains a world point (the last one drawn wins, like on screen). */
+export function clusterAt(board: BoardSnapshot, x: number, y: number): Cluster | undefined {
+  return [...board.clusters].reverse().find((c) => x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h)
+}
+
+function addNodeOp(n: Omit<GraphNode, 'id'> & { id: Id }): Op {
+  const { id, clusterId, kind, title, x, y, fields, ...data } = n
+  const op: Extract<Op, { op: 'add_node' }> = { op: 'add_node', id, clusterId, kind, title, x, y }
+  if (Object.keys(data).length) op.data = data
+  if (fields !== undefined) op.fields = fields
+  return op
+}
+
+export interface NewNodeOptions {
+  kind?: NodeKind
+  title?: string
+  /** `Text` makes a bare label; a sticky note has no type. */
+  type?: string
+}
+
+/** A new empty node at a world point, in the box under it (if any). */
+export function newNodeAt(board: BoardSnapshot, x: number, y: number, o: NewNodeOptions = {}): Built {
+  const id = newId()
+  const box = clusterAt(board, x, y)
+  const op: Extract<Op, { op: 'add_node' }> = {
+    op: 'add_node', id, clusterId: box?.id ?? null, kind: o.kind ?? 'concept', title: o.title ?? 'New node',
+    x: clamp(x, WORLD_MIN, WORLD_MAX_X), y: clamp(y, WORLD_MIN, WORLD_MAX_Y),
+  }
+  if (o.type) op.data = { type: o.type }
+  return { id, ops: [op] }
+}
+
+/** A sticky note or a bare text label (kind 'note'), which don't count towards coverage. */
+export const newNoteAt = (board: BoardSnapshot, x: number, y: number, text: boolean): Built =>
+  newNodeAt(board, x, y, text ? { kind: 'note', title: 'Text', type: 'Text' } : { kind: 'note', title: 'Note' })
+
+/** An op that grows a box just enough to hold a node placed at (x, y), or none if it already fits. */
+function growBoxOps(board: BoardSnapshot, clusterId: Id | null, x: number, y: number): Op[] {
+  const box = clusterId ? board.clusters.find((c) => c.id === clusterId) : undefined
+  if (!box) return []
+  const pad = 50
+  const nx = Math.min(box.x, x - pad)
+  const ny = Math.min(box.y, y - pad - 30)
+  const w = Math.max(box.x + box.w, x + 210 + pad) - nx
+  const h = Math.max(box.y + box.h, y + 92 + 40 + pad) - ny
+  return nx !== box.x || ny !== box.y || w !== box.w || h !== box.h ? [{ op: 'update_cluster', id: box.id, patch: { x: nx, y: ny, w, h } }] : []
+}
+
+/** A new node under `nodeId` that shares its parent: same incoming edge (if any), same box. */
+export function addSiblingNode(board: BoardSnapshot, nodeId: Id): Built | null {
+  const n = board.nodes.find((x) => x.id === nodeId)
+  if (!n) return null
+  const id = newId()
+  const x = n.x
+  const y = clamp(n.y + 120, WORLD_MIN, WORLD_MAX_Y)
+  const ops: Op[] = [{ op: 'add_node', id, clusterId: n.clusterId, kind: n.kind === 'note' ? 'note' : 'concept', title: 'New node', x, y }]
+  const incoming = board.edges.find((e) => e.to === nodeId)
+  if (incoming) {
+    const edge: Extract<Op, { op: 'add_edge' }> = { op: 'add_edge', id: newId(), from: incoming.from, to: id, label: incoming.label }
+    if (incoming.customLabel !== undefined) edge.customLabel = incoming.customLabel
+    ops.push(edge)
+  }
+  ops.push(...growBoxOps(board, n.clusterId, x, y))
+  return { id, ops }
+}
+
+/** A new empty box with its top-left corner at a world point (default 520 x 360, or the size you drew). */
+export function newBoxAt(board: BoardSnapshot, x: number, y: number, w = 520, h = 360): Built {
+  const id = newId()
+  return {
+    id,
+    ops: [{ op: 'add_cluster', id, name: 'New box', theme: THEMES[board.clusters.length % THEMES.length], x: clamp(x, WORLD_MIN, WORLD_MAX_X), y: clamp(y, WORLD_MIN, WORLD_MAX_Y), w: Math.max(40, w), h: Math.max(40, h) }],
+  }
+}
+
+/** A copy of a node next to the original, in the same box, without its edges. */
+export function duplicateNode(board: BoardSnapshot, nodeId: Id): Built | null {
+  const n = board.nodes.find((x) => x.id === nodeId)
+  if (!n) return null
+  const id = newId()
+  return { id, ops: [addNodeOp({ ...structuredClone(n), id, title: n.title.length > 190 ? n.title : `${n.title} (copy)`, x: clamp(n.x + 40, WORLD_MIN, WORLD_MAX_X), y: clamp(n.y + 40, WORLD_MIN, WORLD_MAX_Y) })] }
+}
+
+/** A new node to the right of `parentId`, linked from it, as one batch (and the box grows to hold it). */
+export function addConnectedNode(board: BoardSnapshot, parentId: Id): Built | null {
+  const parent = board.nodes.find((x) => x.id === parentId)
+  if (!parent) return null
+  const siblings = board.edges.filter((e) => e.from === parentId).length
+  const id = newId()
+  const x = clamp(parent.x + 265, WORLD_MIN, WORLD_MAX_X)
+  const y = clamp(parent.y - 60 + (siblings % 4) * 120, WORLD_MIN, WORLD_MAX_Y)
+  const ops: Op[] = [
+    { op: 'add_node', id, clusterId: parent.clusterId, kind: 'concept', title: 'New node', x, y },
+    { op: 'add_edge', id: newId(), from: parentId, to: id, label: 'used in' },
+  ]
+  ops.push(...growBoxOps(board, parent.clusterId, x, y))
+  return { id, ops }
+}
+
+export const deleteNode = (id: Id): Op[] => [{ op: 'delete_node', id }]
+export const deleteNodes = (ids: readonly Id[]): Op[] => ids.map((id) => ({ op: 'delete_node', id }))
+export const renameNode = (id: Id, title: string): Op[] => [{ op: 'update_node', id, patch: { title } }]
+export const renameBox = (id: Id, name: string): Op[] => [{ op: 'update_cluster', id, patch: { name } }]
+export const recolorBox = (id: Id, theme: ClusterTheme): Op[] => [{ op: 'update_cluster', id, patch: { theme } }]
+export const deleteBox = (id: Id, keepNodes: boolean): Op[] => [{ op: 'delete_cluster', id, keepNodes }]
+export const BOX_THEMES = THEMES
+
+/** Edge labels offered when you connect two nodes (the shared vocabulary, minus `custom`). */
+export const LINK_LABELS: Exclude<EdgeLabel, 'custom'>[] = ['prerequisite of', 'used in', 'example of', 'part of', 'contrasts with', 'blocks']
+
+/** An edge between two existing nodes. */
+export function connectNodes(from: Id, to: Id, label: Exclude<EdgeLabel, 'custom'>): Op[] {
+  return [{ op: 'add_edge', id: newId(), from, to, label }]
+}
+
+/** A new node dropped at a world point and linked from `from`, as one batch. */
+export function branchOut(board: BoardSnapshot, from: Id, x: number, y: number, label: Exclude<EdgeLabel, 'custom'>): Built {
+  const b = newNodeAt(board, x, y)
+  return { id: b.id, ops: [...b.ops, { op: 'add_edge', id: newId(), from, to: b.id, label }] }
+}
+
+const NODE_W = 210
+const NODE_H = 92
+
+/** A box around the given nodes, and the nodes moved into it, as one batch. */
+export function groupIntoBox(board: BoardSnapshot, ids: readonly Id[]): Built | null {
+  const nodes = board.nodes.filter((n) => ids.includes(n.id))
+  if (nodes.length === 0) return null
+  const pad = 50
+  const x = Math.min(...nodes.map((n) => n.x)) - pad
+  const y = Math.min(...nodes.map((n) => n.y)) - pad - 30
+  const w = Math.max(...nodes.map((n) => n.x + NODE_W)) + pad - x
+  const h = Math.max(...nodes.map((n) => n.y + NODE_H)) + pad - y
+  const box = newBoxAt(board, x, y, w, h)
+  return { id: box.id, ops: [...box.ops, ...nodes.map((n): Op => ({ op: 'update_node', id: n.id, patch: { clusterId: box.id } }))] }
+}
+
+/** Nodes whose card overlaps a world rectangle (for the marquee). */
+export function nodesInRect(board: BoardSnapshot, r: { x: number; y: number; w: number; h: number }): Id[] {
+  return board.nodes.filter((n) => n.x < r.x + r.w && n.x + NODE_W > r.x && n.y < r.y + r.h && n.y + NODE_H > r.y).map((n) => n.id)
+}

@@ -1,7 +1,7 @@
 /**
- * C-3 AI jobs and stream format (shared contract, PRD §8).
+ * C-3 AI jobs and stream format (shared contract, PRD §8, Study Friend §8.1).
  *
- * Author: Track B (Backend & AI). Reviewer: Track A (Canvas & UX).
+ * Author: Track C (AI & Friend, @nicklj22). Reviewers: Track A (Canvas & UX), Track B (Backend & Platform).
  *
  * Wire format: POST /ai/jobs with an `AiJobRequest` body. The response is
  * NDJSON (`application/x-ndjson`): one `AiStreamEvent` per line, in order.
@@ -14,6 +14,13 @@
  *     chooses positions.
  *   - Every streamed op passes `validateBatch` against the board at `baseVersion`.
  *   - After an `error`, the ops already sent are still valid and can be accepted.
+ *   - Deletes, when a job proposes any, arrive in their own `ops` event followed
+ *     by a `warning`, so the UI can ask before accepting them.
+ *
+ * Guarantees from the real client:
+ *   - A response that ends without `done` or `error` becomes
+ *     `error { code: 'internal', retryable: true }`. Proxies can cut NDJSON cleanly.
+ *   - Aborting ends the stream with `error { code: 'cancelled' }`. It never throws `AbortError`.
  */
 
 import type { Op, OpBatch } from './ops'
@@ -57,10 +64,25 @@ export type AiJobRequest =
       kind: 'expand_node'
       nodeId: Id
       mode: ExpandMode
+      /**
+       * Text the user highlighted in the node's brief, at most `LIMITS.maxContentLength` characters.
+       * The new nodes are about this passage but still attach to `nodeId`, and the server still places them.
+       * An empty or blank string counts as no selection.
+       */
+      selection?: string
     })
   | (AiJobBase & {
       kind: 'import_markdown'
       markdown: string
+    })
+  /** One Friend turn (Study Friend §7). */
+  | (AiJobBase & {
+      kind: 'chat'
+      /** `null` starts a new conversation. Its id comes back on the `job` event. */
+      conversationId: Id | null
+      message: string
+      selection?: { nodeIds: Id[]; clusterIds: Id[] }
+      attachments?: { fileId: Id }[]
     })
 
 export type AiJobKind = AiJobRequest['kind']
@@ -78,9 +100,21 @@ export type AiErrorCode =
   | 'cancelled'
   | 'internal'
 
+/** Navigation Friend applies right away, with no accept step (Study Friend §7.2). */
+export type FriendAction =
+  | { kind: 'focus'; target: { nodeId: Id } | { clusterId: Id } | { fileId: Id; page?: number } }
+  /** `ordered` draws the nodes as a path, in order. */
+  | { kind: 'highlight'; nodeIds: Id[]; ordered?: boolean }
+  | { kind: 'open_brief'; nodeId: Id }
+  | { kind: 'open_material'; fileId: Id; page?: number }
+  | { kind: 'set_filter'; filter: 'not_started' | 'learning' | 'needs_review' | 'none' }
+
 export type AiStreamEvent =
-  /** Always first. `batchId` is the id the proposal will have. */
-  | { type: 'job'; jobId: Id; batchId: Id; kind: AiJobKind }
+  /**
+   * Always first. `batchId` is the id the proposal will have.
+   * `conversationId` is set on chat jobs: the new conversation's id when the request had `null`.
+   */
+  | { type: 'job'; jobId: Id; batchId: Id; kind: AiJobKind; conversationId?: Id }
   /** Progress for the UI. `fraction` is 0–1 when known. */
   | { type: 'progress'; stage: AiStage; message?: string; fraction?: number }
   /** Ops to add to the proposal, in order. Render as ghost cards. */
@@ -88,8 +122,19 @@ export type AiStreamEvent =
   /** Something was dropped or fixed (e.g. "Removed 2 duplicate nodes"). Not fatal. */
   | { type: 'warning'; message: string }
   | { type: 'usage'; model: string; tokensIn: number; tokensOut: number; costUsd?: number }
-  /** Terminal. The complete proposal (state 'proposed'), equal to all `ops` events combined. */
-  | { type: 'done'; batch: OpBatch }
+  /** Friend's reply, streamed as text between start and end. */
+  | { type: 'message_start'; messageId: Id }
+  | { type: 'message_delta'; messageId: Id; text: string }
+  | { type: 'message_end'; messageId: Id }
+  /** Quick-reply chips under a message. `multi` lets the user pick more than one. */
+  | { type: 'choices'; messageId: Id; options: { id: string; label: string }[]; multi?: boolean }
+  /** Applied by the client as soon as it arrives. */
+  | { type: 'action'; action: FriendAction }
+  /**
+   * Terminal. The complete proposal (state 'proposed'), equal to all `ops` events combined.
+   * `null` only for a chat turn that proposed no changes: a batch with no ops fails `validateBatch`.
+   */
+  | { type: 'done'; batch: OpBatch | null }
   /** Terminal. */
   | { type: 'error'; code: AiErrorCode; message: string; retryable: boolean }
 

@@ -23,6 +23,10 @@ interface Options {
   initial?: { x: number; y: number; scale: number }
   /** Called while an item (node/card) is dragged. Deltas are in world units. */
   onItemDrag?: (id: string, dx: number, dy: number) => void
+  /** Called once when an item drag ends (pointer up or cancel). `moved` is false for a plain click. */
+  onItemDragEnd?: (id: string, moved: boolean) => void
+  /** Space was tapped (pressed and released without moving the mouse). Holding Space and moving pans instead. */
+  onSpaceTap?: () => void
   /** Return false to ignore Space-pan and wheel zoom (e.g. a modal is open). */
   enabled?: () => boolean
 }
@@ -49,6 +53,8 @@ export function useCanvasCamera(opts: Options = {}) {
   const momRef = useRef(createWheelMomentum())
   const mouseRef = useRef({ x: window.innerWidth / 2, y: window.innerHeight / 2 })
   const spaceRef = useRef(false)
+  /** For telling a Space tap from a Space-hold pan. */
+  const spaceInfo = useRef({ at: 0, moved: false })
   const optsRef = useRef(opts)
   optsRef.current = opts
 
@@ -111,6 +117,7 @@ export function useCanvasCamera(opts: Options = {}) {
       e.preventDefault()
       if (!spaceRef.current) {
         spaceRef.current = true
+        spaceInfo.current = { at: performance.now(), moved: false }
         camRef.current.vx = 0
         camRef.current.vy = 0
         setSpacePan(true)
@@ -118,14 +125,18 @@ export function useCanvasCamera(opts: Options = {}) {
     }
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code !== 'Space') return
-      if (spaceRef.current) e.preventDefault()
+      const wasDown = spaceRef.current
+      if (wasDown) e.preventDefault()
       stopSpace()
+      const info = spaceInfo.current
+      if (wasDown && !info.moved && performance.now() - info.at < 600 && isEnabled() && !isTyping()) optsRef.current.onSpaceTap?.()
     }
     const onMove = (e: MouseEvent) => {
       const dx = e.clientX - mouseRef.current.x
       const dy = e.clientY - mouseRef.current.y
       mouseRef.current = { x: e.clientX, y: e.clientY }
       if (spaceRef.current && !drag.current.active) {
+        if (dx || dy) spaceInfo.current.moved = true
         camRef.current.targetX += dx
         camRef.current.targetY += dy
       }
@@ -226,7 +237,9 @@ export function useCanvasCamera(opts: Options = {}) {
     if (!d.active || e.pointerId !== d.pointerId) return
     d.active = false
     setDragging(false)
-    if (!d.itemId && d.moved) {
+    if (d.itemId) {
+      optsRef.current.onItemDragEnd?.(d.itemId, d.moved)
+    } else if (d.moved) {
       applyFling(camRef.current, d.vx, d.vy, performance.now() - d.lastMoveT)
     }
   }, [])
@@ -257,7 +270,8 @@ export function useCanvasCamera(opts: Options = {}) {
     [],
   )
 
-  const focusOn = useCallback((wx: number, wy: number, s?: number) => {
+  /** Center on a world point. `snap` jumps there at once (first load, reduced motion). */
+  const focusOn = useCallback((wx: number, wy: number, s?: number, snap?: boolean) => {
     const cam = camRef.current
     const next = clampScale(s ?? Math.max(cam.targetScale, 0.9))
     cam.vx = 0
@@ -265,6 +279,11 @@ export function useCanvasCamera(opts: Options = {}) {
     cam.targetScale = next
     cam.targetX = window.innerWidth / 2 - wx * next
     cam.targetY = window.innerHeight / 2 - wy * next
+    if (snap) {
+      cam.x = cam.targetX
+      cam.y = cam.targetY
+      cam.scale = next
+    }
   }, [])
 
   const wasDragged = useCallback(() => drag.current.moved, [])

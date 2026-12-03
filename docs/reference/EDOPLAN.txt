@@ -1,0 +1,1186 @@
+# EXTENDED PRODUCT REQUIREMENTS DOCUMENT
+## AI-Powered 2D Learning Workspace
+
+**Document status:** Working Master PRD  
+**Version:** 1.0  
+**Date:** 2 December 2026  
+**Product category:** AI-powered learning workspace / visual knowledge management
+
+---
+
+# 1. Executive Summary
+
+## 1.1 Product Overview
+
+The product is an AI-powered learning workspace built around a 2D interactive canvas. Instead of organizing learning interactions primarily through a linear chat history, it organizes knowledge as an interconnected graph of concepts, topics, explanations, and learning materials.
+
+Students can start learning from almost any direction: a broad subject, a difficult question, an uploaded screenshot, lecture slides, or a specific technical term.
+
+An integrated conversational AI assistant acts as the primary intake and orchestration layer. It interprets the student's intention, asks clarifying questions when necessary, processes the request, and generates or modifies content within the canvas.
+
+The canvas serves as the persistent knowledge environment. The chatbot helps students interact with that environment, but it is not the final destination of the learning experience.
+
+The product combines:
+
+- Visual knowledge organization.
+- Context-aware AI assistance.
+- Multiple learning-material input methods.
+- Interactive exploration of concepts.
+- Optional, student-controlled learning progress.
+- On-demand AI-generated quizzes.
+- Persistent, editable quiz records.
+- Shared concepts across different subjects.
+
+## 1.2 Core Product Vision
+
+Transform the way students interact with AI for learning by turning isolated questions, explanations, and learning materials into a navigable, interconnected knowledge environment.
+
+The product aims to solve three central problems:
+
+1. **Fragmented understanding:** Students struggle to understand how individual concepts connect to the broader subject.
+2. **Lost learning context:** Important explanations and previous questions become buried in lengthy linear conversations.
+3. **Unstructured learning:** Students lack a convenient way to organize what they have studied, what they want to explore, and what they want to revisit.
+
+The intended experience is closer to exploring and building a personal knowledge environment than simply asking questions and receiving answers.
+
+## 1.3 Primary Target Audience
+
+**Primary:** University students.
+
+The initial product focus is general university students, particularly those who need to understand difficult concepts and prepare for quizzes or examinations.
+
+**Secondary potential audiences:**
+
+- Professionals who need to learn unfamiliar subjects or technical concepts.
+- Collaborative learning groups.
+- Broader knowledge learners outside formal education.
+
+These secondary audiences are potential expansion markets, not the initial product focus.
+
+---
+
+# 2. Problem Definition
+
+## 2.1 Problems with Conventional LLM Chat
+
+Most LLM interfaces organize information chronologically. This works for individual questions but becomes increasingly inconvenient when students explore complex subjects.
+
+| Problem | Consequence |
+|---|---|
+| Linear information structure | Related concepts are separated across different messages. |
+| Long conversations | Important explanations become difficult to retrieve. |
+| Repeated follow-up questions | Students must repeatedly provide context or search previous messages. |
+| Weak knowledge organization | Students must mentally reconstruct relationships between concepts. |
+| Limited learning overview | Students have difficulty understanding the overall structure of a subject. |
+
+The original motivation for the product is particularly connected to the first three problems: understanding difficult questions often requires exploring several related concepts, and conventional chat makes that exploration cumbersome.
+
+## 2.2 Core Product Opportunity
+
+Instead of treating every AI response as another message, the product treats useful information as part of a persistent learning environment.
+
+For example:
+
+A student studying Natural Language Processing encounters an unfamiliar concept called TF-IDF.
+
+In a conventional chat interface, the student asks about TF-IDF, receives an explanation, asks another question about its formula, and then asks how it relates to document classification.
+
+The answers become separate messages.
+
+In this product:
+
+- TF-IDF exists as a concept in the NLP cluster.
+- Its relationships with other concepts are represented visually.
+- Its detailed explanation appears in a contextual side panel.
+- The student can select a technical term and request additional explanations.
+- New information can be integrated into the existing knowledge structure after approval.
+
+The objective is to preserve the learning context while making further exploration easier.
+
+---
+
+# 3. Product Principles
+
+The following principles should guide product and interface decisions.
+
+## 3.1 Canvas as the Primary Knowledge Environment
+
+The canvas is the central place where learning information is organized and accessed.
+
+The chatbot is an interaction layer, not a replacement for the canvas.
+
+## 3.2 AI Assists, Students Retain Control
+
+AI can generate explanations, suggest connections, identify shared concepts, and propose modifications.
+
+However, students must approve proposed changes to the knowledge graph before they are inserted.
+
+## 3.3 Flexible Learning Entry Points
+
+Students should not be forced to begin with a syllabus, uploaded document, or predefined curriculum.
+
+They can start from a question, a broad subject, a technical term, or learning materials.
+
+## 3.4 Context-Aware Assistance
+
+AI should understand the selected concept, its surrounding relationships, and relevant subject context rather than treating every request as an isolated question.
+
+## 3.5 Non-Punitive Learning Experience
+
+The product should encourage exploration without introducing unnecessary pressure through competitive mechanics, punitive streaks, or forced progress tracking.
+
+## 3.6 Separate Knowledge Structure from Knowledge Content
+
+A concept node represents the identity and position of a concept.
+
+Detailed explanations, examples, formulas, notes, and conversations should generally appear in a contextual side panel rather than expanding the canvas indefinitely.
+
+---
+
+# 4. Core Workspace Architecture and Organization
+
+## 4.1 One Global Canvas
+
+**Confirmed requirement.**
+
+The product uses one global canvas for the student's learning workspace.
+
+The organizational analogy is a single Google Docs document containing multiple sections and subsections, rather than separate documents for every subject.
+
+The global canvas contains multiple subject clusters.
+
+Example:
+
+- Natural Language Processing
+- Data Mining
+- Operating Systems
+- Artificial Intelligence
+- Other subjects added by the student
+
+Each subject contains its own subtopics, concepts, and relationships.
+
+The student can navigate between these clusters without switching to a completely separate canvas.
+
+## 4.2 Adaptive Global Canvas
+
+**Confirmed requirement.**
+
+The initial global canvas uses an adaptive display.
+
+Its behavior:
+
+1. The initial view presents all subjects as compact clusters.
+2. Selecting a subject expands that cluster.
+3. Selecting a concept reveals its relevant branches and connections.
+4. The student can return to the global overview at any time.
+
+The interface should preserve the relationship between the global overview and detailed exploration.
+
+## 4.3 Canvas Clutter Management
+
+The global canvas creates a potential usability problem: as the number of subjects and concepts increases, the workspace could become visually overwhelming.
+
+The following five features were explicitly selected to address this problem.
+
+### A. Semantic Zoom
+
+The information displayed changes according to the zoom level.
+
+- Zoomed out: subject-level clusters and overall structure.
+- Medium zoom: chapters, subtopics, and major concepts.
+- Zoomed in: individual concepts and their relevant relationships.
+
+### B. Collapsible Clusters
+
+Students can collapse or expand subject clusters and their branches.
+
+### C. Focus Mode
+
+When a concept or cluster is selected:
+
+- Relevant content is emphasized.
+- Unrelated concepts are visually de-emphasized.
+- Students can concentrate on a smaller portion of the knowledge graph.
+
+### D. Search and Navigation
+
+Students can search for concepts and jump directly to their location on the canvas.
+
+### E. Contextual Side Panel
+
+Detailed content appears in a side panel, including:
+
+- Explanations.
+- Examples.
+- Formulas.
+- Notes.
+- AI conversations.
+- Other information associated with the selected concept.
+
+This prevents the canvas from becoming excessively crowded with detailed text.
+
+## 4.4 Knowledge Graph Structure
+
+The canvas uses a graph-based structure consisting of nodes, edges, and clusters.
+
+### Nodes
+
+A node represents an individual concept or learning object.
+
+Potential node types include:
+
+- Concept.
+- Definition.
+- Example.
+- Formula.
+- Note.
+- Quiz result.
+
+### Edges
+
+Edges represent relationships between nodes.
+
+Original relationship examples:
+
+- Prerequisite.
+- Example-of.
+- Contradicts.
+- Used-in.
+
+Additional relationships may be introduced when required.
+
+### Clusters
+
+Clusters group related concepts into subject areas, chapters, or themes.
+
+Each cluster can be visually distinguished and expanded or collapsed.
+
+---
+
+# 5. Shared Knowledge Nodes Across Subjects
+
+## 5.1 Shared Concept Identity
+
+**Confirmed requirement.**
+
+The same underlying concept should not need to be duplicated simply because it appears in multiple subjects.
+
+For example, Probability can be relevant to:
+
+- Natural Language Processing.
+- Data Mining.
+- Artificial Intelligence.
+
+Instead of creating three unrelated copies, the system can maintain one shared concept identity.
+
+## 5.2 Contextual Explanations
+
+**Confirmed requirement.**
+
+Although a concept has one underlying identity, its explanation can adapt to the subject from which it is accessed.
+
+Example:
+
+- Probability in NLP may be explained through Hidden Markov Models.
+- Probability in Data Mining may be explained through Bayesian Classification.
+
+The explanation should reflect the student's current learning context.
+
+A separate general explanation is not required as the default presentation.
+
+## 5.3 AI Classification of Modifications
+
+**Confirmed requirement.**
+
+When the student modifies a shared concept, AI determines the likely scope of the change.
+
+There are two primary possibilities:
+
+**General/shared modification**
+
+A change applies to the underlying concept itself.
+
+Example: correcting the general definition of conditional probability.
+
+**Subject-specific modification**
+
+A change applies only to a contextual explanation or relationship.
+
+Example: connecting Probability to Bayesian Classification within Data Mining.
+
+AI must preview the proposed modification and its scope before the student approves it.
+
+## 5.4 Confidence-Based Concept Matching
+
+**Confirmed requirement.**
+
+When a new concept is introduced, AI compares it against existing concepts.
+
+Matching should consider:
+
+- Concept name.
+- Definition.
+- Semantic meaning.
+- Usage context.
+- Neighboring relationships.
+
+The system follows three possible outcomes:
+
+1. High-confidence match: AI proposes reusing the existing shared concept.
+2. Uncertain match: AI asks the student to decide whether the concepts are identical.
+3. Different concepts: AI creates separate concepts and may suggest a `related-to` relationship.
+
+Similar names alone are insufficient evidence for merging concepts.
+
+Even high-confidence matches require student approval. Automatic merging is not permitted under the current design.
+
+---
+
+# 6. Learning Input and Content Creation
+
+## 6.1 Flexible Starting Points
+
+**Confirmed requirement: students can begin from different input methods.**
+
+The system should eventually support:
+
+1. Directly typing an idea or question.
+2. Uploading screenshots of quiz or examination questions.
+3. Uploading lecture slides, PDFs, and other course materials.
+4. Selecting text inside an existing node and asking AI to explain it.
+5. Manually creating nodes.
+6. Selecting unfamiliar technical terms and requesting explanations or further exploration.
+7. Importing questions from external websites or learning platforms.
+
+The availability of all these input methods is a product direction. Their exact implementation order and MVP priority remain undecided.
+
+## 6.2 Technical-Term Exploration
+
+**Confirmed requirement.**
+
+When a student selects a technical term, the system provides a contextual interface.
+
+The default behavior is to provide an explanation of the selected term.
+
+Additional exploration options can include:
+
+- Extend the explanation.
+- Compare it with another concept.
+- Explore related concepts.
+- Ask further questions.
+
+Any proposed graph additions or modifications require student approval.
+
+## 6.3 Manual Node Creation
+
+Students should be able to create their own nodes rather than depending entirely on AI-generated content.
+
+This supports personal notes, manually organized concepts, and student-created learning structures.
+
+---
+
+# 7. Conversational AI Assistant
+
+## 7.1 Purpose
+
+**Confirmed requirement.**
+
+The product includes a conversational AI assistant that acts as an intake and orchestration layer.
+
+It helps students communicate what they want to learn or modify.
+
+It is not the final destination for generated learning content. The resulting knowledge objects are organized within the canvas.
+
+## 7.2 Flexible Requests
+
+Students can start with broad or specific requests.
+
+Example of a broad request:
+
+"I am in semester 5 and I want to study NLP."
+
+Example of a specific request:
+
+"Explain how the Viterbi algorithm works in Hidden Markov Models."
+
+The system should not force both requests through the same clarification process.
+
+## 7.3 Adaptive Clarification
+
+**Confirmed requirement: adaptive clarification.**
+
+The assistant should:
+
+1. Interpret the student's request.
+2. Determine whether the request is sufficiently clear.
+3. Ask essential clarification questions if necessary.
+4. Evaluate the answers for remaining ambiguity.
+5. Ask additional questions only when needed.
+6. Proceed directly when sufficient information is available.
+
+The system must avoid unnecessary questionnaires when the student's intention is already clear.
+
+## 7.4 Clarification Interface
+
+**Confirmed requirement.**
+
+Every clarification question should provide:
+
+- Predefined clickable answer options.
+- An additional option allowing the student to enter a custom response.
+
+Some questions may support multiple selections, while others should allow only one selection.
+
+The choice depends on the nature of the question.
+
+## 7.5 Canvas Integration
+
+The assistant can generate new learning structures or propose modifications to existing ones.
+
+For example:
+
+A student requests an NLP learning map.
+
+The assistant determines the intended scope, generates a proposed structure, and presents the result for integration into the canvas.
+
+The student reviews and approves proposed graph modifications.
+
+---
+
+# 8. Source Management and Academic Reliability
+
+## 8.1 Context-Dependent Source Priority
+
+**Confirmed requirement.**
+
+The system does not use one fixed source hierarchy for every situation.
+
+Its behavior depends on the student's input.
+
+**When the student uploads learning materials:**
+
+- Uploaded materials become the primary reference for the course-specific learning context.
+- AI-generated supplementary knowledge builds upon those materials.
+- The system should preserve traceability to the original source where possible.
+
+**When no materials are uploaded:**
+
+- AI can generate the initial knowledge structure using its general knowledge.
+
+## 8.2 Source Traceability
+
+The system should identify where information comes from.
+
+Potential source references include:
+
+- Uploaded PDF.
+- Lecture slide.
+- Specific page or slide number.
+- Student-created notes.
+- AI-generated supplementary explanation.
+- External references.
+
+The purpose is to allow students to distinguish course material from supplementary AI-generated information.
+
+## 8.3 Conflicting Information
+
+**Confirmed requirement: AI should challenge potentially incorrect material, but must seek clarification when appropriate.**
+
+The system must not blindly assume that uploaded materials are correct.
+
+It must also not blindly assume that its own answer is correct.
+
+When a discrepancy occurs, AI should distinguish between:
+
+1. Clear factual errors.
+2. Different academic interpretations.
+3. Insufficient context to determine the correct interpretation.
+
+Expected behavior:
+
+- Explain what the uploaded material says.
+- Present the alternative explanation.
+- Explain the source of the discrepancy when possible.
+- Provide references or citations when challenging academic claims.
+- Ask the student for clarification when context is insufficient.
+- Propose any necessary canvas modification for student approval.
+
+The system must not silently replace course material with its own interpretation.
+
+---
+
+# 9. Learning Progress System
+
+## 9.1 Optional Progress Tracking
+
+**Confirmed requirement.**
+
+Learning progress tracking is optional.
+
+Students should first decide whether they want to enable it.
+
+The system must not force every student to maintain learning statuses.
+
+## 9.2 Student-Controlled Progress
+
+**Confirmed requirement.**
+
+Students manually control the learning status of each topic.
+
+The four stages are:
+
+| Status | Meaning |
+|---|---|
+| Not Started | The student has not started studying the topic. |
+| Currently Learning | The student is currently studying the topic. |
+| Understood | The student considers the topic understood. |
+| Need to Review | The student wants to revisit the topic. |
+
+Students can change these statuses whenever they want.
+
+## 9.3 Separation from Quiz Results
+
+**Explicitly confirmed requirement.**
+
+Learning progress and quiz performance are completely independent.
+
+For example:
+
+A student receives 4/10 on an HMM quiz but has manually marked HMM as Understood.
+
+The system must preserve the student's chosen status.
+
+It must not:
+
+- Automatically change the topic status.
+- Automatically recommend changing the status.
+- Use quiz performance to override student self-assessment.
+
+The progress system represents the student's own assessment, not objectively verified mastery.
+
+## 9.4 Coverage Indicator
+
+The original PRD proposed a coverage meter showing how much of the generated knowledge framework has been studied.
+
+The expanded design must respect the optional, student-controlled progress system.
+
+Therefore, coverage must not be presented as objectively verified mastery.
+
+Its exact calculation and behavior when progress tracking is disabled remain unresolved.
+
+---
+
+# 10. Quiz System
+
+## 10.1 On-Demand Quiz Generation
+
+**Confirmed requirement.**
+
+Quiz generation is initiated by the student.
+
+The system must not automatically generate quizzes or proactively recommend that the student take one.
+
+Students can request quizzes whenever they want.
+
+## 10.2 Quiz Entry Points
+
+**Confirmed requirement.**
+
+Students can initiate quizzes through two entry points.
+
+**Individual node or cluster**
+
+- A Quiz Me button is available on a concept node or cluster.
+- The selected node or cluster becomes the initial quiz scope.
+
+**Conversational assistant**
+
+- Students can request a quiz through the chatbot.
+- If no scope is specified, the default scope is the entire global map.
+
+## 10.3 Quiz Formats
+
+**Confirmed requirement: students can select multiple quiz formats.**
+
+The format-selection interface should use checkboxes.
+
+Students can select one or several formats for a single quiz.
+
+Potential formats discussed include:
+
+- Multiple choice.
+- Multiple select.
+- True or false.
+- Short answer.
+- Fill in the blanks.
+- Matching.
+
+These are candidate formats, not a finalized implementation list.
+
+## 10.4 Difficulty Selection
+
+**Confirmed requirement: AI suggests difficulty, but students retain control.**
+
+AI recommends an appropriate difficulty level.
+
+Students can change the recommendation before generating the quiz.
+
+The proposed levels are:
+
+- Easy.
+- Medium.
+- Hard.
+
+When course materials are available, difficulty recommendations should consider those materials rather than relying exclusively on generic academic complexity.
+
+## 10.5 Quiz Scope
+
+**Confirmed requirement: student-controlled scope.**
+
+The default general quiz scope is the entire global map.
+
+However, students can narrow the scope to:
+
+- A subject cluster.
+- A subtopic.
+- An individual concept.
+- Multiple selected topics or clusters.
+
+Before generating the quiz, the student should be able to review and adjust the proposed scope.
+
+Entry-point behavior:
+
+- Node entry: the selected node is the initial scope.
+- Cluster entry: the selected cluster is the initial scope.
+- Chatbot entry: the entire map is the default unless the student specifies otherwise.
+
+Students can expand or narrow the scope as needed.
+
+## 10.6 Quiz Generation and Assessment
+
+AI generates questions based on the selected scope, format, difficulty, and available learning context.
+
+The system should avoid generating questions that are unnecessarily complex or significantly disconnected from the student's actual course materials.
+
+The user's original concern is important: AI-generated questions may not reflect the difficulty or style of real course examinations.
+
+Therefore, the product must not treat AI-generated quiz performance as definitive evidence of mastery.
+
+---
+
+# 11. Quiz Results and Quiz History
+
+## 11.1 Dedicated Quiz Result Nodes
+
+**Confirmed requirement.**
+
+After a student completes a quiz, the system generates a dedicated Quiz Result Node.
+
+The result is a persistent learning record stored inside the canvas environment.
+
+It should contain the quiz information and results in text form.
+
+Potential content includes:
+
+- Quiz title and date.
+- Topics or concepts covered.
+- Selected quiz formats.
+- Selected difficulty.
+- Final score.
+- Performance summary.
+- Student's answers.
+- Correct answers.
+- Explanations for each question.
+
+## 11.2 Editable Text-Based Results
+
+**Explicitly confirmed requirement.**
+
+Quiz results are editable text records.
+
+They are not interactive assessment objects that continuously recalculate themselves.
+
+Students can modify the recorded text.
+
+However:
+
+- Editing the score does not recalculate the assessment.
+- Editing questions does not trigger automatic reassessment.
+- Editing answers does not recalculate the original score.
+- The result remains an editable record of the completed quiz.
+
+The system should treat the generated result as a learning artifact rather than a live assessment engine.
+
+## 11.3 Quiz History Cluster
+
+**Confirmed requirement: all quiz results are automatically grouped in one dedicated Quiz History cluster.**
+
+Every completed quiz creates a new result node.
+
+All result nodes are stored in the central Quiz History cluster.
+
+The current decision is to organize quiz records centrally rather than automatically placing them beside individual subject clusters.
+
+## 11.4 Quiz History Navigation
+
+**Confirmed requirement: hybrid canvas and side-panel navigation.**
+
+The Quiz History cluster is visible as a cluster on the global canvas.
+
+When a student clicks it:
+
+1. A Quiz History navigation panel opens.
+2. The global canvas remains visible.
+3. Students can browse and select their previous quiz records.
+4. Students can expand the panel into full-screen mode.
+5. Students can close or minimize the panel and return to the previous canvas position.
+
+The side panel should not replace the global canvas by default.
+
+## 11.5 Future Management Features
+
+The following were proposed as useful additions, but have not yet been confirmed as requirements:
+
+- Search quiz history.
+- Filter by date, subject, or difficulty.
+- Sort by date or score.
+- Organize quiz records.
+- Compare different attempts.
+
+---
+
+# 12. Original Product Experience and Visual Direction
+
+## 12.1 Relaxing, Game-Like Experience
+
+The original PRD established a visual direction inspired by calm exploration in games.
+
+The intended experience should feel like exploring a knowledge environment rather than completing a conventional task dashboard.
+
+Original design ideas include:
+
+- Soft color palettes.
+- Organic node shapes.
+- Curved connections.
+- Smooth zooming and panning.
+- Thematic subject clusters.
+- Subtle transitions when opening nodes.
+- Optional ambient sound.
+- Optional small interaction sounds.
+
+These are design directions, not finalized visual specifications.
+
+## 12.2 Non-Punitive Progression
+
+The product should avoid competitive mechanics that create unnecessary pressure.
+
+Original ideas include:
+
+- Coverage indicators.
+- Cluster badges.
+- A gradually revealed map.
+- No punitive streaks.
+- No leaderboards.
+
+The final progress experience must remain consistent with the confirmed student-controlled status system.
+
+## 12.3 Navigation Features from the Original PRD
+
+Additional ideas from the original proposal include:
+
+- Minimap.
+- Bookmarks.
+- Continue from last position.
+- Suggested next concept based on prerequisite relationships.
+- Fog of war.
+
+These remain proposed features unless explicitly confirmed elsewhere in this document.
+
+---
+
+# 13. Collaboration and Sharing
+
+The original PRD proposed collaboration as a future product direction.
+
+Potential capabilities include:
+
+- Shared canvas editing.
+- Real-time cursors.
+- Personal learning layers.
+- Private progress statuses.
+- Private notes and quiz records.
+- Comments attached to individual nodes.
+- Group learning maps.
+- Task allocation by subject cluster.
+- Shared group coverage.
+- Exportable maps.
+- Public templates.
+- Copyable maps distributed by lecturers or tutors.
+
+The distinction between shared knowledge structure and personal learning information is important.
+
+For example, multiple students may use the same knowledge map while maintaining their own learning statuses and quiz records.
+
+**Status:** Future opportunity. Not yet confirmed for the initial release.
+
+---
+
+# 14. AI Interaction and Technical Direction
+
+This section records the technical direction proposed in the original PRD and the functional requirements established during subsequent discussions. It is not a finalized architecture specification.
+
+## 14.1 Model Flexibility
+
+The original concept proposed Bring Your Own Model (BYOM).
+
+Potential supported providers:
+
+- OpenAI.
+- Anthropic Claude.
+- Google Gemini.
+- Local models.
+
+Students could choose models based on the task.
+
+For example:
+
+- Lower-cost model for expanding a node.
+- More capable model for generating an initial learning framework.
+
+The exact provider strategy and BYOM implementation remain undecided.
+
+## 14.2 Context-Aware Retrieval
+
+Instead of sending the entire conversation history to the model, the system should retrieve relevant graph context.
+
+Potential context includes:
+
+- Selected node.
+- Neighboring nodes.
+- Relevant relationships.
+- Subject-specific explanation.
+- Cluster summary.
+- Relevant uploaded source material.
+
+This supports more relevant responses and may reduce unnecessary token usage.
+
+## 14.3 Structured AI Output
+
+The original technical proposal suggests that AI should return structured output rather than unrestricted text when generating graph modifications.
+
+Potential structured fields include:
+
+- New nodes.
+- Node types.
+- Relationships.
+- Relative positions.
+- Contextual explanations.
+- Source references.
+- Proposed modification scope.
+
+The application should validate the output before presenting it to the student.
+
+AI output must not directly modify the persistent graph without student approval.
+
+---
+
+# 15. Proposed Technical Foundation
+
+The original PRD suggested the following initial technical direction.
+
+| Layer | Original proposal | Purpose |
+|---|---|---|
+| Frontend canvas | React with React Flow or tldraw | Interactive 2D workspace. |
+| Large-scale rendering | Potential custom rendering or WebGL | Support larger graphs if necessary. |
+| Database | PostgreSQL with node and edge tables | Store graph structure and related information. |
+| Collaboration | Yjs and WebSockets | Future real-time collaborative editing. |
+| AI integration | Model adapter | Support multiple model providers. |
+| Context retrieval | Subgraph retrieval | Provide relevant context to AI. |
+| AI output | Structured JSON with validation | Prevent invalid graph modifications. |
+
+These are initial technical suggestions, not locked technology choices.
+
+A separate System Architecture and Data Flow specification should determine the actual implementation.
+
+---
+
+# 16. Original MVP and Product Roadmap
+
+The original PRD proposed five development phases.
+
+The expanded requirements have since introduced additional product behavior. Therefore, the original roadmap should be treated as a starting proposal rather than a final scope commitment.
+
+## Phase 1 — Core Workspace
+
+Original proposed scope:
+
+- Single user.
+- Single canvas.
+- Generate a map from a topic.
+- Expand nodes.
+- Context-aware chatbot.
+- Simple coverage meter.
+- One model provider.
+- Test with one real university subject.
+
+## Phase 2 — Active Learning
+
+Original proposed scope:
+
+- Answer shortcuts.
+- Keyboard shortcuts.
+- Quiz per node.
+- Learning statuses.
+- Fog of war.
+- PDF and syllabus import.
+
+## Phase 3 — AI Flexibility
+
+Original proposed scope:
+
+- Multiple model providers.
+- BYOM.
+- Model selection per task.
+
+## Phase 4 — Collaboration
+
+Original proposed scope:
+
+- Shared canvas.
+- Personal layers.
+- Comments.
+- Shareable templates.
+
+## Phase 5 — Experience and Polish
+
+Original proposed scope:
+
+- Visual themes.
+- Optional ambient sounds.
+- Suggested learning paths.
+- Mobile application.
+
+## 16.1 Important Roadmap Qualification
+
+The confirmed requirements for the expanded product include several features that were originally placed in later phases, such as:
+
+- Flexible input methods.
+- Adaptive conversational clarification.
+- Shared concept identity.
+- Source-aware explanations.
+- Student-controlled learning progress.
+- On-demand quizzes.
+- Editable Quiz Result Nodes.
+- Dedicated Quiz History navigation.
+
+Their exact release priority remains unresolved.
+
+A revised MVP scope must be established before development begins.
+
+---
+
+# 17. Success Metrics
+
+The original PRD proposed two primary MVP success indicators.
+
+1. Students can answer "How far have I progressed?" without manually reconstructing their learning history.
+2. Students spend less time scrolling through previous AI conversations to retrieve important explanations.
+
+The expanded product should eventually evaluate additional outcomes.
+
+Potential metrics:
+
+| Area | Potential measurement |
+|---|---|
+| Learning organization | Time required to locate a previously generated explanation. |
+| Navigation | Time required to navigate from a subject overview to a specific concept. |
+| AI usefulness | Percentage of proposed graph modifications accepted by students. |
+| Clarification quality | Frequency of unnecessary clarification questions. |
+| Learning interaction | Frequency of student-initiated concept exploration. |
+| Quiz usage | Number of quizzes initiated and completed. |
+| Retention of learning records | Frequency of revisiting previous Quiz Result Nodes. |
+| User experience | Student preference compared with conventional LLM chat. |
+
+These are proposed measurement categories, not finalized KPI targets.
+
+---
+
+# 18. Risks and Mitigation
+
+| Risk | Potential consequence | Proposed mitigation |
+|---|---|---|
+| Incorrect AI-generated knowledge framework | Misleading learning structure and coverage indicators. | Allow editing, show sources, and communicate that coverage is relative to the generated framework. |
+| Canvas becomes too large | Navigation becomes more difficult than conventional chat. | Semantic zoom, collapsible clusters, focus mode, search, and contextual side panels. |
+| AI-generated quiz mismatch | Quiz results misrepresent actual course difficulty. | Consider uploaded course materials, allow student control, and separate quiz results from progress statuses. |
+| Incorrect shared concept matching | Different concepts may be merged incorrectly. | Confidence-based matching and student approval. |
+| Conflicting academic information | Students may receive misleading explanations. | Source traceability, discrepancy explanations, references, and clarification. |
+| Unnecessary AI clarification | Slower interaction and user frustration. | Adaptive clarification that proceeds when sufficient information is available. |
+| API costs | Unsustainable operating costs. | Investigate BYOM, model selection, and subgraph context retrieval. |
+| API key privacy | Exposure of user credentials. | Secure credential handling and appropriate storage design. |
+| Existing AI canvas competitors | Weak differentiation. | Validate the value of persistent learning structure, contextual assistance, and quiz-history integration. |
+| Students prefer conventional chat | Low adoption or poor retention. | Retain conversational interaction while making the canvas the persistent knowledge environment. |
+| Excessive feature scope | Development delays and unclear MVP. | Establish release priorities and validate core user value before expanding. |
+
+---
+
+# 19. Confirmed Requirements vs. Proposed Features
+
+This section is important for preventing suggestions from being mistaken for decisions.
+
+## 19.1 Explicitly Confirmed Requirements
+
+The following decisions were explicitly established by the user during the product discussions.
+
+### Workspace and organization
+- One global canvas.
+- Multiple subject clusters within that canvas.
+- Adaptive global overview.
+- Semantic zoom.
+- Collapsible clusters.
+- Focus mode.
+- Search and navigation.
+- Contextual side panel.
+
+### Knowledge graph
+- Shared concept nodes across subjects.
+- One underlying concept identity.
+- Subject-specific contextual explanations.
+- AI classification of shared versus subject-specific modifications.
+- Student approval before graph modifications.
+- Confidence-based concept matching.
+- No automatic merging.
+
+### Input and AI interaction
+- Multiple ways to start learning.
+- Technical-term selection and contextual explanation.
+- Further exploration options.
+- Conversational AI intake and orchestration.
+- Adaptive clarification.
+- Clickable answer choices plus custom responses.
+- Direct execution when the request is sufficiently clear.
+
+### Source management
+- Uploaded materials become the primary course reference.
+- General AI knowledge is used when no materials are uploaded.
+- Source traceability.
+- AI can challenge incorrect material.
+- Clarification is required when context is insufficient.
+- Proposed graph changes require approval.
+
+### Learning progress
+- Progress tracking is optional.
+- Students manually control topic statuses.
+- Four statuses: Not Started, Currently Learning, Understood, Need to Review.
+- Quiz performance and progress status remain completely independent.
+- AI cannot automatically change or recommend changing a progress status based on quiz results.
+
+### Quiz system
+- On-demand quizzes only.
+- Two entry points: node/cluster button and chatbot.
+- Multiple quiz formats can be selected using checkboxes.
+- AI suggests difficulty; students can change it.
+- Students control quiz scope.
+- Entire global map is the default general scope.
+- Students can review and adjust scope before generation.
+
+### Quiz results
+- Each completed quiz creates a dedicated Quiz Result Node.
+- Quiz results contain the assessment and explanations.
+- Quiz Result Nodes are editable text records.
+- Editing does not recalculate the original score.
+- All results are automatically grouped in a dedicated Quiz History cluster.
+- Quiz History appears on the global canvas.
+- Clicking it opens a side panel.
+- The side panel can expand into full-screen mode.
+- The global canvas remains visible behind the side panel by default.
+
+## 19.2 Proposed or Not Yet Confirmed
+
+The following ideas were discussed in the original PRD or subsequent recommendations but have not been fully approved as requirements.
+
+- Fog of war.
+- Cluster badges.
+- Ambient sound and interaction sounds.
+- Specific visual themes.
+- Suggested next learning paths.
+- Exact quiz format list.
+- Search, filtering, and sorting within Quiz History.
+- Quiz attempt comparison.
+- Automatic graph layout rules.
+- Specific model providers and BYOM implementation.
+- External website and learning-platform integration priority.
+- Real-time collaboration.
+- Exportable and public templates.
+- Mobile application.
+- Exact coverage calculation.
+- Final MVP feature set.
+
+---
+
+# 20. Open Questions and Unresolved Decisions
+
+These questions should be resolved before the product requirements are considered complete.
+
+## 20.1 Product and User Experience
+
+1. What should the first-time onboarding experience look like?
+2. Should students be able to create multiple learning workspaces, or should one global canvas remain the only workspace per account?
+3. What is the final behavior of the coverage indicator when progress tracking is disabled?
+4. Should the canvas support manual repositioning of every node, automatic layout, or both?
+5. How should the system handle very large subjects and hundreds or thousands of nodes?
+
+## 20.2 AI and Content
+
+6. Which AI provider should be supported first?
+7. Should BYOM be included in the first release?
+8. How should AI-generated information be distinguished visually from student-created information?
+9. How should the system handle uncertain or conflicting source references?
+10. How should external learning-platform integration work?
+
+## 20.3 Quiz System
+
+11. Which quiz formats must be supported in the initial release?
+12. Should students be able to save incomplete quizzes?
+13. Should quiz history support search, filters, and sorting in the first release?
+14. Should students be able to duplicate or create new versions of previous quizzes?
+15. How should the system handle deleted or substantially edited Quiz Result Nodes?
+
+## 20.4 Platform and Business
+
+16. Should the initial platform be a web application, desktop application, or another format?
+17. What should the pricing model be?
+18. Should the product use subscriptions, BYOM, a free tier, or a combination?
+19. Which university student segment should be used for initial validation?
+20. What is the initial go-to-market strategy?
+
+## 20.5 Collaboration
+
+21. Should collaborative learning be introduced after the individual learning experience is validated?
+22. How should personal learning statuses and quiz records be separated from shared knowledge structures?
+23. Should lecturers or tutors be able to publish official subject maps?
+
+---
+
+# 21. Product Definition Summary
+
+The product is an AI-powered visual learning workspace built around a single global 2D canvas.
+
+Students can begin learning through questions, uploaded materials, screenshots, technical terms, or broad subject requests.
+
+A conversational AI assistant interprets their intentions, clarifies ambiguity when necessary, and coordinates the generation of learning content.
+
+The canvas organizes knowledge through subject clusters, concepts, relationships, and shared concept identities. Detailed explanations are presented through contextual interfaces rather than overcrowding the graph.
+
+Students retain control over graph modifications and optional learning progress.
+
+They can initiate quizzes whenever they want, control quiz formats, difficulty, and scope, and retain completed quiz results as editable text records in a dedicated Quiz History cluster.
+
+The central product distinction is not simply that it displays AI responses as a mind map.
+
+It is that it provides a persistent, context-aware, student-controlled learning environment in which questions, explanations, materials, concepts, and assessments can be organized and explored together.
+
+---
+
+**END OF WORKING MASTER PRD**
+
+**Document note:** This PRD consolidates the original concept document and the decisions recovered from the three product-planning discussions. It distinguishes confirmed requirements from proposals and unresolved questions. It should be reviewed and refined before being treated as a final development specification.
