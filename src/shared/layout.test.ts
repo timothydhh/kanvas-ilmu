@@ -57,6 +57,22 @@ describe('layoutBoard', () => {
     expect(nodes.get('b')!.y).toBeLessThan(nodes.get('c')!.y)
   })
 
+  it('puts the whole above its parts and examples, whichever way the edges point', async () => {
+    const { nodes } = await layoutBoard({
+      clusters: [{ id: 'c1' }],
+      nodes: ['whole', 'part', 'example', 'next'].map((id) => ({ id, clusterId: 'c1' })),
+      edges: [
+        { from: 'part', to: 'whole', label: 'part of' },
+        { from: 'example', to: 'whole', label: 'example of' },
+        { from: 'part', to: 'next', label: 'prerequisite of' },
+      ],
+    })
+    const y = (id: string) => nodes.get(id)!.y
+    expect(y('whole')).toBeLessThan(y('part'))
+    expect(y('whole')).toBeLessThan(y('example'))
+    expect(y('part')).toBeLessThan(y('next'))
+  })
+
   it('starts the packed result at the origin', async () => {
     const { clusters } = await layoutBoard(chain, { origin: { x: 500, y: 300 } })
     expect(clusters.get('c1')).toMatchObject({ x: 500, y: 300 })
