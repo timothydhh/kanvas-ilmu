@@ -11,7 +11,7 @@
  *   - Results are copies: the AI module may mutate them freely.
  */
 
-import type { AiErrorCode, AiJobKind, AiJobOutcome, ModelChoice } from '../../../src/shared/ai'
+import type { AiErrorCode, AiJobKind, AiJobOutcome, AiStreamEvent, FriendAction, ModelChoice } from '../../../src/shared/ai'
 import type { BoardSnapshot, Id, IsoDate } from '../../../src/shared/types'
 
 /** The signed-in user a call runs for. */
@@ -112,11 +112,29 @@ export interface KeysPort {
   providerKey(caller: AiCaller, provider: Provider): Promise<string | null>
 }
 
+// Limits of the AI tables (check constraints in B1.5)
+
+/**
+ * Counted in code points, as Postgres `length()` counts, so a string whose `.length` is within a limit
+ * always fits. Past a limit a port throws HttpError('invalid_input'), as the table would reject the row:
+ * the engine trims first.
+ */
+export const AI_TABLE_LIMITS = {
+  messageText: 20_000,
+  conversationTitle: 200,
+  conversationSummary: 20_000,
+  fileHashMin: 16,
+  fileHashMax: 128,
+} as const
+
 // Friend conversations (tables in B1.5, Friend PRD §8.4). Private to their user.
 
 export interface AiConversation {
   id: Id
-  boardId: Id
+  /** Friend's memory is per project (Friend FR6). */
+  projectId: Id
+  /** The board it started on. null if it started on none, or that board was deleted since. */
+  boardId: Id | null
   title: string | null
   /** Rolling summary written by the AI module every ~10 turns (Friend §7.4). */
   summary: string | null
@@ -124,33 +142,70 @@ export interface AiConversation {
   updatedAt: IsoDate
 }
 
+/** A `choices` event as kept in `messages.actions`, so a reloaded chat can show its chips again. */
+export type StoredChoices = { kind: 'choices' } & Pick<Extract<AiStreamEvent, { type: 'choices' }>, 'options' | 'multi'>
+
+/** What `messages.actions` holds, in the order it was sent. */
+export type MessageAction = FriendAction | StoredChoices
+
 export interface AiMessage {
   id: Id
   conversationId: Id
   role: 'user' | 'friend'
   text: string
-  /** Friend actions sent with this message. Typed as `FriendAction[]` once C-3 has it (#55). */
-  actions: unknown[]
+  actions: MessageAction[]
   /** The proposal this message came with, if any. */
   batchId: Id | null
   createdAt: IsoDate
 }
 
 export interface NewMessage {
+  /**
+   * The id the engine minted before streaming, so `message_start` and a node's `origin.messageId` name
+   * the stored row. A lowercase UUID, the form Postgres returns. An id already stored throws
+   * HttpError('conflict'). Omitted, the port makes one.
+   */
+  id?: Id
   role: AiMessage['role']
   text: string
-  actions?: unknown[]
+  actions?: MessageAction[]
   batchId?: Id | null
 }
 
+/** On a board, the conversation takes the board's project, so the two can't disagree. */
+export type NewConversation =
+  | { boardId: Id; projectId?: never; title?: string }
+  | { projectId: Id; boardId?: never; title?: string }
+
 export interface ConversationsPort {
-  /** Starts a conversation on a board the caller can read. The server maps the board to its project. */
-  create(caller: AiCaller, input: { boardId: Id; title?: string }): Promise<AiConversation>
+  /** Needs read access to the board or project. */
+  create(caller: AiCaller, input: NewConversation): Promise<AiConversation>
   get(caller: AiCaller, conversationId: Id): Promise<AiConversation>
   appendMessage(caller: AiCaller, conversationId: Id, message: NewMessage): Promise<AiMessage>
-  /** The latest `limit` messages, oldest first. */
+  /** The latest `limit` messages, oldest first, in append order even when appended in the same instant. */
   recentMessages(caller: AiCaller, conversationId: Id, limit: number): Promise<AiMessage[]>
   setSummary(caller: AiCaller, conversationId: Id, summary: string): Promise<void>
+}
+
+// Outline cache (`ai_outline_cache`, C1.9): regenerating the same file costs no model call
+
+export interface OutlineKey {
+  /** Hash of the file's bytes, e.g. SHA-256 in hex. */
+  fileHash: string
+  /** The outline prompt's version and the extractor's version together, so a change to either misses. */
+  promptVersion: string
+  model: string
+}
+
+/**
+ * Takes no caller: the key is the file's content, so anyone holding the same bytes may reuse the outline.
+ * Cache only outlines that depend on the file alone, never on the user's goal or board.
+ */
+export interface OutlineCachePort {
+  /** null on a miss. Parse the result again: older code may have written it. */
+  get(key: OutlineKey): Promise<Record<string, unknown> | null>
+  /** A second put for the same key keeps the first outline, so two jobs on one file don't fail each other. */
+  put(key: OutlineKey, outline: Record<string, unknown>): Promise<void>
 }
 
 export interface AiPorts {
@@ -160,4 +215,5 @@ export interface AiPorts {
   queue: QueuePort
   keys: KeysPort
   conversations: ConversationsPort
+  outlineCache: OutlineCachePort
 }
