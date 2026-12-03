@@ -24,7 +24,7 @@ import { PLACE_TOOLS, TOOL_BY_KEY, type Tool } from './canvas/tools'
 import { ExpandCard } from './ui/ExpandCard'
 import type { Rect } from './ui/expandMath'
 import {
-  addConnectedNode, addSiblingNode, newNoteAt, BOX_THEMES, deleteBox, deleteNode, duplicateNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
+  addConnectedNode, addSiblingNode, branchOut, connectNodes, groupIntoBox, LINK_LABELS, newNoteAt, nodesInRect, deleteNodes, BOX_THEMES, deleteBox, deleteNode, duplicateNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
   type Built,
 } from './canvas/boardActions'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
@@ -154,12 +154,27 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [tool, setTool] = useState<Tool>('select')
   /** The box being drawn with the Box tool (world coordinates). */
   const [boxDraft, setBoxDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
-  const boxStart = useRef<{ x: number; y: number } | null>(null)
+  /** A rectangle drag on the canvas: drawing a box, or a Ctrl/Cmd marquee that selects nodes. */
+  const rectDrag = useRef<{ kind: 'box' | 'marquee'; x: number; y: number } | null>(null)
+  const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  /** All selected node ids when more than one is selected (the primary is `selectedNodeId`). */
+  const [multi, setMulti] = useState<string[]>([])
+  /** Dragging from a node's edge handle (world coordinates of the pointer). */
+  const [linkDrag, setLinkDrag] = useState<{ from: string; x: number; y: number } | null>(null)
+  /** Connector tool: the node you clicked first. */
+  const [linkSource, setLinkSource] = useState<string | null>(null)
+  /** The connection-type picker, open after a link drag or two connector clicks. */
+  const [link, setLink] = useState<{ from: string; to: string | null; at: { x: number; y: number }; screen: { x: number; y: number } } | null>(null)
   /** Quick Look: the node shown full size, and the rect it grows from. */
   const [look, setLook] = useState<{ id: string; from: Rect | null } | null>(null)
 
-  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool })
-  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool }
+  const selection = multi.length > 1 ? multi : selectedNodeId ? [selectedNodeId] : []
+  // A multi-selection only lasts while its primary node is the selected one.
+  useEffect(() => {
+    setMulti((m) => (m.length > 1 && selectedNodeId && m.includes(selectedNodeId) ? m : m.length ? [] : m))
+  }, [selectedNodeId])
+  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection })
+  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection }
 
   const camera = useCanvasCamera({
     initial: { x: 40, y: 60, scale: 0.5 },
@@ -170,23 +185,26 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
     onItemDrag: (id, dx, dy) =>
       setDragPos((prev) => {
-        const cur = prev.get(id) ?? live.current.graph.nodes.find((n) => n.id === id)
-        if (!cur) return prev
-        return new Map(prev).set(id, { x: clamp(cur.x + dx, 40, 2920), y: clamp(cur.y + dy, 40, 2060) })
+        // Dragging one selected node drags the whole selection.
+        const ids = live.current.selection.includes(id) ? live.current.selection : [id]
+        const next = new Map(prev)
+        for (const k of ids) {
+          const cur = prev.get(k) ?? live.current.graph.nodes.find((n) => n.id === k)
+          if (cur) next.set(k, { x: clamp(cur.x + dx, 40, 2920), y: clamp(cur.y + dy, 40, 2060) })
+        }
+        return next
       }),
-    onItemDragEnd: (id, moved) => {
-      const pos = live.current.dragPos.get(id)
-      const node = snapshot0.current.nodes.find((n) => n.id === id)
-      if (moved && pos && node && (pos.x !== node.x || pos.y !== node.y)) {
-        const r = store.commit([{ op: 'move_nodes', moves: [{ id, x: pos.x, y: pos.y }] }])
+    onItemDragEnd: (_id, moved) => {
+      // One move_nodes batch for everything that moved, so the whole drag is one undo step.
+      const moves = [...live.current.dragPos].flatMap(([nid, p]) => {
+        const node = snapshot0.current.nodes.find((n) => n.id === nid)
+        return node && (p.x !== node.x || p.y !== node.y) ? [{ id: nid, x: p.x, y: p.y }] : []
+      })
+      if (moved && moves.length) {
+        const r = store.commit([{ op: 'move_nodes', moves }])
         if (!r.ok) showToastRef.current(`Couldn't move it: ${r.errors[0]?.message}`)
       }
-      setDragPos((prev) => {
-        if (!prev.has(id)) return prev
-        const next = new Map(prev)
-        next.delete(id)
-        return next
-      })
+      setDragPos(new Map())
     },
   })
   const { focusOn, fitBounds } = camera
@@ -304,6 +322,19 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     (t: CtxTarget): MenuItem[] => {
       const board = store.getSnapshot()
       const g = live.current.graph
+      if (t.kind === 'node' && live.current.selection.length > 1 && live.current.selection.includes(t.id)) {
+        // Several nodes selected: the same actions apply to all of them, each as one batch.
+        const ids = live.current.selection
+        const items: MenuItem[] = []
+        if (canEdit) items.push({ id: 'group', label: `Group ${ids.length} nodes into a box`, onSelect: () => created(groupIntoBox(board, ids), 'box', true) })
+        ;(['learning', 'mastered', 'review'] as const).forEach((s, i) =>
+          items.push({ id: `mark-${s}`, label: `Mark ${ids.length} as ${STATUS_LABEL[s].toLowerCase()}`, separatorBefore: i === 0 && items.length > 0, onSelect: () => ids.forEach((id) => setNodeStatus(id, s)) }),
+        )
+        if (canEdit) {
+          items.push({ id: 'delete', label: `Delete ${ids.length} nodes`, danger: true, separatorBefore: true, onSelect: () => run(deleteNodes(ids), () => { setSelectedNodeId(null); setMulti([]) }, `Deleted ${ids.length} nodes. Press Ctrl+Z to undo.`) })
+        }
+        return items
+      }
       if (t.kind === 'node') {
         const n = g.nodes.find((x) => x.id === t.id)
         if (!n) return []
@@ -535,7 +566,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         setShowCoverage(false)
         setTool('select')
         setBoxDraft(null)
-        boxStart.current = null
+        setMarquee(null)
+        rectDrag.current = null
+        setLinkSource(null)
+        setLink(null)
+        setMulti([])
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector('dialog[open]')) {
         const key = e.key.toLowerCase()
         const t = TOOL_BY_KEY.get(key)
@@ -636,26 +671,40 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           className={`viewport tool-${tool} ${camera.dragging ? 'is-grabbing' : ''} ${camera.spacePan ? 'is-space-pan' : ''}`}
           {...camera.handlers}
           onPointerDownCapture={(e) => {
-            // Box tool: dragging draws a box instead of panning.
-            if (tool !== 'box' || !canEdit || e.button !== 0 || (e.target as HTMLElement).closest('.toolbar')) return
+            const t = e.target as HTMLElement
+            if (e.button !== 0 || t.closest('.toolbar') || t.closest('.node-handle')) return
+            // Box tool: dragging draws a box. Ctrl/Cmd + drag on empty canvas: marquee select. Both replace panning.
+            const kind = tool === 'box' && canEdit ? 'box' : tool === 'select' && (e.ctrlKey || e.metaKey) && !t.closest('[data-node-id]') ? 'marquee' : null
+            if (!kind) return
             e.stopPropagation()
             e.currentTarget.setPointerCapture(e.pointerId)
             const w = worldAt(e)
-            boxStart.current = w
-            setBoxDraft({ x: w.x, y: w.y, w: 0, h: 0 })
+            rectDrag.current = { kind, ...w }
+            const set = kind === 'box' ? setBoxDraft : setMarquee
+            set({ x: w.x, y: w.y, w: 0, h: 0 })
           }}
           onPointerMoveCapture={(e) => {
-            const s = boxStart.current
+            const s = rectDrag.current
             if (!s) return
             e.stopPropagation()
             const w = worldAt(e)
-            setBoxDraft({ x: Math.min(s.x, w.x), y: Math.min(s.y, w.y), w: Math.abs(w.x - s.x), h: Math.abs(w.y - s.y) })
+            const r = { x: Math.min(s.x, w.x), y: Math.min(s.y, w.y), w: Math.abs(w.x - s.x), h: Math.abs(w.y - s.y) }
+            if (s.kind === 'box') setBoxDraft(r)
+            else setMarquee(r)
           }}
           onPointerUpCapture={(e) => {
-            const s = boxStart.current
+            const s = rectDrag.current
             if (!s) return
             e.stopPropagation()
-            boxStart.current = null
+            rectDrag.current = null
+            if (s.kind === 'marquee') {
+              const r = marquee
+              setMarquee(null)
+              const ids = r && (r.w > 4 || r.h > 4) ? nodesInRect(store.getSnapshot(), r) : []
+              setSelectedNodeId(ids.length ? ids[ids.length - 1] : null)
+              setMulti(ids.length > 1 ? ids : [])
+              return
+            }
             const d = boxDraft
             setBoxDraft(null)
             setTool('select')
@@ -670,6 +719,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             if (camera.wasDragged()) return
             const t = e.target as HTMLElement
             if (t.closest('[data-node-id]') || t.closest('.toolbar')) return
+            if (tool === 'connect') {
+              setLinkSource(null)
+              return
+            }
             if (canEdit && PLACE_TOOLS.has(tool)) {
               const at = worldAt(e)
               const board = store.getSnapshot()
@@ -678,6 +731,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
               return
             }
             setSelectedNodeId(null)
+            setMulti([])
           }}
           onDoubleClick={(e) => {
             // Double-click empty canvas (or empty space in a box) to make a node there.
@@ -693,6 +747,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             className={`world ${detailed ? 'is-detailed' : 'is-overview'}`}
             style={{ width: WORLD.w, height: WORLD.h }}
           >
+            {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
             {boxDraft && <div className="cluster-draft" style={{ left: boxDraft.x, top: boxDraft.y, width: boxDraft.w, height: boxDraft.h }} />}
             {graph.clusters.map((c) => {
               const cov = coverage.perCluster.find((p) => p.cluster.id === c.id)!
@@ -723,6 +778,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             })}
 
             <svg className="edges" width={WORLD.w} height={WORLD.h}>
+              {linkDrag && nodeById.get(linkDrag.from) && (
+                <path className="link-draft" d={`M ${nodeById.get(linkDrag.from)!.x + NODE_W} ${nodeById.get(linkDrag.from)!.y + NODE_H / 2} L ${linkDrag.x} ${linkDrag.y}`} />
+              )}
               <defs>
                 <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                   <path d="M0,0 L10,5 L0,10 z" fill="#475569" />
@@ -764,14 +822,18 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   data-node-id={n.id}
                   className={[
                     'node',
-                    selected && 'is-selected',
+                    (selected || multi.includes(n.id)) && 'is-selected',
+                    linkSource === n.id && 'is-link-source',
                     n.kind === 'note' && (n.type === 'Text' ? 'is-text' : 'is-sticky'),
                     cluster && !cluster.unlocked && 'fog-node',
                     bloomId === n.id && 'node-bloom',
                   ].filter(Boolean).join(' ')}
                   style={{ left: n.x, top: n.y, width: NODE_W, '--status': STATUS_COLOR[status] } as CSSProperties}
                   tabIndex={0}
-                  onFocus={() => setSelectedNodeId(n.id)}
+                  onFocus={(e) => {
+                    // Tabbing onto a node selects it; a mouse press selects it in its own click handler (so Ctrl/Cmd+click can toggle).
+                    if (e.currentTarget.matches(':focus-visible')) setSelectedNodeId(n.id)
+                  }}
                   onKeyDown={(e) => {
                     if (e.target !== e.currentTarget) return
                     const board = store.getSnapshot()
@@ -785,14 +847,40 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     else if (canEdit && e.key === 'F2') setEditing({ kind: 'node', id: n.id })
                     else if (canEdit && (e.key === 'Delete' || e.key === 'Backspace')) {
                       e.preventDefault()
-                      run(deleteNode(n.id), () => setSelectedNodeId(null), 'Deleted. Press Ctrl+Z to undo.')
+                      const ids = selection.includes(n.id) && selection.length > 1 ? selection : [n.id]
+                      run(deleteNodes(ids), () => { setSelectedNodeId(null); setMulti([]) }, ids.length > 1 ? `Deleted ${ids.length} nodes. Press Ctrl+Z to undo.` : 'Deleted. Press Ctrl+Z to undo.')
                     } else ctx.onKeyDown({ kind: 'node', id: n.id })(e)
                   }}
                   onContextMenu={onNodeMenu(n.id)}
-                  onPointerDown={(e) => canEdit && tool === 'select' && camera.startItemDrag(n.id, e)}
+                  onPointerDown={(e) => {
+                    if (canEdit && tool === 'select') camera.startItemDrag(n.id, e)
+                    // Anything but the Hand tool keeps the pointer off the canvas pan, which would capture it and
+                    // send the click to the canvas instead of this node (viewers, Connector, placement tools).
+                    else if (tool !== 'hand') e.stopPropagation()
+                  }}
                   onClick={(e) => {
                     e.stopPropagation()
-                    if (!camera.wasDragged()) setSelectedNodeId(n.id)
+                    if (camera.wasDragged()) return
+                    if (tool === 'connect' && canEdit) {
+                      if (!linkSource) {
+                        setLinkSource(n.id)
+                        showToast('Now click the node to connect it to')
+                      } else if (linkSource !== n.id) {
+                        setLink({ from: linkSource, to: n.id, at: worldAt(e), screen: { x: e.clientX, y: e.clientY } })
+                        setLinkSource(null)
+                        setTool('select')
+                      }
+                      return
+                    }
+                    if (e.ctrlKey || e.metaKey) {
+                      // Ctrl/Cmd + click adds or removes a node from the selection.
+                      const next = selection.includes(n.id) ? selection.filter((x) => x !== n.id) : [...selection, n.id]
+                      setSelectedNodeId(next.length ? next[next.length - 1] : null)
+                      setMulti(next.length > 1 ? next : [])
+                    } else {
+                      setSelectedNodeId(n.id)
+                      setMulti([])
+                    }
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation()
@@ -815,6 +903,37 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     <div className="node-title">{n.title}</div>
                   )}
                   {detailed && <div className="node-takeaway">{n.takeaway}</div>}
+                  {canEdit && tool === 'select' && selected && multi.length < 2 && (
+                    <span
+                      className="node-handle"
+                      style={{ width: Math.max(18, 14 / camera.scale), height: Math.max(18, 14 / camera.scale), right: -Math.max(18, 14 / camera.scale) / 2 }}
+                      role="presentation"
+                      title="Drag to another node, or to empty space, to connect"
+                      onPointerDown={(e) => {
+                        e.stopPropagation()
+                        e.currentTarget.setPointerCapture(e.pointerId)
+                        const w = worldAt(e)
+                        setLinkDrag({ from: n.id, x: w.x, y: w.y })
+                      }}
+                      onPointerMove={(e) => {
+                        if (!linkDrag) return
+                        const w = worldAt(e)
+                        setLinkDrag({ from: linkDrag.from, x: w.x, y: w.y })
+                      }}
+                      onPointerUp={(e) => {
+                        if (!linkDrag) return
+                        const from = linkDrag.from
+                        setLinkDrag(null)
+                        const over = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId
+                        const to = over && over !== from ? over : null
+                        const at = worldAt(e)
+                        const src = nodeById.get(from)
+                        // Ignore a click on the handle that didn't go anywhere.
+                        if (!to && src && Math.hypot(at.x - (src.x + NODE_W), at.y - (src.y + NODE_H / 2)) < 24) return
+                        setLink({ from, to, at, screen: { x: e.clientX, y: e.clientY } })
+                      }}
+                    />
+                  )}
                   {detailed && selected && <div className="node-hint">Double-click for brief · hold Shift for wheel</div>}
                 </div>
               )
@@ -950,6 +1069,23 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           </ExpandCard>
         )
       })()}
+      {link && (
+        <ContextMenu
+          x={link.screen.x}
+          y={link.screen.y}
+          label="Connection type"
+          items={LINK_LABELS.map((label): MenuItem => ({
+            id: label,
+            label,
+            onSelect: () => {
+              const board = store.getSnapshot()
+              if (link.to) run(connectNodes(link.from, link.to, label), undefined, `Connected: ${label}`)
+              else created(branchOut(board, link.from, link.at.x, link.at.y - 30, label), 'node', true)
+            },
+          }))}
+          onClose={() => setLink(null)}
+        />
+      )}
       {ctx.menu && <ContextMenu x={ctx.menu.x} y={ctx.menu.y} label={ctx.menu.target.kind === 'node' ? 'Node actions' : ctx.menu.target.kind === 'box' ? 'Box actions' : 'Canvas actions'} items={menuItems(ctx.menu.target)} onClose={ctx.close} />}
       {toast && <div className="toast panel">{toast}</div>}
     </div>

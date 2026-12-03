@@ -20,3 +20,13 @@
 .node.is-text { background: none; border-color: transparent; box-shadow: none; min-height: 0; }
 .node.is-text .node-title { font-size: 20px; }
 .node.is-sticky::before, .node.is-text::before { display: none; }
+
+.node-handle {
+  position: absolute; right: -10px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; border-radius: 50%;
+  background: var(--emerald); border: 2px solid var(--card-1); cursor: crosshair; touch-action: none; z-index: 6;
+}
+.node-handle:hover { transform: translateY(-50%) scale(1.2); }
+.link-draft { fill: none; stroke: var(--emerald); stroke-width: 2.5; stroke-dasharray: 6 5; pointer-events: none; }
+.node.is-link-source { box-shadow: 0 0 0 3px var(--indigo), var(--card-shadow); }
+.marquee { position: absolute; border: 1px solid var(--indigo); background: color-mix(in srgb, var(--indigo) 12%, transparent); pointer-events: none; }
+.viewport.tool-connect { cursor: crosshair; }
