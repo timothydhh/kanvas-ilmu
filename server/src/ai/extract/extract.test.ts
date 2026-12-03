@@ -6,6 +6,12 @@ import { fileMaterial } from './material'
 import { joinItems } from './pdf'
 import { aiFile, makeDocx, makePdf, makePptx, MIME } from './testFiles'
 
+/** A clock that moves `step` ms each time it is read. */
+function ticking(step: number): () => number {
+  let t = 0
+  return () => (t += step)
+}
+
 async function failure(promise: Promise<unknown>): Promise<ExtractError> {
   const err = await promise.then(
     () => null,
@@ -23,6 +29,7 @@ describe('extractText: PDF', () => {
       unit: 'page',
       pageCount: 3,
       truncated: false,
+      timedOut: false,
       pages: [
         { page: 1, text: 'Photosynthesis basics\nLight reactions happen in the thylakoid.\n\nCalvin cycle (dark reactions) fixes carbon.' },
         { page: 2, text: '' },
@@ -50,6 +57,18 @@ describe('extractText: PDF', () => {
   it('stops at the page cap', async () => {
     const out = await extractText(aiFile('long.pdf', MIME.pdf, makePdf([['a'], ['b'], ['c']])), { limits: { maxPages: 2 } })
     expect(out).toMatchObject({ truncated: true, pageCount: 3, pages: [{ page: 1 }, { page: 2 }] })
+  })
+
+  it('stops at the time limit before the next page, keeps the pages read and says why', async () => {
+    const pages = Array.from({ length: 5 }, (_, i) => [`Page ${i + 1}`])
+    const out = await extractText(aiFile('long.pdf', MIME.pdf, makePdf(pages)), { now: ticking(10_000) })
+    // The limit is 30 s and each look at the clock moves it 10 s: pages 1 and 2 start in time, page 3 doesn't.
+    expect(out).toMatchObject({ truncated: true, timedOut: true, pageCount: 5, pages: [{ page: 1 }, { page: 2 }] })
+  })
+
+  it('calls a PDF that took the whole limit to open too large', async () => {
+    const err = await failure(extractText(aiFile('huge.pdf', MIME.pdf, makePdf([['a'], ['b']])), { now: ticking(60_000) }))
+    expect(err).toMatchObject({ reason: 'too_large', message: 'huge.pdf took too long to open. Try a smaller file, or split it into parts.' })
   })
 
   it('calls a damaged PDF unreadable', async () => {
@@ -116,6 +135,11 @@ describe('extractText: PPTX', () => {
     ])
   })
 
+  it('reads every slide whatever the clock says, since the size caps already bound the work', async () => {
+    const out = await extractText(aiFile('d.pptx', MIME.pptx, makePptx([{ paragraphs: ['One'] }, { paragraphs: ['Two'] }])), { now: ticking(60_000) })
+    expect(out).toMatchObject({ truncated: false, timedOut: false, pages: [{ page: 1 }, { page: 2 }] })
+  })
+
   it('refuses a zip with more entries than the cap', async () => {
     const files = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`ppt/media/image${i}.png`, strToU8('x')]))
     const err = await failure(extractText(aiFile('deck.pptx', MIME.pptx, zipSync(files)), { limits: { maxZipEntries: 10 } }))
@@ -159,7 +183,7 @@ describe('extractText: other formats', () => {
 
   it('reads a Word document as one page without a number, one line per paragraph', async () => {
     const out = await extractText(aiFile('notes.docx', MIME.docx, makeDocx(['Heading', 'First   paragraph.', '', 'Second &amp; last.'])))
-    expect(out).toEqual({ unit: null, pageCount: null, truncated: false, pages: [{ page: null, text: 'Heading\nFirst paragraph.\nSecond &amp; last.' }] })
+    expect(out).toEqual({ unit: null, pageCount: null, truncated: false, timedOut: false, pages: [{ page: null, text: 'Heading\nFirst paragraph.\nSecond &amp; last.' }] })
   })
 
   it('reads Markdown and plain text as UTF-8, with Windows line ends fixed and indentation kept', async () => {
@@ -189,7 +213,7 @@ describe('extractText: other formats', () => {
   })
 
   it('has caps a real course file stays well inside', () => {
-    expect(EXTRACT_LIMITS).toEqual({ maxChars: 2_000_000, maxPages: 2_000, maxZipEntries: 20_000, maxXmlBytes: 16 * 1024 * 1024 })
+    expect(EXTRACT_LIMITS).toEqual({ maxChars: 2_000_000, maxPages: 2_000, maxZipEntries: 20_000, maxXmlBytes: 16 * 1024 * 1024, maxMs: 30_000 })
   })
 })
 
@@ -214,6 +238,17 @@ describe('fileMaterial', () => {
     const last = Math.max(...[...material.text.matchAll(/\[page (\d+)\]/g)].map((m) => Number(m[1])))
     expect(shown).toEqual(Array.from({ length: last }, (_, i) => i + 1))
     expect(warning).toBe(`long.pdf is long, so this map covers pages 1 to ${last} of 10.`)
+  })
+
+  it('says when the time limit cut the read short, and marks the read so its map is not cached', async () => {
+    const pages = Array.from({ length: 5 }, (_, i) => [`Page ${i + 1}`])
+    const out = await fileMaterial(aiFile('slow.pdf', MIME.pdf, makePdf(pages)), { now: ticking(20_000) })
+    expect(out).toEqual({
+      material: { text: '[page 1]\nPage 1', pages: 'page' },
+      shown: [1],
+      timedOut: true,
+      warning: 'slow.pdf took too long to read in full, so this map covers page 1 of 5.',
+    })
   })
 
   it('says a file without text has nothing to read', async () => {
