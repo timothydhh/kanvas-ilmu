@@ -261,7 +261,8 @@ export function useCanvasCamera(opts: Options = {}) {
     [],
   )
 
-  const focusOn = useCallback((wx: number, wy: number, s?: number) => {
+  /** Center on a world point. `snap` jumps there at once (first load, reduced motion). */
+  const focusOn = useCallback((wx: number, wy: number, s?: number, snap?: boolean) => {
     const cam = camRef.current
     const next = clampScale(s ?? Math.max(cam.targetScale, 0.9))
     cam.vx = 0
@@ -269,6 +270,11 @@ export function useCanvasCamera(opts: Options = {}) {
     cam.targetScale = next
     cam.targetX = window.innerWidth / 2 - wx * next
     cam.targetY = window.innerHeight / 2 - wy * next
+    if (snap) {
+      cam.x = cam.targetX
+      cam.y = cam.targetY
+      cam.scale = next
+    }
   }, [])
 
   const wasDragged = useCallback(() => drag.current.moved, [])

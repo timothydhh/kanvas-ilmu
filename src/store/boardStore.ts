@@ -16,7 +16,8 @@ import type { BatchAuthor, BatchError, Op, OpBatch } from '../shared/ops'
 import type { ApiError, KanvasApi, SaveStatus } from '../shared/api'
 import type { BoardSnapshot, Id } from '../shared/types'
 
-export type BoardApi = Pick<KanvasApi, 'boards'>
+/** What the canvas needs from the API. `projects` is optional: when present it's used to find the user's role. */
+export type BoardApi = Pick<KanvasApi, 'boards'> & { projects?: Pick<KanvasApi['projects'], 'get'> }
 type Unsubscribe = () => void
 
 export type CommitResult = { ok: true; batchId: Id } | { ok: false; errors: BatchError[] }
@@ -266,5 +267,5 @@ export function createBoardStore(
 /** Load a board and create its store. */
 export async function loadBoardStore(api: BoardApi, boardId: Id, opts?: BoardStoreOptions) {
   const data = await api.boards.get(boardId)
-  return { store: createBoardStore(api, boardId, { snapshot: data.snapshot, version: data.version }, opts), progress: data.progress }
+  return { store: createBoardStore(api, boardId, { snapshot: data.snapshot, version: data.version }, opts), progress: data.progress, projectId: data.projectId }
 }

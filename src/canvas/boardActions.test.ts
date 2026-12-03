@@ -1,0 +1,68 @@
+import { describe, expect, it } from 'vitest'
+import { checkBatch, invertOps, applyOps, OP_SCHEMA_VERSION, type Op } from '../shared/ops'
+import { demoBoard } from '../shared/fixtures/demoBoard'
+import { sampleBoard } from '../shared/fixtures/sampleBoard'
+import type { BoardSnapshot } from '../shared/types'
+import { addConnectedNode, clusterAt, deleteBox, deleteNode, duplicateNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode } from './boardActions'
+
+const batch = (ops: Op[]) => ({ batchId: 'b', schemaVersion: OP_SCHEMA_VERSION, boardId: 'x', author: { type: 'user' as const, id: 'u' }, ops, state: 'applied' as const, baseVersion: 0, createdAt: '2026-12-02T10:00:00Z' })
+const valid = (board: BoardSnapshot, ops: Op[]) => checkBatch(board, batch(ops))
+const norm = (g: BoardSnapshot) => JSON.stringify({ c: [...g.clusters].sort((a, b) => a.id.localeCompare(b.id)), n: [...g.nodes].sort((a, b) => a.id.localeCompare(b.id)), e: [...g.edges].sort((a, b) => a.id.localeCompare(b.id)) }, (_k, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, v[k]])) : v))
+
+describe('canvas actions are valid single batches that undo cleanly', () => {
+  const boards = [sampleBoard, demoBoard]
+  for (const [i, board] of boards.entries()) {
+    const n = board.nodes[0]
+    const box = board.clusters[0]
+    const cases: [string, Op[] | undefined][] = [
+      ['new node in a box', newNodeAt(board, box.x + 50, box.y + 80).ops],
+      ['new node outside any box', newNodeAt(board, 9000, 9000).ops],
+      ['new box', newBoxAt(board, 100, 100).ops],
+      ['duplicate', duplicateNode(board, n.id)?.ops],
+      ['add connected node', addConnectedNode(board, n.id)?.ops],
+      ['delete node', deleteNode(n.id)],
+      ['rename node', renameNode(n.id, 'Renamed')],
+      ['rename box', renameBox(box.id, 'Renamed')],
+      ['recolor box', recolorBox(box.id, 'teal')],
+      ['delete box keep nodes', deleteBox(box.id, true)],
+      ['delete box and nodes', deleteBox(box.id, false)],
+    ]
+    for (const [name, ops] of cases) {
+      it(`board ${i}: ${name}`, () => {
+        expect(ops).toBeDefined()
+        const r = valid(board, ops!)
+        expect(r.errors).toEqual([])
+        const after = applyOps(board, ops!)
+        expect(norm(applyOps(after, invertOps(board, ops!)))).toBe(norm(board))
+      })
+    }
+  }
+
+  it('a copy keeps content, fields and sources but not edges, and lands in the same box', () => {
+    const n = demoBoard.nodes.find((x) => x.id === 'n1')!
+    const b = duplicateNode(demoBoard, 'n1')!
+    const after = applyOps(demoBoard, b.ops)
+    const copy = after.nodes.find((x) => x.id === b.id)!
+    expect(copy).toMatchObject({ clusterId: n.clusterId, title: 'Tokenization (copy)', takeaway: n.takeaway, content: n.content, fields: n.fields })
+    expect(copy).not.toBe(n)
+    expect(after.edges.filter((e) => e.from === b.id || e.to === b.id)).toEqual([])
+  })
+
+  it('a connected node grows the box when it falls outside it', () => {
+    const edge = { ...demoBoard.nodes.find((x) => x.id === 'n2')!, x: 880 } // near the right edge of box c1
+    const board: BoardSnapshot = { ...demoBoard, nodes: demoBoard.nodes.map((x) => (x.id === 'n2' ? edge : x)) }
+    const b = addConnectedNode(board, 'n2')!
+    expect(b.ops.map((o) => o.op)).toEqual(['add_node', 'add_edge', 'update_cluster'])
+    expect(valid(board, b.ops).errors).toEqual([])
+  })
+
+  it('clusterAt finds the box under a point', () => {
+    expect(clusterAt(demoBoard, 300, 300)?.id).toBe('c1')
+    expect(clusterAt(demoBoard, 5000, 5000)).toBeUndefined()
+  })
+
+  it('a node dropped in a box gets that box', () => {
+    const b = newNodeAt(demoBoard, 300, 300)
+    expect(applyOps(demoBoard, b.ops).nodes.find((x) => x.id === b.id)?.clusterId).toBe('c1')
+  })
+})
