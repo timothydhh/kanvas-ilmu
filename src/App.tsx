@@ -783,10 +783,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
               )}
               <defs>
                 <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path d="M0,0 L10,5 L0,10 z" fill="#475569" />
+                  <path d="M0,0 L10,5 L0,10 z" style={{ fill: 'var(--edge)' }} />
                 </marker>
                 <marker id="arrow-hi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path d="M0,0 L10,5 L0,10 z" fill="#34d399" />
+                  <path d="M0,0 L10,5 L0,10 z" style={{ fill: 'var(--emerald)' }} />
                 </marker>
               </defs>
               {graph.edges.map((e) => {
