@@ -2,7 +2,8 @@ import { Hono } from 'hono'
 import { stream } from 'hono/streaming'
 import { HttpError, toHttpError } from '../errors'
 import { isModelRouter, type ModelRouter } from './gateway'
-import { AiJobRequestSchema, describeIssues } from './jobSchema'
+import { LIMITS } from '../../../src/shared/ops'
+import { AiJobOutcomeSchema, AiJobRequestSchema, describeIssues } from './jobSchema'
 import type { ModelAdapter } from './model'
 import type { AiPorts } from './ports'
 import { prepareJob, streamJob, type JobDeps, type PreparedJob } from './runJob'
@@ -16,6 +17,7 @@ export type AiRouteDeps = Omit<JobDeps, 'ports' | 'model'> & { model: ModelAdapt
 /**
  * The AI module's HTTP routes (C-3). Track B mounts them under `/ai` behind auth and the quota hook (B1.6):
  *   POST /jobs  body: AiJobRequest  →  NDJSON stream of AiStreamEvent, one per line
+ *   POST /jobs/:jobId/outcome  body: AiJobOutcome  →  204 (C-2 `ai.reportOutcome`)
  * Problems found before the stream starts are plain C-2 ApiError responses; after that they are `error` events.
  */
 export function createAiRoutes(ports: AiPorts, deps: AiRouteDeps) {
@@ -47,6 +49,23 @@ export function createAiRoutes(ports: AiPorts, deps: AiRouteDeps) {
         await s.write(`${JSON.stringify(event)}\n`)
       }
     })
+  })
+
+  // What the user did with a proposal, for the acceptance-rate metric (PRD §8.5, §12). Makes no model call.
+  app.post('/jobs/:jobId/outcome', async (c) => {
+    try {
+      const parsed = AiJobOutcomeSchema.safeParse(await c.req.json())
+      if (!parsed.success) throw new HttpError('invalid_input', describeIssues(parsed.error))
+      const jobId = c.req.param('jobId')
+      // No job has an id this long, and the port need not see one.
+      if (jobId.length > LIMITS.maxIdLength) throw new HttpError('not_found', 'job not found')
+      await ports.jobs.recordOutcome({ id: c.get('user').id }, jobId, parsed.data)
+      return c.body(null, 204)
+    } catch (err) {
+      const known = toHttpError(err)
+      if (!known) throw err
+      return c.json(known.toBody(), known.status)
+    }
   })
 
   return app
