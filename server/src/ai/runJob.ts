@@ -103,11 +103,11 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     const warnings: string[] = []
     if (request.kind === 'expand_node') {
       const node = board.snapshot.nodes.find((n) => n.id === request.nodeId) as GraphNode
-      const res = await model.generate({ task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(node, request.mode), schema: ExpandDraftSchema, signal })
+      const res = await model.generate({ task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(board.snapshot, node, request.mode), schema: ExpandDraftSchema, signal })
       usage = res.usage
       yield progress('outline')
       yield progress('connect')
-      ops = placeExpandDraft(res.output, node, request.mode, newId)
+      ops = placeExpandDraft(res.output, node, request.mode, newId, { snapshot: board.snapshot, warnings })
     } else {
       let draft: PlaceableDraft
       if (request.kind === 'import_markdown') {
