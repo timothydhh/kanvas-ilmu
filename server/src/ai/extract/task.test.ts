@@ -85,6 +85,15 @@ describe('extract_file task', () => {
     expect(sink.saved.get('f-img')).toEqual(result)
   })
 
+  it('saves a file the files port refuses for good as failed, so the queue does not retry it', async () => {
+    const { sink, deps } = setup()
+    const refused = new HttpError('invalid_input', 'This upload failed. Upload the file again.', undefined, undefined, false)
+    const files = { get: () => Promise.reject(refused) }
+    const result = await handleExtractFile({ caller: owner, payload: { fileId: 'f-bad' } }, { ...deps, files })
+    expect(result).toEqual({ status: 'failed', fileId: 'f-bad', extractor: EXTRACTOR_VERSION, reason: 'unreadable', message: 'This upload failed. Upload the file again.' })
+    expect(sink.saved.get('f-bad')).toEqual(result)
+  })
+
   it('throws, so the queue retries, while the file is still uploading', async () => {
     const { ports, sink, deps } = setup()
     ports.addFile({ id: 'f-up', name: 'lecture.pdf', mimeType: MIME.pdf, bytes: new Uint8Array(), status: 'uploading', readers: [owner.id] })

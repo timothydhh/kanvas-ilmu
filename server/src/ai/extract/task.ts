@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Id } from '../../../../src/shared/types'
+import { HttpError } from '../../errors'
 import type { AiCaller, FilesPort, QueuePort } from '../ports'
 import { chunkPages, type Chunk } from './chunk'
 import { EXTRACTOR_VERSION, ExtractError, extractText, type ExtractFailure } from './index'
@@ -42,16 +43,16 @@ export function enqueueExtractFile(queue: QueuePort, caller: AiCaller, fileId: I
 
 /**
  * Runs one `extract_file` task: reads the file as the caller, extracts and chunks its text, and saves the result.
- * A file that can never be read is saved as failed and not thrown, so the queue doesn't retry it.
- * Anything else (the file isn't ready yet, storage is down) throws, and the queue retries.
+ * A file that can never be read, or that the files port refuses for good, is saved as failed and not thrown, so the
+ * queue doesn't retry it. Anything else (no access, the file isn't ready yet, storage is down) throws, and the queue retries.
  */
 export async function handleExtractFile(task: ExtractFileTask, deps: ExtractFileDeps): Promise<ExtractFileResult> {
   const parsed = PayloadSchema.safeParse(task.payload)
   if (!parsed.success) throw new Error(`${EXTRACT_FILE_TASK} payload is invalid: ${parsed.error.message}`)
   const { fileId } = parsed.data
-  const file = await deps.files.get(task.caller, fileId)
   let result: ExtractFileResult
   try {
+    const file = await deps.files.get(task.caller, fileId)
     const extraction = await extractText(file, { signal: task.signal })
     result = {
       status: 'done',
@@ -62,10 +63,18 @@ export async function handleExtractFile(task: ExtractFileTask, deps: ExtractFile
       chunks: chunkPages(extraction.pages),
     }
   } catch (err) {
-    if (!(err instanceof ExtractError)) throw err
-    result = { status: 'failed', fileId, extractor: EXTRACTOR_VERSION, reason: err.reason, message: err.message }
+    if (err instanceof ExtractError) result = { status: 'failed', fileId, extractor: EXTRACTOR_VERSION, reason: err.reason, message: err.message }
+    else if (refusedForGood(err)) result = { status: 'failed', fileId, extractor: EXTRACTOR_VERSION, reason: 'unreadable', message: err.message }
+    else throw err
   }
   task.signal?.throwIfAborted()
   await deps.sink.save(task.caller, result)
   return result
+}
+
+// A failed or oversized upload is as final as a file we can't read. Access refusals still throw:
+// a caller who can't see the file must not get a result saved for it.
+const ACCESS = new Set(['unauthorized', 'forbidden', 'not_found'])
+function refusedForGood(err: unknown): err is HttpError {
+  return err instanceof HttpError && !err.toBody().retryable && !ACCESS.has(err.code)
 }
