@@ -10,6 +10,8 @@ Parent: [README](./README.md) · Requirements: [PRD-track-a-canvas-ux.md](./PRD-
 
 Track B's agent is a separate Claude Code session on @nathanaeljs23's machine. `agent:claude-a` is only Track A's.
 
+> **Status: Track A's Claude Code (`agent:claude-a`) is paused** at @timothydhh's request, until he says otherwise. Kiro takes the `agent:claude-a` issues and may edit that agent's files (and `src/main.tsx`) in the meantime, one requirement ID per PR as usual. The ownership table below stays the target split for when it resumes.
+
 ## 1. File ownership
 
 An agent edits only files it owns. To change another agent's file, open an issue with the other agent's label (§4).

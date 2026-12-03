@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import App from './App.tsx'
+import { BoardView } from './App.tsx'
 import { AppShell } from './app/AppShell.tsx'
 import { createApi } from './api'
 import './auth/auth.css'
@@ -11,10 +11,9 @@ const root = createRoot(document.getElementById('root')!)
 
 try {
   const api = createApi()
-  // Until Kiro exports <BoardView boardId api />, every board route shows the prototype canvas.
   root.render(
     <StrictMode>
-      <AppShell api={api} renderBoard={() => <App />} />
+      <AppShell api={api} renderBoard={(boardId, boardApi) => <BoardView boardId={boardId} api={boardApi} />} />
     </StrictMode>,
   )
 } catch (e) {
