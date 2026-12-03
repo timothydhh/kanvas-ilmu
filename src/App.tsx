@@ -7,22 +7,28 @@ import NodeBrief, { type Connection, type SpawnKind } from './NodeBrief'
 import ZoomControls from './ZoomControls'
 import { buildSubItems, demoComments, demoProgress, demoTeamProgress, WORLD } from './data'
 import { demoBoard } from './shared/fixtures/demoBoard'
-import type { Op } from './shared/ops'
+import type { Op, OpBatch } from './shared/ops'
 import type { EdgeLabel, MasteryStatus as SharedMastery } from './shared/types'
 import { loadBoardStore, type BoardApi, type BoardStore } from './store/boardStore'
 import { createProgressStore, type ProgressStore } from './store/progressStore'
 import { createLocalBoardApi } from './store/localBoardApi'
 import { setActiveBoardStore, useBoardSnapshot, useProgress } from './store/activeBoard'
 import { toViewGraph } from './store/view'
+import { edgeGeometry } from './canvas/geometry'
 import { createHistory } from './store/history'
 import { ContextMenu, useContextMenu, type MenuItem } from './ui/ContextMenu'
 import { can } from './settings/permissions'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
+import { ProposalLayer } from './canvas/ProposalLayer'
+import { canSplitByBox, ghostBounds, opsForBoxes, previewProposal, translateProposal } from './canvas/proposal'
+import type { AiJobOutcome } from './shared/ai'
+import { Toolbar } from './canvas/Toolbar'
+import { PLACE_TOOLS, TOOL_BY_KEY, type Tool } from './canvas/tools'
 import { ExpandCard } from './ui/ExpandCard'
 import type { Rect } from './ui/expandMath'
 import {
-  addConnectedNode, BOX_THEMES, deleteBox, deleteNode, duplicateNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
+  addConnectedNode, addSiblingNode, branchOut, connectNodes, groupIntoBox, LINK_LABELS, newNoteAt, nodesInRect, deleteNodes, BOX_THEMES, deleteBox, deleteNode, duplicateNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
   type Built,
 } from './canvas/boardActions'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
@@ -78,32 +84,6 @@ function fitClusterToNode(clusters: ViewCluster[], node: ViewNode): ViewCluster[
   })
 }
 
-/** Cubic Bézier between two nodes, attached to the facing sides. */
-function edgeGeometry(a: ViewNode, b: ViewNode) {
-  let x1: number, y1: number, x2: number, y2: number, c1x: number, c1y: number, c2x: number, c2y: number
-  if (b.x > a.x + NODE_W + 20 || b.x + NODE_W + 20 < a.x) {
-    const right = b.x > a.x
-    x1 = right ? a.x + NODE_W : a.x
-    x2 = right ? b.x : b.x + NODE_W
-    y1 = a.y + NODE_H / 2
-    y2 = b.y + NODE_H / 2
-    const k = Math.max(60, Math.abs(x2 - x1) / 2) * (right ? 1 : -1)
-    c1x = x1 + k; c1y = y1; c2x = x2 - k; c2y = y2
-  } else {
-    const down = b.y > a.y
-    x1 = a.x + NODE_W / 2
-    x2 = b.x + NODE_W / 2
-    y1 = down ? a.y + NODE_H : a.y
-    y2 = down ? b.y : b.y + NODE_H
-    const k = Math.max(50, Math.abs(y2 - y1) / 2) * (down ? 1 : -1)
-    c1x = x1; c1y = y1 + k; c2x = x2; c2y = y2 - k
-  }
-  return {
-    d: `M ${x1} ${y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2} ${y2}`,
-    mid: { x: (x1 + 3 * c1x + 3 * c2x + x2) / 8, y: (y1 + 3 * c1y + 3 * c2y + y2) / 8 },
-  }
-}
-
 function clusterBounds(clusters: ViewCluster[]): Bounds {
   const minX = Math.min(...clusters.map((c) => c.x))
   const minY = Math.min(...clusters.map((c) => c.y))
@@ -119,6 +99,12 @@ interface CanvasProps {
   initialComments: Record<string, NodeComment[]>
   /** The viewer's role allows editing the board. Viewers and commenters get no editing actions. */
   canEdit: boolean
+  /** The AI endpoints, when the API has them (node brief shortcuts). */
+  ai?: BoardApi['ai']
+  /** An AI proposal to show as ghost cards. Nothing is added until the user accepts. */
+  proposal?: { jobId: string; batch: OpBatch }
+  /** Called once the user has decided on the proposal. */
+  onProposalResolved?: (jobId: string, outcome: AiJobOutcome) => void
   /** Fly to this node and select it (global search opens /board/:id?node=ID). Unknown ids are ignored. */
   focusNodeId?: string
 }
@@ -128,10 +114,24 @@ type CtxTarget =
   | { kind: 'box'; id: string; at: { x: number; y: number } }
   | { kind: 'canvas'; at: { x: number; y: number } }
 
-function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId }: CanvasProps) {
+function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal: shellProposal, onProposalResolved: shellResolved, ai }: CanvasProps) {
   const snapshot = useBoardSnapshot(store)
   const progress = useProgress(progressStore)
   const [comments, setComments] = useState(initialComments)
+  /** The running expand job from a node brief shortcut, so closing the brief or leaving the board can cancel it. */
+  const expandCtrl = useRef<AbortController | null>(null)
+  const [expanding, setExpanding] = useState(false)
+  /** A proposal started from this canvas (a node brief shortcut), reviewed like the shell's. */
+  const [ownProposal, setOwnProposal] = useState<{ jobId: string; batch: OpBatch } | undefined>()
+  const proposal = shellProposal ?? ownProposal
+  const onProposalResolved = (jobId: string, outcome: AiJobOutcome) => {
+    if (ownProposal?.jobId === jobId) {
+      setOwnProposal(undefined)
+      void ai?.reportOutcome(jobId, outcome).catch(() => {})
+    } else shellResolved?.(jobId, outcome)
+  }
+  /** The proposal being reviewed: its ops (already placed beside the board), and counts for the outcome. */
+  const [pending, setPending] = useState<{ jobId: string; ops: Op[]; proposedNodes: number; acceptedNodes: number } | null>(null)
   const ctx = useContextMenu<CtxTarget>()
   /** The node title or box name being edited in place. */
   const [editing, setEditing] = useState<{ kind: 'node' | 'box'; id: string } | null>(null)
@@ -149,11 +149,40 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const toastTimer = useRef<number>()
 
   // Latest state for event listeners registered once.
+  const [tool, setTool] = useState<Tool>('select')
+  /** The box being drawn with the Box tool (world coordinates). */
+  const [boxDraft, setBoxDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  /** A rectangle drag on the canvas: drawing a box, or a Ctrl/Cmd marquee that selects nodes. */
+  const rectDrag = useRef<{ kind: 'box' | 'marquee'; x: number; y: number } | null>(null)
+  const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  /** All selected node ids when more than one is selected (the primary is `selectedNodeId`). */
+  const [multi, setMulti] = useState<string[]>([])
+  /** Dragging from a node's edge handle (world coordinates of the pointer). */
+  const [linkDrag, setLinkDrag] = useState<{ from: string; x: number; y: number } | null>(null)
+  /** Connector tool: the node you clicked first. */
+  const [linkSource, setLinkSource] = useState<string | null>(null)
+  /** The connection-type picker, open after a link drag or two connector clicks. */
+  const [link, setLink] = useState<{ from: string; to: string | null; at: { x: number; y: number }; screen: { x: number; y: number } } | null>(null)
   /** Quick Look: the node shown full size, and the rect it grows from. */
   const [look, setLook] = useState<{ id: string; from: Rect | null } | null>(null)
 
-  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look })
-  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look }
+  const selection = multi.length > 1 ? multi : selectedNodeId ? [selectedNodeId] : []
+  // A multi-selection only lasts while its primary node is the selected one.
+  useEffect(() => {
+    setMulti((m) => (m.length > 1 && selectedNodeId && m.includes(selectedNodeId) ? m : m.length ? [] : m))
+  }, [selectedNodeId])
+  // Closing the brief, opening another one, or leaving the board aborts a running expand job.
+  const briefIdForAbort = briefNodeId
+  useEffect(
+    () => () => {
+      expandCtrl.current?.abort()
+      expandCtrl.current = null
+      setExpanding(false)
+    },
+    [briefIdForAbort],
+  )
+  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection })
+  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection }
 
   const camera = useCanvasCamera({
     initial: { x: 40, y: 60, scale: 0.5 },
@@ -164,23 +193,26 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
     onItemDrag: (id, dx, dy) =>
       setDragPos((prev) => {
-        const cur = prev.get(id) ?? live.current.graph.nodes.find((n) => n.id === id)
-        if (!cur) return prev
-        return new Map(prev).set(id, { x: clamp(cur.x + dx, 40, 2920), y: clamp(cur.y + dy, 40, 2060) })
+        // Dragging one selected node drags the whole selection.
+        const ids = live.current.selection.includes(id) ? live.current.selection : [id]
+        const next = new Map(prev)
+        for (const k of ids) {
+          const cur = prev.get(k) ?? live.current.graph.nodes.find((n) => n.id === k)
+          if (cur) next.set(k, { x: clamp(cur.x + dx, 40, 2920), y: clamp(cur.y + dy, 40, 2060) })
+        }
+        return next
       }),
-    onItemDragEnd: (id, moved) => {
-      const pos = live.current.dragPos.get(id)
-      const node = snapshot0.current.nodes.find((n) => n.id === id)
-      if (moved && pos && node && (pos.x !== node.x || pos.y !== node.y)) {
-        const r = store.commit([{ op: 'move_nodes', moves: [{ id, x: pos.x, y: pos.y }] }])
+    onItemDragEnd: (_id, moved) => {
+      // One move_nodes batch for everything that moved, so the whole drag is one undo step.
+      const moves = [...live.current.dragPos].flatMap(([nid, p]) => {
+        const node = snapshot0.current.nodes.find((n) => n.id === nid)
+        return node && (p.x !== node.x || p.y !== node.y) ? [{ id: nid, x: p.x, y: p.y }] : []
+      })
+      if (moved && moves.length) {
+        const r = store.commit([{ op: 'move_nodes', moves }])
         if (!r.ok) showToastRef.current(`Couldn't move it: ${r.errors[0]?.message}`)
       }
-      setDragPos((prev) => {
-        if (!prev.has(id)) return prev
-        const next = new Map(prev)
-        next.delete(id)
-        return next
-      })
+      setDragPos(new Map())
     },
   })
   const { focusOn, fitBounds } = camera
@@ -273,6 +305,44 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     [layer, progressStore, showToast],
   )
 
+  // ---- AI proposal (A1.8): shown as ghost cards, added only when accepted ----
+  const staged = useMemo(() => (pending ? previewProposal(snapshot, pending.ops) : null), [pending, snapshot])
+  const onResolvedRef = useRef(onProposalResolved)
+  onResolvedRef.current = onProposalResolved
+  useEffect(() => {
+    if (!proposal) return
+    const board = store.getSnapshot()
+    const ops = translateProposal(board, proposal.batch.ops)
+    const s = previewProposal(board, ops)
+    if (s.error) {
+      showToastRef.current(`The AI's proposal doesn't fit this board: ${s.error}`)
+      onResolvedRef.current?.(proposal.jobId, { decision: 'rejected', proposedNodes: s.proposedNodes, acceptedNodes: 0 })
+      return
+    }
+    setPending({ jobId: proposal.jobId, ops, proposedNodes: s.proposedNodes, acceptedNodes: 0 })
+    const b = ghostBounds(s.ghosts)
+    if (b) fitBounds(b, { pad: 160, maxScale: 0.9 })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposal?.jobId])
+  const resolveProposal = (p: NonNullable<typeof pending>, accepted: number, everything: boolean) => {
+    const decision = accepted === 0 ? 'rejected' : everything && accepted >= p.proposedNodes ? 'accepted_all' : 'accepted_partial'
+    onResolvedRef.current?.(p.jobId, { decision, proposedNodes: p.proposedNodes, acceptedNodes: accepted })
+    setPending(null)
+  }
+  const countNodes = (ops: readonly Op[]) => ops.filter((o) => o.op === 'add_node').length
+  const acceptProposal = (boxId?: string) => {
+    if (!pending) return
+    const board = store.getSnapshot()
+    const subset = boxId ? opsForBoxes(pending.ops, new Set([boxId]), board) : pending.ops
+    const r = store.commit(subset, { type: 'ai', id: pending.jobId })
+    if (!r.ok) return showToast(`Couldn't add it: ${r.errors[0]?.message}`)
+    const accepted = pending.acceptedNodes + countNodes(subset)
+    const rest = boxId ? pending.ops.filter((o) => !subset.includes(o)) : []
+    showToast(`Added ${countNodes(subset)} nodes. Press Ctrl+Z to undo.`)
+    if (rest.some((o) => o.op === 'add_node' || o.op === 'add_cluster')) setPending({ ...pending, ops: rest, acceptedNodes: accepted })
+    else resolveProposal(pending, accepted, !boxId)
+  }
+
   // ---- editing actions (one OpBatch each, so one undo step) ----
   /** Commit ops; on success select/edit the thing that was created. */
   const run = useCallback(
@@ -298,6 +368,19 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     (t: CtxTarget): MenuItem[] => {
       const board = store.getSnapshot()
       const g = live.current.graph
+      if (t.kind === 'node' && live.current.selection.length > 1 && live.current.selection.includes(t.id)) {
+        // Several nodes selected: the same actions apply to all of them, each as one batch.
+        const ids = live.current.selection
+        const items: MenuItem[] = []
+        if (canEdit) items.push({ id: 'group', label: `Group ${ids.length} nodes into a box`, onSelect: () => created(groupIntoBox(board, ids), 'box', true) })
+        ;(['learning', 'mastered', 'review'] as const).forEach((s, i) =>
+          items.push({ id: `mark-${s}`, label: `Mark ${ids.length} as ${STATUS_LABEL[s].toLowerCase()}`, separatorBefore: i === 0 && items.length > 0, onSelect: () => ids.forEach((id) => setNodeStatus(id, s)) }),
+        )
+        if (canEdit) {
+          items.push({ id: 'delete', label: `Delete ${ids.length} nodes`, danger: true, separatorBefore: true, onSelect: () => run(deleteNodes(ids), () => { setSelectedNodeId(null); setMulti([]) }, `Deleted ${ids.length} nodes. Press Ctrl+Z to undo.`) })
+        }
+        return items
+      }
       if (t.kind === 'node') {
         const n = g.nodes.find((x) => x.id === t.id)
         if (!n) return []
@@ -406,6 +489,45 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     [store, progressStore, showToast],
   )
 
+  /** Ask the AI to expand a node (A1.9). The answer comes back as a proposal, reviewed on the canvas. */
+  const expandNode = useCallback(
+    async (nodeId: string, kind: SpawnKind) => {
+      if (!ai) return spawnChild(nodeId, kind)
+      if (expandCtrl.current) return // one job at a time (the shortcut buttons are disabled meanwhile)
+      const mode = { explain: 'deeper', example: 'example', analogy: 'analogy' }[kind] as 'deeper' | 'example' | 'analogy'
+      const ctrl = new AbortController()
+      expandCtrl.current = ctrl
+      setExpanding(true)
+      showToastRef.current('The AI is working on it…')
+      const finish = () => {
+        if (expandCtrl.current === ctrl) expandCtrl.current = null
+        setExpanding(false)
+      }
+      try {
+        let jobId: string | undefined
+        let batch: OpBatch | null = null
+        let failure: string | undefined
+        for await (const ev of ai.run({ kind: 'expand_node', boardId: store.boardId, baseVersion: store.getVersion(), nodeId, mode }, ctrl.signal)) {
+          if (ev.type === 'job') jobId = ev.jobId
+          else if (ev.type === 'done') batch = ev.batch
+          else if (ev.type === 'error') failure = ev.message
+        }
+        // The brief was closed (or the board left) while it ran: drop the answer instead of opening a proposal nobody asked for.
+        if (ctrl.signal.aborted) return
+        finish()
+        if (batch && jobId) {
+          setBriefNodeId(null)
+          setOwnProposal({ jobId, batch })
+        } else showToastRef.current(failure ?? 'The AI had nothing to add.')
+      } catch (err) {
+        if (ctrl.signal.aborted) return
+        finish()
+        showToastRef.current((err as { message?: string })?.message ?? 'The AI could not be reached.')
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ai, store],
+  )
   const spawnChild = useCallback(
     (parentId: string, kind: SpawnKind, snippet?: string) => {
       const meta = SPAWN_META[kind]
@@ -527,11 +649,28 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       } else if (e.key === 'Escape') {
         setBriefNodeId(null)
         setShowCoverage(false)
+        setTool('select')
+        setBoxDraft(null)
+        setMarquee(null)
+        rectDrag.current = null
+        setLinkSource(null)
+        setLink(null)
+        setMulti([])
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector('dialog[open]')) {
+        const key = e.key.toLowerCase()
+        const t = TOOL_BY_KEY.get(key)
+        if (t && (canEdit || !t.edit)) setTool(t.id)
+        else if (key === 'o' && live.current.selectedNodeId) openBrief(live.current.selectedNodeId)
+        else if (e.key === '/' && canEdit) {
+          e.preventDefault()
+          window.dispatchEvent(new CustomEvent('kanvas:ask-ai'))
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [openWheelAt, camera.mouseRef])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openWheelAt, camera.mouseRef, canEdit])
 
   // ---- guided path (spec 5.1) ----
   const continueLearning = () => {
@@ -562,10 +701,12 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const coverage = useMemo(() => {
     const pct = (nodes: ViewNode[]) =>
       nodes.length ? Math.round((nodes.filter((n) => effectiveStatus(n) === 'mastered').length / nodes.length) * 100) : 0
+    // Sticky notes and text labels aren't learning content, so they don't count.
+    const counted = graph.nodes.filter((n) => n.kind !== 'note')
     return {
-      total: pct(graph.nodes),
+      total: pct(counted),
       perCluster: graph.clusters.map((c) => {
-        const nodes = graph.nodes.filter((n) => n.clusterId === c.id)
+        const nodes = counted.filter((n) => n.clusterId === c.id)
         return { cluster: c, pct: pct(nodes), done: nodes.filter((n) => effectiveStatus(n) === 'mastered').length, count: nodes.length }
       }),
     }
@@ -591,6 +732,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     setSelectedNodeId(id)
     setLook({ id, from: el ? el.getBoundingClientRect() : null })
   }, [])
+  /** Put keyboard focus back on a node (after in-place editing) so Tab / Enter keep building the map. */
+  const focusNodeSoon = (id: string) => window.setTimeout(() => document.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`)?.focus(), 40)
   const openLookRef = useRef(openLook)
   openLookRef.current = openLook
 
@@ -610,8 +753,49 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       <div className={`main-view ${sub ? 'is-hidden' : ''}`}>
         <div
           ref={camera.viewportRef}
-          className={`viewport ${camera.dragging ? 'is-grabbing' : ''} ${camera.spacePan ? 'is-space-pan' : ''}`}
+          className={`viewport tool-${tool} ${camera.dragging ? 'is-grabbing' : ''} ${camera.spacePan ? 'is-space-pan' : ''}`}
           {...camera.handlers}
+          onPointerDownCapture={(e) => {
+            const t = e.target as HTMLElement
+            if (e.button !== 0 || t.closest('.toolbar') || t.closest('.node-handle')) return
+            // Box tool: dragging draws a box. Ctrl/Cmd + drag on empty canvas: marquee select. Both replace panning.
+            const kind = tool === 'box' && canEdit ? 'box' : tool === 'select' && (e.ctrlKey || e.metaKey) && !t.closest('[data-node-id]') ? 'marquee' : null
+            if (!kind) return
+            e.stopPropagation()
+            e.currentTarget.setPointerCapture(e.pointerId)
+            const w = worldAt(e)
+            rectDrag.current = { kind, ...w }
+            const set = kind === 'box' ? setBoxDraft : setMarquee
+            set({ x: w.x, y: w.y, w: 0, h: 0 })
+          }}
+          onPointerMoveCapture={(e) => {
+            const s = rectDrag.current
+            if (!s) return
+            e.stopPropagation()
+            const w = worldAt(e)
+            const r = { x: Math.min(s.x, w.x), y: Math.min(s.y, w.y), w: Math.abs(w.x - s.x), h: Math.abs(w.y - s.y) }
+            if (s.kind === 'box') setBoxDraft(r)
+            else setMarquee(r)
+          }}
+          onPointerUpCapture={(e) => {
+            const s = rectDrag.current
+            if (!s) return
+            e.stopPropagation()
+            rectDrag.current = null
+            if (s.kind === 'marquee') {
+              const r = marquee
+              setMarquee(null)
+              const ids = r && (r.w > 4 || r.h > 4) ? nodesInRect(store.getSnapshot(), r) : []
+              setSelectedNodeId(ids.length ? ids[ids.length - 1] : null)
+              setMulti(ids.length > 1 ? ids : [])
+              return
+            }
+            const d = boxDraft
+            setBoxDraft(null)
+            setTool('select')
+            const big = d && d.w >= 60 && d.h >= 60
+            created(big ? newBoxAt(store.getSnapshot(), d.x, d.y, d.w, d.h) : newBoxAt(store.getSnapshot(), s.x, s.y), 'box', true)
+          }}
           onContextMenu={(e) => {
             if (live.current.wheel) return e.preventDefault()
             ctx.onContextMenu({ kind: 'canvas', at: worldAt(e) })(e)
@@ -619,7 +803,27 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           onClick={(e) => {
             if (camera.wasDragged()) return
             const t = e.target as HTMLElement
-            if (!t.closest('[data-node-id]')) setSelectedNodeId(null)
+            if (t.closest('[data-node-id]') || t.closest('.toolbar')) return
+            if (tool === 'connect') {
+              setLinkSource(null)
+              return
+            }
+            if (canEdit && PLACE_TOOLS.has(tool)) {
+              const at = worldAt(e)
+              const board = store.getSnapshot()
+              setTool('select')
+              created(tool === 'node' ? newNodeAt(board, at.x, at.y) : newNoteAt(board, at.x, at.y, tool === 'text'), 'node', true)
+              return
+            }
+            setSelectedNodeId(null)
+            setMulti([])
+          }}
+          onDoubleClick={(e) => {
+            // Double-click empty canvas (or empty space in a box) to make a node there.
+            const t = e.target as HTMLElement
+            if (!canEdit || tool !== 'select' || t.closest('[data-node-id]') || t.closest('.cluster-label') || t.closest('.toolbar') || t.closest('input')) return
+            const at = worldAt(e)
+            created(newNodeAt(store.getSnapshot(), at.x, at.y), 'node', true)
           }}
         >
           <div ref={camera.gridRef} className="grid-layer" />
@@ -628,6 +832,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             className={`world ${detailed ? 'is-detailed' : 'is-overview'}`}
             style={{ width: WORLD.w, height: WORLD.h }}
           >
+            {staged && !staged.error && <ProposalLayer ghosts={staged.ghosts} board={snapshot} detailed={detailed} onAcceptBox={canSplitByBox(staged.ghosts) ? (id) => acceptProposal(id) : undefined} />}
+            {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
+            {boxDraft && <div className="cluster-draft" style={{ left: boxDraft.x, top: boxDraft.y, width: boxDraft.w, height: boxDraft.h }} />}
             {graph.clusters.map((c) => {
               const cov = coverage.perCluster.find((p) => p.cluster.id === c.id)!
               return (
@@ -657,6 +864,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             })}
 
             <svg className="edges" width={WORLD.w} height={WORLD.h}>
+              {linkDrag && nodeById.get(linkDrag.from) && (
+                <path className="link-draft" d={`M ${nodeById.get(linkDrag.from)!.x + NODE_W} ${nodeById.get(linkDrag.from)!.y + NODE_H / 2} L ${linkDrag.x} ${linkDrag.y}`} />
+              )}
               <defs>
                 <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                   <path d="M0,0 L10,5 L0,10 z" style={{ fill: 'var(--edge)' }} />
@@ -698,23 +908,65 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   data-node-id={n.id}
                   className={[
                     'node',
-                    selected && 'is-selected',
+                    (selected || multi.includes(n.id)) && 'is-selected',
+                    linkSource === n.id && 'is-link-source',
+                    n.kind === 'note' && (n.type === 'Text' ? 'is-text' : 'is-sticky'),
                     cluster && !cluster.unlocked && 'fog-node',
                     bloomId === n.id && 'node-bloom',
                   ].filter(Boolean).join(' ')}
                   style={{ left: n.x, top: n.y, width: NODE_W, '--status': STATUS_COLOR[status] } as CSSProperties}
                   tabIndex={0}
-                  onFocus={() => setSelectedNodeId(n.id)}
+                  onFocus={(e) => {
+                    // Tabbing onto a node selects it; a mouse press selects it in its own click handler (so Ctrl/Cmd+click can toggle).
+                    if (e.currentTarget.matches(':focus-visible')) setSelectedNodeId(n.id)
+                  }}
                   onKeyDown={(e) => {
                     if (e.target !== e.currentTarget) return
-                    if (e.key === 'Enter') openBrief(n.id)
-                    else ctx.onKeyDown({ kind: 'node', id: n.id })(e)
+                    const board = store.getSnapshot()
+                    if (canEdit && e.key === 'Tab' && !e.shiftKey) {
+                      e.preventDefault()
+                      created(addConnectedNode(board, n.id), 'node', true) // Tab: connected child
+                    } else if (canEdit && e.key === 'Enter') {
+                      e.preventDefault()
+                      created(addSiblingNode(board, n.id), 'node', true) // Enter: sibling
+                    } else if (e.key === 'Enter') openBrief(n.id)
+                    else if (canEdit && e.key === 'F2') setEditing({ kind: 'node', id: n.id })
+                    else if (canEdit && (e.key === 'Delete' || e.key === 'Backspace')) {
+                      e.preventDefault()
+                      const ids = selection.includes(n.id) && selection.length > 1 ? selection : [n.id]
+                      run(deleteNodes(ids), () => { setSelectedNodeId(null); setMulti([]) }, ids.length > 1 ? `Deleted ${ids.length} nodes. Press Ctrl+Z to undo.` : 'Deleted. Press Ctrl+Z to undo.')
+                    } else ctx.onKeyDown({ kind: 'node', id: n.id })(e)
                   }}
                   onContextMenu={onNodeMenu(n.id)}
-                  onPointerDown={(e) => canEdit && camera.startItemDrag(n.id, e)}
+                  onPointerDown={(e) => {
+                    if (canEdit && tool === 'select') camera.startItemDrag(n.id, e)
+                    // Anything but the Hand tool keeps the pointer off the canvas pan, which would capture it and
+                    // send the click to the canvas instead of this node (viewers, Connector, placement tools).
+                    else if (tool !== 'hand') e.stopPropagation()
+                  }}
                   onClick={(e) => {
                     e.stopPropagation()
-                    if (!camera.wasDragged()) setSelectedNodeId(n.id)
+                    if (camera.wasDragged()) return
+                    if (tool === 'connect' && canEdit) {
+                      if (!linkSource) {
+                        setLinkSource(n.id)
+                        showToast('Now click the node to connect it to')
+                      } else if (linkSource !== n.id) {
+                        setLink({ from: linkSource, to: n.id, at: worldAt(e), screen: { x: e.clientX, y: e.clientY } })
+                        setLinkSource(null)
+                        setTool('select')
+                      }
+                      return
+                    }
+                    if (e.ctrlKey || e.metaKey) {
+                      // Ctrl/Cmd + click adds or removes a node from the selection.
+                      const next = selection.includes(n.id) ? selection.filter((x) => x !== n.id) : [...selection, n.id]
+                      setSelectedNodeId(next.length ? next[next.length - 1] : null)
+                      setMulti(next.length > 1 ? next : [])
+                    } else {
+                      setSelectedNodeId(n.id)
+                      setMulti([])
+                    }
                   }}
                   onDoubleClick={(e) => {
                     e.stopPropagation()
@@ -722,13 +974,14 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   }}
                 >
                   <div className="node-head">
-                    <span className="node-status" title={STATUS_LABEL[status]} />
-                    <span className="node-type">{n.type}</span>
+                    {n.kind !== 'note' && <span className="node-status" title={STATUS_LABEL[status]} />}
+                    {n.kind !== 'note' && <span className="node-type">{n.type}</span>}
                     {detailed && n.comments.length > 0 && <span className="node-comments">💬 {n.comments.length}</span>}
                   </div>
                   {editing?.kind === 'node' && editing.id === n.id ? (
-                    <InlineEdit initial={n.title} label="Node title" onCancel={() => setEditing(null)} onCommit={(v) => {
+                    <InlineEdit initial={n.title} label="Node title" onCancel={() => { setEditing(null); focusNodeSoon(n.id) }} onCommit={(v) => {
                       setEditing(null)
+                      focusNodeSoon(n.id)
                       const title = v.trim()
                       if (title && title !== n.title) run(renameNode(n.id, title))
                     }} />
@@ -736,6 +989,37 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     <div className="node-title">{n.title}</div>
                   )}
                   {detailed && <div className="node-takeaway">{n.takeaway}</div>}
+                  {canEdit && tool === 'select' && selected && multi.length < 2 && (
+                    <span
+                      className="node-handle"
+                      style={{ width: Math.max(18, 14 / camera.scale), height: Math.max(18, 14 / camera.scale), right: -Math.max(18, 14 / camera.scale) / 2 }}
+                      role="presentation"
+                      title="Drag to another node, or to empty space, to connect"
+                      onPointerDown={(e) => {
+                        e.stopPropagation()
+                        e.currentTarget.setPointerCapture(e.pointerId)
+                        const w = worldAt(e)
+                        setLinkDrag({ from: n.id, x: w.x, y: w.y })
+                      }}
+                      onPointerMove={(e) => {
+                        if (!linkDrag) return
+                        const w = worldAt(e)
+                        setLinkDrag({ from: linkDrag.from, x: w.x, y: w.y })
+                      }}
+                      onPointerUp={(e) => {
+                        if (!linkDrag) return
+                        const from = linkDrag.from
+                        setLinkDrag(null)
+                        const over = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId
+                        const to = over && over !== from ? over : null
+                        const at = worldAt(e)
+                        const src = nodeById.get(from)
+                        // Ignore a click on the handle that didn't go anywhere.
+                        if (!to && src && Math.hypot(at.x - (src.x + NODE_W), at.y - (src.y + NODE_H / 2)) < 24) return
+                        setLink({ from, to, at, screen: { x: e.clientX, y: e.clientY } })
+                      }}
+                    />
+                  )}
                   {detailed && selected && <div className="node-hint">Double-click for brief · hold Shift for wheel</div>}
                 </div>
               )
@@ -790,6 +1074,22 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           </div>
         )}
 
+        {pending && staged && (
+          <div className="proposal-bar panel" role="region" aria-label="AI proposal">
+            {staged.error ? (
+              <span className="error">This proposal no longer fits the board: {staged.error}</span>
+            ) : (
+              <>
+                <strong>AI proposal</strong>
+                <span className="muted">{staged.ghosts.nodes.length} {staged.ghosts.nodes.length === 1 ? 'node' : 'nodes'}, {staged.ghosts.clusters.length} {staged.ghosts.clusters.length === 1 ? 'box' : 'boxes'}. Not on your board yet.</span>
+                <button type="button" className="btn btn-primary" onClick={() => acceptProposal()}>Add all</button>
+              </>
+            )}
+            <button type="button" className="btn" onClick={() => resolveProposal(pending, pending.acceptedNodes, false)}>Discard</button>
+          </div>
+        )}
+        <Toolbar tool={tool} onTool={setTool} canEdit={canEdit} onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai'))} />
+
         <footer className="hud-bottom">
           <div className="hints panel">
             <kbd>Space</kbd> + move to pan · <kbd>Scroll</kbd> to zoom · <kbd>Shift</kbd> over a node or box for the wheel
@@ -817,7 +1117,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             connections={briefConnections}
             onClose={() => setBriefNodeId(null)}
             onSetStatus={(s) => setNodeStatus(briefNode.id, s)}
-            onSpawn={(kind, snippet) => spawnChild(briefNode.id, kind, snippet)}
+            busy={expanding}
+            onSpawn={(kind, snippet) => (snippet ? spawnChild(briefNode.id, kind, snippet) : void expandNode(briefNode.id, kind))}
             onAddComment={(text) =>
               setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { author: 'You', text }] }))
             }
@@ -869,6 +1170,23 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           </ExpandCard>
         )
       })()}
+      {link && (
+        <ContextMenu
+          x={link.screen.x}
+          y={link.screen.y}
+          label="Connection type"
+          items={LINK_LABELS.map((label): MenuItem => ({
+            id: label,
+            label,
+            onSelect: () => {
+              const board = store.getSnapshot()
+              if (link.to) run(connectNodes(link.from, link.to, label), undefined, `Connected: ${label}`)
+              else created(branchOut(board, link.from, link.at.x, link.at.y - 30, label), 'node', true)
+            },
+          }))}
+          onClose={() => setLink(null)}
+        />
+      )}
       {ctx.menu && <ContextMenu x={ctx.menu.x} y={ctx.menu.y} label={ctx.menu.target.kind === 'node' ? 'Node actions' : ctx.menu.target.kind === 'box' ? 'Box actions' : 'Canvas actions'} items={menuItems(ctx.menu.target)} onClose={ctx.close} />}
       {toast && <div className="toast panel">{toast}</div>}
     </div>
@@ -881,13 +1199,16 @@ interface BoardViewProps {
   api: BoardApi
   /** Fly to this node and select it once the board has loaded. Unknown ids are ignored. */
   focusNodeId?: string
+  /** An AI proposal to review on the canvas (ghost cards). Nothing is added until the user accepts. */
+  proposal?: { jobId: string; batch: OpBatch }
+  onProposalResolved?: (jobId: string, outcome: AiJobOutcome) => void
 }
 
 /**
  * The canvas for one board (seam with the app shell: rendered at /board/:id).
  * Loads the board, keeps it in a BoardStore, and saves every edit as an op batch.
  */
-export function BoardView({ boardId, api, focusNodeId }: BoardViewProps) {
+export function BoardView({ boardId, api, focusNodeId, proposal, onProposalResolved }: BoardViewProps) {
   const [state, setState] = useState<
     { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; store: BoardStore; progress: ProgressStore; canEdit: boolean }
   >({ status: 'loading' })
@@ -935,6 +1256,9 @@ export function BoardView({ boardId, api, focusNodeId }: BoardViewProps) {
       team={boardId === DEMO_BOARD_ID ? demoTeamProgress : {}}
       initialComments={boardId === DEMO_BOARD_ID ? demoComments : {}}
       focusNodeId={focusNodeId}
+      proposal={proposal}
+      onProposalResolved={onProposalResolved}
+      ai={api.ai}
     />
   )
 }
