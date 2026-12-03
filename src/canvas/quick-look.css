@@ -1,0 +1,24 @@
+.quick-look { padding: 20px 32px 16px; color: var(--text); max-width: 760px; }
+.quick-look h2 { margin: 4px 0 10px; font-size: 30px; letter-spacing: -0.02em; line-height: 1.15; }
+.quick-look h3 { margin: 26px 0 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.ql-box { font-size: 12px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--emerald); }
+.ql-meta { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.ql-status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+.ql-status i { width: 9px; height: 9px; border-radius: 50%; }
+.ql-takeaway {
+  margin: 0 0 18px; padding: 14px 16px; border-radius: 12px; font-size: 17px; font-weight: 600; line-height: 1.5;
+  background: var(--takeaway-bg); border: 1px solid var(--takeaway-border); color: var(--takeaway-fg);
+}
+.ql-body { margin: 0 0 14px; font-size: 17px; line-height: 1.7; color: var(--text-body); }
+.ql-empty { color: var(--muted); font-style: italic; }
+.ql-quiz { margin: 0; padding-left: 22px; font-size: 16px; line-height: 1.8; color: var(--text-body); }
+.ql-conn { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ql-conn button {
+  width: 100%; display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; cursor: pointer;
+  border: 1px solid transparent; background: none; color: inherit; font: inherit; font-size: 15px; text-align: left;
+}
+.ql-conn button:hover, .ql-conn button:focus-visible { background: var(--surface-2); border-color: var(--border); outline: none; }
+.ql-conn em { margin-left: auto; font-style: normal; font-size: 12px; color: var(--muted); }
+.quick-look footer { display: flex; align-items: center; gap: 16px; margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--border); }
+.ql-hint { font-size: 12px; color: var(--muted); }
+.node:focus-visible { outline: 2px solid var(--indigo); outline-offset: 3px; }

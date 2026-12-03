@@ -127,7 +127,7 @@ export default function SubCanvas({ sub, setSub, onExit, onPin }: Props) {
             <svg className="edges" width={worldW} height={worldH}>
               <defs>
                 <marker id="flow-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-                  <path d="M0,0 L10,5 L0,10 z" fill="#818cf8" />
+                  <path d="M0,0 L10,5 L0,10 z" style={{ fill: 'var(--indigo)' }} />
                 </marker>
               </defs>
               {ordered.slice(1).map((b, i) => {

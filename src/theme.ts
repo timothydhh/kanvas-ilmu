@@ -7,10 +7,10 @@ export const NODE_H = 92
 export const STATUS_ORDER: MasteryStatus[] = ['new', 'learning', 'mastered', 'review']
 
 export const STATUS_COLOR: Record<MasteryStatus, string> = {
-  new: '#94a3b8',
-  learning: '#fbbf24',
-  mastered: '#34d399',
-  review: '#fb7185',
+  new: 'var(--st-new)',
+  learning: 'var(--amber)',
+  mastered: 'var(--emerald)',
+  review: 'var(--rose)',
 }
 
 export const STATUS_LABEL: Record<MasteryStatus, string> = {
@@ -21,10 +21,10 @@ export const STATUS_LABEL: Record<MasteryStatus, string> = {
 }
 
 export const THEME_COLOR: Record<ClusterTheme, string> = {
-  emerald: '#34d399',
-  amber: '#fbbf24',
-  indigo: '#818cf8',
-  teal: '#2dd4bf',
+  emerald: 'var(--emerald)',
+  amber: 'var(--amber)',
+  indigo: 'var(--indigo)',
+  teal: 'var(--teal)',
 }
 
 export const KIND_LABEL: Record<MaterialKind, string> = {
