@@ -107,9 +107,11 @@ interface CanvasProps {
   progressStore: ProgressStore
   team: Record<string, SharedMastery>
   initialComments: Record<string, NodeComment[]>
+  /** Fly to this node and select it (global search opens /board/:id?node=ID). Unknown ids are ignored. */
+  focusNodeId?: string
 }
 
-function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProps) {
+function BoardCanvas({ store, progressStore, team, initialComments, focusNodeId }: CanvasProps) {
   const snapshot = useBoardSnapshot(store)
   const progress = useProgress(progressStore)
   const [comments, setComments] = useState(initialComments)
@@ -158,9 +160,25 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
   const snapshot0 = useRef(snapshot)
   snapshot0.current = snapshot
 
+  /** True once the camera has been placed for this board, so later focus changes ease instead of jumping. */
+  const placed = useRef(false)
   useEffect(() => {
-    if (snapshot0.current.clusters.length) fitBounds(clusterBounds(live.current.graph.clusters), { snap: true, pad: 90 })
+    // A requested node wins over the overview (the focus effect below places the camera).
+    const wanted = focusNodeId && snapshot0.current.nodes.some((n) => n.id === focusNodeId)
+    if (!wanted && snapshot0.current.clusters.length) fitBounds(clusterBounds(live.current.graph.clusters), { snap: true, pad: 90 })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitBounds])
+
+  useEffect(() => {
+    if (!focusNodeId) return
+    const n = snapshot0.current.nodes.find((x) => x.id === focusNodeId)
+    if (!n) return
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    setSelectedNodeId(n.id)
+    focusOn(n.x + NODE_W / 2, n.y + NODE_H / 2, 1, reduceMotion || !placed.current)
+    placed.current = true
+    bloomRef.current(n.id)
+  }, [focusNodeId, focusOn])
 
   const showToast = useCallback((msg: string) => {
     setToast(msg)
@@ -209,6 +227,8 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
     setBloomId(id)
     window.setTimeout(() => setBloomId((b) => (b === id ? null : b)), 450)
   }
+  const bloomRef = useRef(bloom)
+  bloomRef.current = bloom
 
   // ---- mastery (private progress; fog of war is derived from it) ----
   const markLearning = useCallback(
@@ -669,13 +689,15 @@ interface BoardViewProps {
   boardId: string
   /** A full KanvasApi works; the canvas only uses api.boards. */
   api: BoardApi
+  /** Fly to this node and select it once the board has loaded. Unknown ids are ignored. */
+  focusNodeId?: string
 }
 
 /**
  * The canvas for one board (seam with the app shell: rendered at /board/:id).
  * Loads the board, keeps it in a BoardStore, and saves every edit as an op batch.
  */
-export function BoardView({ boardId, api }: BoardViewProps) {
+export function BoardView({ boardId, api, focusNodeId }: BoardViewProps) {
   const [state, setState] = useState<
     { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; store: BoardStore; progress: ProgressStore }
   >({ status: 'loading' })
@@ -712,6 +734,7 @@ export function BoardView({ boardId, api }: BoardViewProps) {
       progressStore={state.progress}
       team={boardId === DEMO_BOARD_ID ? demoTeamProgress : {}}
       initialComments={boardId === DEMO_BOARD_ID ? demoComments : {}}
+      focusNodeId={focusNodeId}
     />
   )
 }
