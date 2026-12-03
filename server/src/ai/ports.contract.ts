@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { AiJobOutcome } from '../../../src/shared/ai'
 import type { BoardSnapshot, Id } from '../../../src/shared/types'
-import { AI_TABLE_LIMITS, type AiCaller, type AiJobFinish, type AiJobStatus, type AiPorts, type MessageAction, type OutlineKey } from './ports'
+import { AI_TABLE_LIMITS, type AiCaller, type AiJobFinish, type AiJobStatus, type AiPorts, type FileChunk, type MessageAction, type OutlineKey } from './ports'
 
 /**
  * What a C-4 implementation must already hold before the contract tests run.
@@ -213,6 +213,98 @@ export function describePortsContract(name: string, setup: () => Promise<PortsHa
         await h.ports.conversations.setSummary(h.owner, c.id, 'x'.repeat(conversationSummary))
         await expect(h.ports.conversations.setSummary(h.owner, c.id, 'x'.repeat(conversationSummary + 1))).rejects.toMatchObject({ code: 'invalid_input' })
         expect((await h.ports.conversations.get(h.owner, c.id)).summary).toHaveLength(conversationSummary)
+      })
+    })
+
+    describe('chunks', () => {
+      const v1 = 'pdfjs-4.0+chunk-1'
+      const chunks: FileChunk[] = [
+        { index: 0, page: 1, text: 'Limits describe what a function approaches.' },
+        { index: 1, page: 1, text: 'Epsilon-delta makes that precise.' },
+        { index: 2, page: 2, text: 'Continuity: the limit equals the value.' },
+      ]
+
+      it('has nothing for a file until chunks are stored, then returns them in index order', async () => {
+        const h = await setup()
+        expect(await h.ports.chunks.list(h.owner, h.readyFile.id)).toBeNull()
+        await h.ports.chunks.replace(h.owner, h.readyFile.id, v1, [chunks[2], chunks[0], chunks[1]])
+        expect(await h.ports.chunks.list(h.owner, h.readyFile.id)).toEqual({ extractorVersion: v1, chunks })
+      })
+
+      it('replaces every chunk of the file, so a second run leaves one copy', async () => {
+        const h = await setup()
+        await h.ports.chunks.replace(h.owner, h.readyFile.id, v1, chunks)
+        await h.ports.chunks.replace(h.owner, h.readyFile.id, v1, chunks)
+        expect((await h.ports.chunks.list(h.owner, h.readyFile.id))?.chunks).toEqual(chunks)
+        const shorter = [{ index: 0, page: null, text: 'Re-extracted.' }]
+        await h.ports.chunks.replace(h.owner, h.readyFile.id, 'pdfjs-5.0+chunk-1', shorter)
+        expect(await h.ports.chunks.list(h.owner, h.readyFile.id)).toEqual({ extractorVersion: 'pdfjs-5.0+chunk-1', chunks: shorter })
+        // A file with no text still records that it was extracted, and with what.
+        await h.ports.chunks.replace(h.owner, h.readyFile.id, v1, [])
+        expect(await h.ports.chunks.list(h.owner, h.readyFile.id)).toEqual({ extractorVersion: v1, chunks: [] })
+      })
+
+      it('keeps chunks per file', async () => {
+        const h = await setup()
+        await h.ports.chunks.replace(h.owner, h.readyFile.id, v1, chunks)
+        await h.ports.chunks.replace(h.owner, h.processingFileId, v1, [chunks[0]])
+        expect((await h.ports.chunks.list(h.owner, h.readyFile.id))?.chunks).toEqual(chunks)
+        expect((await h.ports.chunks.list(h.owner, h.processingFileId))?.chunks).toEqual([chunks[0]])
+      })
+
+      it('hides the chunks of files the caller cannot read, the same way as missing files', async () => {
+        const h = await setup()
+        await h.ports.chunks.replace(h.owner, h.readyFile.id, v1, chunks)
+        await expect(h.ports.chunks.list(h.stranger, h.readyFile.id)).rejects.toMatchObject({ code: 'not_found' })
+        await expect(h.ports.chunks.replace(h.stranger, h.readyFile.id, v1, [])).rejects.toMatchObject({ code: 'not_found' })
+        await expect(h.ports.chunks.list(h.owner, randomUUID())).rejects.toMatchObject({ code: 'not_found' })
+        await expect(h.ports.chunks.replace(h.owner, 'no-such-file', v1, chunks)).rejects.toMatchObject({ code: 'not_found' })
+        expect((await h.ports.chunks.list(h.owner, h.readyFile.id))?.chunks).toEqual(chunks)
+      })
+
+      it('rejects what the table would, and keeps the chunks that were there', async () => {
+        const h = await setup()
+        await h.ports.chunks.replace(h.owner, h.readyFile.id, v1, chunks)
+        const { chunkText, extractorVersion } = AI_TABLE_LIMITS
+        const bad: [string, FileChunk[]][] = [
+          ['a repeated index', [chunks[0], { ...chunks[1], index: 0 }]],
+          ['a negative index', [{ ...chunks[0], index: -1 }]],
+          ['a fractional index', [{ ...chunks[0], index: 0.5 }]],
+          ['page 0', [{ ...chunks[0], page: 0 }]],
+          ['a fractional page', [{ ...chunks[0], page: 1.5 }]],
+          ['text too long', [{ ...chunks[0], text: 'x'.repeat(chunkText + 1) }]],
+          ['a NUL character', [{ ...chunks[0], text: 'a\u0000b' }]],
+          ['an unpaired surrogate', [{ ...chunks[0], text: 'a\uD83Db' }]],
+        ]
+        for (const [why, input] of bad) {
+          await expect(h.ports.chunks.replace(h.owner, h.readyFile.id, 'v2', input), why).rejects.toMatchObject({ code: 'invalid_input' })
+        }
+        for (const version of ['', 'v'.repeat(extractorVersion + 1)]) {
+          await expect(h.ports.chunks.replace(h.owner, h.readyFile.id, version, [])).rejects.toMatchObject({ code: 'invalid_input' })
+        }
+        expect(await h.ports.chunks.list(h.owner, h.readyFile.id)).toEqual({ extractorVersion: v1, chunks })
+      })
+
+      it('accepts text up to the limit, counted in characters', async () => {
+        const h = await setup()
+        const { chunkText } = AI_TABLE_LIMITS
+        const atLimit = [
+          { index: 0, page: 1, text: 'x'.repeat(chunkText) },
+          // Twice the limit in `.length`, and it still fits.
+          { index: 1, page: 1, text: '\u{1F600}'.repeat(chunkText) },
+        ]
+        await h.ports.chunks.replace(h.owner, h.readyFile.id, 'v'.repeat(AI_TABLE_LIMITS.extractorVersion), atLimit)
+        expect((await h.ports.chunks.list(h.owner, h.readyFile.id))?.chunks).toEqual(atLimit)
+      })
+
+      it('returns copies, and keeps none of the caller\'s array', async () => {
+        const h = await setup()
+        const input = structuredClone(chunks)
+        await h.ports.chunks.replace(h.owner, h.readyFile.id, v1, input)
+        input[0].text = 'changed after the call'
+        const first = await h.ports.chunks.list(h.owner, h.readyFile.id)
+        first!.chunks[1].text = 'changed by the reader'
+        expect((await h.ports.chunks.list(h.owner, h.readyFile.id))?.chunks).toEqual(chunks)
       })
     })
 
