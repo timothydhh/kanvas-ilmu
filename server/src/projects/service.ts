@@ -10,7 +10,7 @@
  * The server connects as the database owner, so every function checks the caller's role itself.
  */
 import type { Folder, MemberPreview, Project, ProjectQuery, ProjectType, Role, Workspace } from '../../../src/shared/api'
-import type { Sql } from '../db/sql'
+import { isDbError, type Sql } from '../db/sql'
 import { HttpError } from '../errors'
 
 const RANK: Record<Role, number> = { viewer: 1, commenter: 2, editor: 3, owner: 4 }
@@ -138,28 +138,54 @@ export async function updateFolder(sql: Sql, userId: string, folderId: unknown, 
   if (patch.parentId !== undefined && patch.parentId !== null) {
     await assertFolderIn(sql, patch.parentId, f.workspaceId)
     const { rows } = await sql.query(
-      `with recursive sub as (select id from folders where id = $1 union all select c.id from folders c join sub on c.parent_id = sub.id)
+      `with recursive sub as (select id from folders where id = $1 union select c.id from folders c join sub on c.parent_id = sub.id)
        select 1 from sub where id = $2`,
       [f.id, patch.parentId],
     )
     if (rows[0]) throw new HttpError('invalid_input', "a folder can't move into itself")
   }
-  const { rows } = await sql.query<FolderRow>(
-    `update folders set
-       name = coalesce($2, name),
-       parent_id = case when $3::boolean then $4::uuid else parent_id end,
-       sort_order = coalesce($5, sort_order)
-     where id = $1 returning ${FOLDER_COLS}`,
-    [f.id, patch.name ?? null, patch.parentId !== undefined, patch.parentId ?? null, patch.order ?? null],
-  )
+  // The check above gives a friendly error; the folders_no_cycle trigger is what makes it hold
+  // when two moves race (A into B while B moves into A).
+  const { rows } = await sql
+    .query<FolderRow>(
+      `update folders set
+         name = coalesce($2, name),
+         parent_id = case when $3::boolean then $4::uuid else parent_id end,
+         sort_order = coalesce($5, sort_order)
+       where id = $1 returning ${FOLDER_COLS}`,
+      [f.id, patch.name ?? null, patch.parentId !== undefined, patch.parentId ?? null, patch.order ?? null],
+    )
+    .catch((e) => {
+      if (isDbError(e) && /folder_cycle/.test(e.message)) throw new HttpError('invalid_input', "a folder can't move into itself")
+      throw e
+    })
   return toFolder(rows[0])
+}
+
+/**
+ * Archive, trash and restore are owner-only for projects, so a folder cascade may only touch
+ * projects the caller owns. If the subtree holds anyone else's project, the whole action is
+ * refused rather than half-applied (review on #53).
+ */
+async function assertOwnsSubtreeProjects(sql: Sql, folderId: string, userId: string) {
+  const { rows } = await sql.query<{ n: number }>(
+    `with recursive sub as (select id from folders where id = $1 union select c.id from folders c join sub on c.parent_id = sub.id)
+     select count(*)::int as n from projects p
+      where p.folder_id in (select id from sub)
+        and not exists (select 1 from project_members pm where pm.project_id = p.id and pm.user_id = $2 and pm.role = 'owner')`,
+    [folderId, userId],
+  )
+  if (rows[0].n > 0) {
+    throw new HttpError('forbidden', `this folder holds ${rows[0].n} project(s) you don't own; only their owners can archive, trash, or restore them`)
+  }
 }
 
 /** Archive or trash a folder with its sub-folders and their projects, all with one timestamp (so restore can undo exactly that set). */
 export async function setFolderLifecycle(sql: Sql, userId: string, folderId: unknown, key: 'archived_at' | 'trashed_at'): Promise<void> {
   const f = await requireFolder(sql, folderId, userId, 'editor')
+  await assertOwnsSubtreeProjects(sql, f.id, userId)
   await sql.query(
-    `with recursive sub as (select id from folders where id = $1 union all select c.id from folders c join sub on c.parent_id = sub.id),
+    `with recursive sub as (select id from folders where id = $1 union select c.id from folders c join sub on c.parent_id = sub.id),
           stamp as (select now() as t),
           fs as (update folders set ${key} = (select t from stamp) where id in (select id from sub) and ${key} is null returning 1)
      update projects set ${key} = (select t from stamp) where folder_id in (select id from sub) and ${key} is null`,
@@ -169,9 +195,10 @@ export async function setFolderLifecycle(sql: Sql, userId: string, folderId: unk
 
 export async function restoreFolder(sql: Sql, userId: string, folderId: unknown): Promise<void> {
   const f = await requireFolder(sql, folderId, userId, 'editor')
+  await assertOwnsSubtreeProjects(sql, f.id, userId)
   await sql.query(
     `with recursive root as (select coalesce(trashed_at, archived_at) as t from folders where id = $1),
-          sub as (select id from folders where id = $1 union all select c.id from folders c join sub on c.parent_id = sub.id),
+          sub as (select id from folders where id = $1 union select c.id from folders c join sub on c.parent_id = sub.id),
           fs as (update folders set
                    trashed_at = case when trashed_at = (select t from root) then null else trashed_at end,
                    archived_at = case when archived_at = (select t from root) then null else archived_at end
@@ -199,7 +226,9 @@ type ProjectRow = {
  */
 const PROJECT_SELECT = `
   select p.id, p.workspace_id, p.folder_id, p.name, p.type, p.exam_date::text as exam_date, p.deadline::text as deadline,
-         p.thumbnail_path, p.updated_at, p.archived_at, p.trashed_at, me.role,
+         p.thumbnail_path, p.archived_at, p.trashed_at, me.role,
+         -- Board edits count as edits to the project ("Edited X ago", Recent), like the mock.
+         greatest(p.updated_at, (select max(b.updated_at) from boards b where b.project_id = p.id)) as updated_at,
          exists (select 1 from project_pins pp where pp.project_id = p.id and pp.user_id = $1) as pinned,
          coalesce(stats.total, 0)::int as total, coalesce(stats.done, 0)::int as done,
          (select json_agg(json_build_object('userId', pr.id, 'name', pr.name, 'avatarUrl', pr.avatar_url) order by pm.created_at)
@@ -242,10 +271,14 @@ export async function listProjects(sql: Sql, userId: string, workspaceId: unknow
     params.push(q.folderId)
     where += ` and p.folder_id is not distinct from $${params.length}::uuid`
   }
+  if (q.pinned !== undefined) {
+    // In SQL, before the limit (filtering after it could drop pinned projects).
+    params.push(q.pinned)
+    where += ` and exists (select 1 from project_pins pp where pp.project_id = p.id and pp.user_id = $1) = $${params.length}::boolean`
+  }
   const limit = q.limit !== undefined ? ` limit ${Math.max(0, Math.floor(q.limit))}` : ''
-  const { rows } = await sql.query<ProjectRow>(`${PROJECT_SELECT} where ${where} order by p.updated_at desc${limit}`, params)
-  const out = rows.map(toProject)
-  return q.pinned === undefined ? out : out.filter((p) => p.pinned === q.pinned)
+  const { rows } = await sql.query<ProjectRow>(`${PROJECT_SELECT} where ${where} order by updated_at desc${limit}`, params)
+  return rows.map(toProject)
 }
 
 export async function getProject(sql: Sql, userId: string, projectId: unknown): Promise<Project> {
