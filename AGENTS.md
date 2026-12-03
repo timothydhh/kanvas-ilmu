@@ -29,7 +29,7 @@ Read the relevant track PRD before starting a feature. Requirement IDs are the u
 | **B: Backend & Platform** | @nathanaeljs23 | The server and its data: `server/` except `server/src/ai/`, `supabase/`, the real C-2 client (`src/api/real/` except its `ai.ts`), sync, storage, deployment |
 | **C: AI & Friend** | @nicklj22 | Everything a model touches: `server/src/ai/`, `src/shared/ai.ts`, `src/shared/layout.ts`, `src/api/real/ai.ts`, `evals/`, the Friend engine, MCP |
 
-Track A has two agents (Kiro and its own Claude Code session); their file ownership is in `docs/work-split/track-a-agents.md`. Track B's Claude Code is a different session. Track C's agent, if any, follows this file like the others.
+Track A has two agents (Kiro and its own Claude Code session); their file ownership is in `docs/work-split/track-a-agents.md`. **Track A's Claude Code is paused until @timothydhh says otherwise; Kiro covers its issues and files.** Track B's Claude Code is a different session. Track C's agent, if any, follows this file like the others.
 
 The split between B and C is "does a model touch it?". Both live in `server/`; Track C's code only reaches data through the C-4 ports (`server/src/ai/ports.ts`).
 
@@ -68,6 +68,8 @@ Settled decisions (don't relitigate without a new decision record):
 - Every board change is an `OpBatch`. Components never mutate graph state directly.
 - `validateBatch` never throws and is safe on untrusted input. Client and server use the same one.
 - In patches, `null` removes an optional field (`undefined` disappears in JSON). `clusterId: null` = loose node.
+- `fields` patches merge one level deep: `{ fields: { dueDate } }` changes only `dueDate`; `null` inside removes a key; `fields: null` removes all.
+- Task dates are `YYYY-MM-DD` or a full ISO timestamp; `createdAt` must be a full ISO timestamp with `Z` or an offset. Checked with regexes, not `Date.parse`.
 - Node position only changes through `move_nodes`.
 - Unknown keys are rejected.
 - Mastery status is private per user and is **not** on the shared `GraphNode`.
