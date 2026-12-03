@@ -3,13 +3,15 @@ import type { AiErrorCode, AiJobRequest, AiStage, AiStreamEvent } from '../../..
 import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../../../src/shared/ops'
 import type { GraphNode, Id } from '../../../src/shared/types'
 import { HttpError } from '../errors'
-import { cleanDraft, ExpandDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type PlaceableDraft } from './draft'
-import { ModelError, type ModelAdapter, type ModelUsage } from './model'
+import { dropKnownTitles } from './context'
+import { ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft, type MapDraft, type PlaceableDraft } from './draft'
+import { ModelError, type ModelAdapter, type ModelUsage, type StructuredRequest } from './model'
 import type { AiBoard, AiCaller, AiFile, AiJobFinish, AiPorts } from './ports'
-import { EXPAND_SYSTEM, expandMessages, type OutlineMaterial } from './prompts'
+import { EXPAND_SYSTEM, expandMessages, outlineMessages, outlineSystem, retryNote, type OutlineMaterial } from './prompts'
 import { ExtractError, fileMaterial } from './extract/material'
 import { groundDraft, type Grounding } from './ground'
-import { fileHashOf, outlineDraft } from './outline'
+import { fileHashOf, outlineCacheKey, readCachedOutline, storeOutline } from './outline'
+import { repairDraft, type RepairedDraft } from './validate'
 
 export interface JobDeps {
   ports: AiPorts
@@ -72,12 +74,17 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
   const chunkSize = deps.chunkSize ?? 6
   const usesModel = request.kind !== 'import_markdown'
   const started = Date.now()
-  let usage: ModelUsage | null = null
+  // Summed over every model call, failed ones included, so a retry never hides what it cost.
+  const spent: { usage?: ModelUsage } = {}
+  const charge = (u: ModelUsage) => {
+    spent.usage = spent.usage ? addUsage(spent.usage, u) : u
+  }
   let finished = false
 
   const finish = async (result: Pick<AiJobFinish, 'status' | 'errorCode'>) => {
     if (finished) return
     finished = true
+    const { usage } = spent
     await ports.jobs.finish(jobId, {
       ...result,
       latencyMs: Date.now() - started,
@@ -108,30 +115,54 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     let ops: Op[]
     if (request.kind === 'expand_node') {
       const node = board.snapshot.nodes.find((n) => n.id === request.nodeId) as GraphNode
-      const res = await model.generate({ task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(board.snapshot, node, request.mode), schema: ExpandDraftSchema, signal })
-      usage = res.usage
+      const call = { task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(board.snapshot, node, request.mode), schema: ExpandDraftSchema, signal }
+      // A draft whose every node repeats a title already here is retried like an unusable outline.
+      const usable = (output: ExpandDraft): Usable<ExpandDraft> =>
+        dropKnownTitles(output.nodes, board.snapshot, node.id).kept.length ? { ok: true, value: output } : { ok: false, problems: ['Every new node repeated a title the message already lists.'] }
+      const res = await generateWithRetry(model, call, usable, charge)
+      if (res.retried) warnings.push(RETRIED)
       yield progress('outline')
       yield progress('connect')
-      ops = placeExpandDraft(res.output, node, request.mode, newId, { snapshot: board.snapshot, warnings })
+      ops = placeExpandDraft(res.value, node, request.mode, newId, { snapshot: board.snapshot, warnings })
     } else {
       let draft: PlaceableDraft
       let grounding: Grounding | undefined
+      let existing: Map<string, Id> | undefined
+      const targetClusterId = request.kind === 'generate_map' ? request.targetClusterId : undefined
       if (request.kind === 'import_markdown') {
         const imported = markdownToDraft(request.markdown)
         if (!imported.draft.nodes.length) throw new StreamError('input_unreadable', 'No bullet points to import. Headings become boxes and the bullets under them become nodes.')
-        // No cleanDraft: two bullets with the same title under different headings are both the user's.
+        // No repairDraft: two bullets with the same title under different headings are both the user's.
         draft = imported.draft
         warnings.push(...imported.warnings)
       } else {
         const { material, shown } = ingested!
-        const outline = await outlineDraft(material, { model, cache: ports.outlineCache, fileHash, signal, logError: deps.logError })
-        // A cache hit reports zero tokens and zero cost, so the job record shows the regeneration was free.
-        usage = outline.usage
-        // Before cleaning, which may rebuild nodes; placement looks the pages up by draft key.
-        if (job.file) grounding = groundDraft(outline.draft, job.file.id, shown)
-        const cleaned = cleanDraft(outline.draft)
-        warnings.push(...cleaned.warnings)
-        draft = cleaned.draft
+        // Repairs a draft for this board (C1.3), keeping the outline as the model wrote it for the cache and grounding.
+        const use = (output: MapDraft): Usable<{ outline: MapDraft; repaired: RepairedDraft }> => {
+          const repaired = repairDraft(output, { snapshot: board.snapshot, targetClusterId })
+          return repaired.draft.nodes.length ? { ok: true, value: { outline: output, repaired } } : { ok: false, problems: ['No new nodes were left after cleaning.', ...repaired.warnings] }
+        }
+        const logError = deps.logError ?? ((message: string, err: unknown) => console.error(message, err))
+        const cacheKey = fileHash ? outlineCacheKey(fileHash, model.model) : null
+        const cached = cacheKey ? await readCachedOutline(ports.outlineCache, cacheKey, logError) : null
+        const hit = cached ? use(cached) : null
+        let used: { outline: MapDraft; repaired: RepairedDraft }
+        if (hit?.ok) {
+          // No model call: zero tokens and zero cost show the regeneration was free (C1.9).
+          charge({ model: model.model, tokensIn: 0, tokensOut: 0, costUsd: 0 })
+          used = hit.value
+        } else {
+          const call = { task: 'outline', system: outlineSystem(material), messages: outlineMessages(material), schema: MapDraftSchema, signal }
+          const res = await generateWithRetry(model, call, use, charge)
+          if (res.retried) warnings.push(RETRIED)
+          used = res.value
+          if (cacheKey) await storeOutline(ports.outlineCache, cacheKey, used.outline, logError)
+        }
+        // From the outline before repair, which may merge nodes; placement looks the pages up by draft key.
+        if (job.file) grounding = groundDraft(used.outline, job.file.id, shown)
+        warnings.push(...used.repaired.warnings)
+        draft = used.repaired.draft
+        existing = used.repaired.existing
       }
       yield progress('outline')
       yield progress('connect')
@@ -139,7 +170,8 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
         snapshot: board.snapshot,
         newId,
         anchor: request.kind === 'generate_map' ? request.anchor : undefined,
-        targetClusterId: request.kind === 'generate_map' ? request.targetClusterId : undefined,
+        targetClusterId,
+        existing,
         grounding,
       })
     }
@@ -167,6 +199,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
       signal?.throwIfAborted()
       yield { type: 'ops', ops: ops.slice(i, i + chunkSize) }
     }
+    const { usage } = spent
     if (usage) yield { type: 'usage', model: usage.model, tokensIn: usage.tokensIn, tokensOut: usage.tokensOut, ...(usage.costUsd !== undefined ? { costUsd: usage.costUsd } : {}) }
     await finish({ status: 'done' })
     yield { type: 'done', batch }
@@ -178,6 +211,45 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     // The consumer stopped reading (the client went away) before a terminal event.
     if (!finished) await finish({ status: 'cancelled', errorCode: 'cancelled' })
   }
+}
+
+const RETRIED = 'The first answer could not be used, so the model was asked once more. Usage covers both calls.'
+
+type Usable<T> = { ok: true; value: T } | { ok: false; problems: string[] }
+
+/**
+ * Calls the model, and once more if the output misses the schema or `use` finds nothing usable in it (PRD §8.3 step 4).
+ * The retry sends the same turns, with the problems added to the system prompt. Every call's usage goes to `charge`.
+ */
+async function generateWithRetry<O, T>(
+  model: ModelAdapter,
+  request: StructuredRequest<O>,
+  use: (output: O) => Usable<T>,
+  charge: (usage: ModelUsage) => void,
+): Promise<{ value: T; retried: boolean }> {
+  let problems: string[] = []
+  for (const retried of [false, true]) {
+    request.signal?.throwIfAborted()
+    const system = retried ? `${request.system}\n\n${retryNote(problems)}` : request.system
+    try {
+      const res = await model.generate({ ...request, system })
+      charge(res.usage)
+      const used = use(res.output)
+      if (used.ok) return { value: used.value, retried }
+      problems = used.problems
+    } catch (err) {
+      if (!(err instanceof ModelError) || err.code !== 'invalid_output') throw err
+      if (err.usage) charge(err.usage)
+      problems = [err.message]
+    }
+  }
+  // Retryable: another try from the student can still get a usable answer, at their choice.
+  throw new StreamError('invalid_output', `The model's answer could not be used, even after one retry: ${problems[0]}`, true)
+}
+
+function addUsage(a: ModelUsage, b: ModelUsage): ModelUsage {
+  const cost = a.costUsd === undefined && b.costUsd === undefined ? undefined : (a.costUsd ?? 0) + (b.costUsd ?? 0)
+  return { model: b.model, tokensIn: a.tokensIn + b.tokensIn, tokensOut: a.tokensOut + b.tokensOut, ...(cost === undefined ? {} : { costUsd: cost }) }
 }
 
 /** `shown`: the pages or slides whose text is in the material, for grounding. */

@@ -1,37 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { sampleBoard } from '../../../src/shared/fixtures/sampleBoard'
 import { LIMITS } from '../../../src/shared/ops'
-import { cleanDraft, markdownToDraft, MAX_IMPORT_DEPTH, MAX_IMPORT_NODES, placeMapDraft, type MapDraft } from './draft'
-
-describe('cleanDraft', () => {
-  it('keeps the first of two nodes with the same title and moves their links onto it', () => {
-    const draft: MapDraft = {
-      groups: [],
-      nodes: [{ key: 'a', title: 'Limits' }, { key: 'b', title: ' limits ' }, { key: 'c', title: 'Derivatives' }],
-      edges: [{ from: 'b', to: 'c', label: 'prerequisite of' }],
-    }
-    const { draft: clean, warnings } = cleanDraft(draft)
-    expect(clean.nodes.map((n) => n.key)).toEqual(['a', 'c'])
-    expect(clean.edges).toEqual([{ from: 'a', to: 'c', label: 'prerequisite of' }])
-    expect(warnings).toEqual(['Removed 1 duplicate node.'])
-  })
-
-  it('drops links to unknown nodes, loops, and repeats', () => {
-    const draft: MapDraft = {
-      groups: [],
-      nodes: [{ key: 'a', title: 'A' }, { key: 'b', title: 'B' }],
-      edges: [
-        { from: 'a', to: 'b', label: 'used in' },
-        { from: 'a', to: 'b', label: 'used in' },
-        { from: 'a', to: 'a', label: 'part of' },
-        { from: 'a', to: 'zz', label: 'part of' },
-      ],
-    }
-    const { draft: clean, warnings } = cleanDraft(draft)
-    expect(clean.edges).toHaveLength(1)
-    expect(warnings).toEqual(['Removed 3 links that repeated or pointed at nothing.'])
-  })
-})
+import { markdownToDraft, MAX_IMPORT_DEPTH, MAX_IMPORT_NODES, placeExpandDraft, placeMapDraft } from './draft'
 
 describe('markdownToDraft', () => {
   /** Each edge as [child title, parent title]. */
@@ -153,5 +123,35 @@ describe('placeMapDraft', () => {
     let n = 0
     const ops = await placeMapDraft({ groups: [], nodes: [{ key: 'a', title: 'A' }, { key: 'b', title: 'B' }], edges: [] }, { snapshot: sampleBoard, newId: (p) => `${p}-${++n}`, targetClusterId: box.id })
     expect(ops.every((o) => o.op === 'add_node' && o.clusterId === box.id && o.y >= box.y + box.h && o.x >= box.x)).toBe(true)
+  })
+
+  it('points edges at existing cards for keys in `existing`', async () => {
+    let n = 0
+    const draft = { groups: [], nodes: [{ key: 'new', title: 'New' }], edges: [{ from: 'old', to: 'new', label: 'prerequisite of' as const }] }
+    const ops = await placeMapDraft(draft, { snapshot: sampleBoard, newId: (p) => `${p}-${++n}`, targetClusterId: 'c1', existing: new Map([['old', 'a']]) })
+    expect(ops.find((o) => o.op === 'add_edge')).toMatchObject({ from: 'a', to: 'n-1' })
+  })
+
+  it('moves the proposal back inside the world when the anchor or the map is at its edge', async () => {
+    const { world } = LIMITS
+    const draft = { groups: [{ key: 'g', name: 'Box' }], nodes: [{ key: 'a', title: 'A', group: 'g' }, { key: 'b', title: 'B', group: 'g' }], edges: [] }
+    let n = 0
+    for (const anchor of [{ x: world.maxX - 10, y: world.maxY - 10 }, { x: world.minX - 5000, y: world.minY - 5000 }]) {
+      const ops = await placeMapDraft(draft, { snapshot: sampleBoard, newId: (p) => `${p}-${++n}`, anchor })
+      for (const o of ops) {
+        if (o.op === 'add_cluster') expect(o.x >= world.minX && o.y >= world.minY && o.x + o.w <= world.maxX && o.y + o.h <= world.maxY).toBe(true)
+        if (o.op === 'add_node') expect(o.x >= world.minX && o.y >= world.minY && o.x <= world.maxX && o.y <= world.maxY).toBe(true)
+      }
+    }
+  })
+})
+
+describe('placeExpandDraft', () => {
+  it('keeps new nodes inside the world when the expanded node is at its edge', () => {
+    const { world } = LIMITS
+    const edge = { ...sampleBoard.nodes[0], x: world.maxX, y: world.maxY }
+    let n = 0
+    const ops = placeExpandDraft({ nodes: [{ key: 'x1', title: 'One' }, { key: 'x2', title: 'Two' }] }, edge, 'deeper', (p) => `${p}-${++n}`)
+    for (const o of ops) if (o.op === 'add_node') expect([o.x, o.y]).toEqual([world.maxX, world.maxY])
   })
 })

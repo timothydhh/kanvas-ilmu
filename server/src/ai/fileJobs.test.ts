@@ -98,3 +98,17 @@ describe('POST /ai/jobs: generate_map from a file', () => {
     expect(model.calls).toHaveLength(0)
   })
 })
+
+describe('generate_map on a file that is not ready', () => {
+  it('answers 409 conflict, retryable, before the stream starts', async () => {
+    const { ports, app } = setup()
+    ports.addFile({ id: 'f-busy', name: 'notes.pdf', mimeType: MIME.pdf, bytes: makePdf([['a']]), status: 'processing', readers: [OWNER] })
+    const res = await app.request('/ai/jobs', {
+      method: 'POST',
+      body: JSON.stringify({ kind: 'generate_map', boardId: 'b1', baseVersion: 2, input: { kind: 'file', fileId: 'f-busy' } }),
+      headers: { 'Content-Type': 'application/json' },
+    })
+    expect(res.status).toBe(409)
+    expect(await res.json()).toMatchObject({ code: 'conflict', retryable: true })
+  })
+})

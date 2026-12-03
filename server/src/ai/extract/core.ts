@@ -29,7 +29,7 @@ export const EXTRACT_LIMITS: Readonly<ExtractLimits> = {
   maxChars: 2_000_000,
   maxPages: 2_000,
   maxZipEntries: 20_000,
-  maxXmlBytes: 64 * 1024 * 1024,
+  maxXmlBytes: 16 * 1024 * 1024,
 }
 
 export interface ExtractOptions {

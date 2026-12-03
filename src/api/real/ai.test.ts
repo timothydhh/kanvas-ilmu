@@ -250,6 +250,24 @@ describe('real AI client: errors before the stream', () => {
     expect(await collect(ai.run(request))).toEqual([{ type: 'error', code: 'internal', message: 'server says unauthorized', retryable: false }])
     expect(calls).toHaveLength(0)
   })
+
+  it('reports a getToken failure as a sign-in problem, not a network one', async () => {
+    const { ai, calls } = setup(() => ndjson(bodyOf(line(job), line(done))), () => Promise.reject(new Error('refresh failed')))
+    expect(await collect(ai.run(request))).toEqual([{ type: 'error', code: 'internal', message: "Couldn't confirm you're signed in. Sign in again.", retryable: false }])
+    expect(calls).toHaveLength(0)
+  })
+
+  it('reads only the start of a huge error body and cancels the rest', async () => {
+    const body = controlledBody()
+    const { ai } = setup(() => new Response(body.stream, { status: 502, headers: { 'Content-Type': 'text/html' } }))
+    const big = '<p>' + 'x'.repeat(16 * 1024) + '</p>'
+    // More than the cap is queued, and the body never ends: an unbounded read would hang here.
+    body.push(big, big, big, big, big)
+    const events = await collect(ai.run(request))
+    expect(events).toHaveLength(1)
+    expect(events[0]).toMatchObject({ type: 'error', code: 'internal', retryable: true })
+    expect(body.cancelled).toBe(true)
+  })
 })
 
 // ---------------------------------------------------------------- abort
@@ -374,6 +392,12 @@ describe('real AI client: reportOutcome', () => {
   it('rejects with an ApiError made from the status when the body is not one', async () => {
     const { ai } = setup(() => new Response('oops', { status: 503 }))
     await expect(ai.reportOutcome('job-1', outcome)).rejects.toMatchObject({ kind: 'api_error', code: 'internal', retryable: true })
+  })
+
+  it('rejects with unauthorized when getToken fails', async () => {
+    const { ai, calls } = setup(() => new Response(null, { status: 204 }), () => Promise.reject(new Error('refresh failed')))
+    await expect(ai.reportOutcome('job-1', outcome)).rejects.toMatchObject({ kind: 'api_error', code: 'unauthorized', retryable: false })
+    expect(calls).toHaveLength(0)
   })
 
   it('rejects with an offline ApiError on a network failure', async () => {
