@@ -83,6 +83,21 @@ describe('folders and projects', () => {
   })
 })
 
+describe('project dates (C-2 CalendarDate)', () => {
+  it('stores calendar days as-is, rejects timestamps and impossible dates, and clears with null', async () => {
+    const { api, ws, project } = await setup()
+    expect((await api.projects.update(project.id, { examDate: '2026-12-10' })).examDate).toBe('2026-12-10')
+    for (const bad of ['2026-12-09T17:00:00.000Z', '12/10/2026', '2026-02-31', '2026-13-01']) {
+      expect(await code(api.projects.update(project.id, { examDate: bad }))).toBe('invalid_input')
+    }
+    expect((await api.projects.update(project.id, { name: 'Bio 2' })).examDate).toBe('2026-12-10')
+    expect((await api.projects.update(project.id, { examDate: null })).examDate).toBeUndefined()
+    const work = await api.projects.create({ workspaceId: ws.id, folderId: null, name: 'Launch', type: 'project', deadline: '2027-01-31' })
+    expect(work.deadline).toBe('2027-01-31')
+    expect((await api.projects.update(work.id, { deadline: null })).deadline).toBeUndefined()
+  })
+})
+
 describe('boards.submitOps', () => {
   it('applies, bumps version, and is idempotent by batchId', async () => {
     const { api, board } = await setup()
