@@ -36,3 +36,16 @@ Only the fake model exists so far, so today the sets prove the pipeline runs end
 | `nodes` | The node count is outside `expect.nodes` |
 | `dup` | Repeated titles are above `expect.maxDuplicateRate` |
 | `dangling` | A link points at a node that is neither on the board nor in the proposal |
+
+## Find sets
+
+A set with `"kind": "find"` scores Friend's find and point (C1.12) instead of a job. It needs no model: each query goes through `findAndPoint` (`server/src/ai/friend/`) on a fixed board. `npm run eval` runs both kinds and exits with 1 when a find set is below its `target`.
+
+```json
+{ "id": "fis-no-diacritic", "board": "fisika", "query": "persamaan schrodinger", "expect": { "node": "f5" } }
+```
+
+- `board`: `sample`, `demo` (`src/shared/fixtures/demoBoard.ts`), or `fisika`, an Indonesian physics board in `server/src/ai/eval/fisikaBoard.ts`.
+- `expect`: `{ "node": id }` or `{ "cluster": id }` for where the query should land, or `null` when it should find nothing.
+- `path`: instead of `expect`, for "from X to Y" requests: the highlighted node ids, in order.
+- Top-1 counts a case when the best match is the expected one (or nothing was found, for `null`). Top-3 counts it when the expected one is among the first three, the chips Friend would offer. The Friend PRD targets 90% and 98%.
