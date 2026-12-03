@@ -259,6 +259,16 @@ describe('review fixes (#12)', () => {
     expect(await as(ALICE, `select name from files where project_id = $1`, [p])).toEqual([{ name: 'ok.pdf' }]) // reading still works
   })
 
+  it('only the server sets a project thumbnail: clients cannot point it at another file (review on #103)', async () => {
+    const ws = await workspaceOf(ALICE)
+    const [{ id: p }] = await as<{ id: string }>(ALICE, `insert into projects (workspace_id, name, type, created_by) values ($1, 'Thumbs', 'study', $2) returning id`, [ws, ALICE])
+    expect(await fails(ALICE, `update projects set thumbnail_path = 'other-project/secret.pdf' where id = $1`, [p])).toMatch(/permission denied/)
+    expect(await fails(null, `update projects set thumbnail_path = 'other-project/secret.pdf' where id = $1`, [p])).toMatch(/permission denied/)
+    await as(ALICE, `update projects set name = 'Renamed' where id = $1`, [p]) // other details stay editable
+    await asServer(`update projects set thumbnail_path = $2 where id = $1`, [p, `thumbnails/${p}/b-v1.svg`])
+    expect(await as(ALICE, `select name, thumbnail_path from projects where id = $1`, [p])).toEqual([{ name: 'Renamed', thumbnail_path: `thumbnails/${p}/b-v1.svg` }])
+  })
+
   it('tables added by later migrations start closed to clients', async () => {
     await db.exec(`create table public.later_table (id int); insert into public.later_table values (1);`)
     expect(await fails(ALICE, `select * from later_table`)).toMatch(/permission denied/)
