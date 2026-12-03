@@ -8,7 +8,9 @@ import { loadConfig } from './config'
 import { createTestDb, type TestDb } from './db/testDb'
 import { HttpError } from './errors'
 import { memoryStorage } from './files/storage'
-import { monthlyUsage } from './quota/quota'
+import { encryptProviderKey, parseSecret } from './keys/crypto'
+import { jobProvider, monthlyUsage } from './quota/quota'
+import { DEFAULT_MODEL } from './ai/gateway'
 
 /** `/ai/*` mounted in the real app (B1.6): auth, quota, NDJSON, on the Postgres C-4 ports. */
 
@@ -99,9 +101,84 @@ describe('/ai mounted in the app (B1.6)', () => {
     expect((await post(app, expand, user)).status).not.toBe(429)
     clock = new Date('2026-12-20T10:00:00Z')
 
-    // A user with their own key isn't limited by the platform allowance.
-    await t.sql.query(`insert into provider_connections (user_id, provider, encrypted_key) values ($1, 'anthropic', 'v1:x:y:z')`, [user])
-    expect((await post(app, expand, user)).status).not.toBe(429)
+  })
+
+  describe('BYOK skips the quota only when the job runs on a usable own key', () => {
+    const SECRET = Buffer.alloc(32, 7).toString('base64')
+    const OTHER_SECRET = Buffer.alloc(32, 9).toString('base64')
+    // The default router (not a fixed adapter), with a fake Anthropic adapter and a platform key.
+    const routerApp = (env: Record<string, string>) =>
+      createApp(loadConfig({ NODE_ENV: 'test', AI_QUOTA_MONTHLY_JOBS: '1', ...env }), {
+        verifyToken,
+        sql: t.sql,
+        storage: memoryStorage(),
+        aiGateway: { default: { provider: 'anthropic', model: 'claude-test' }, byKind: {}, platformKeys: { anthropic: 'platform' }, effort: 'low' },
+        aiAdapters: { anthropic: () => new FakeModelAdapter() },
+        now: () => clock,
+      })
+    async function overLimitUser() {
+      const u = await newUserWithBoard()
+      await t.sql.query(`insert into ai_jobs (user_id, board_id, kind, status, created_at) values ($1, $2, 'generate_map', 'done', $3)`, [u.user, u.boardId, clock.toISOString()])
+      return { ...u, expand: { kind: 'expand_node', boardId: u.boardId, baseVersion: 0, nodeId: 'n1', mode: 'children' } }
+    }
+    const saveKey = (user: string, provider: string, secret: string) =>
+      t.sql.query(`insert into provider_connections (user_id, provider, encrypted_key) values ($1, $2, $3)`, [user, provider, encryptProviderKey(parseSecret(secret), user, provider, 'sk-user')])
+
+    it('exempts a user whose key matches the provider the router picks', async () => {
+      const { user, expand } = await overLimitUser()
+      await saveKey(user, 'anthropic', SECRET)
+      expect((await post(routerApp({ PROVIDER_KEY_SECRET: SECRET }), expand, user)).status).not.toBe(429)
+    })
+
+    it('still limits a user whose only key is for another provider', async () => {
+      const { user, expand } = await overLimitUser()
+      await saveKey(user, 'openai', SECRET)
+      expect((await post(routerApp({ PROVIDER_KEY_SECRET: SECRET }), expand, user)).status).toBe(429)
+    })
+
+    it('still limits when PROVIDER_KEY_SECRET is unset (the router would use the platform key)', async () => {
+      const { user, expand } = await overLimitUser()
+      await saveKey(user, 'anthropic', SECRET)
+      expect((await post(routerApp({}), expand, user)).status).toBe(429)
+    })
+
+    it("still limits when the saved key doesn't decrypt", async () => {
+      const { user, expand } = await overLimitUser()
+      await saveKey(user, 'anthropic', OTHER_SECRET)
+      const errors = console.error
+      console.error = () => {}
+      try {
+        expect((await post(routerApp({ PROVIDER_KEY_SECRET: SECRET }), expand, user)).status).toBe(429)
+      } finally {
+        console.error = errors
+      }
+    })
+
+    it("follows the request's own model choice", async () => {
+      const { user, boardId } = await overLimitUser()
+      await saveKey(user, 'openai', SECRET)
+      // Runs on the user's OpenAI key, so no quota (the router then refuses openai as unsupported, with 400).
+      const res = await post(routerApp({ PROVIDER_KEY_SECRET: SECRET }), { kind: 'expand_node', boardId, baseVersion: 0, nodeId: 'n1', mode: 'children', model: { provider: 'openai', model: 'gpt-x' } }, user)
+      expect(res.status).not.toBe(429)
+    })
+  })
+
+  it('only job starts are checked: other POSTs under /ai never answer 429', async () => {
+    const app = appWith({ AI_QUOTA_MONTHLY_JOBS: '0' })
+    const { user } = await newUserWithBoard()
+    const res = await app.request(`/ai/jobs/${randomUUID()}/outcome`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user}` },
+      body: JSON.stringify({ accepted: true }),
+    })
+    expect(res.status).not.toBe(429)
+  })
+
+  it('an over-limit message does not point to a settings screen that does not exist yet', async () => {
+    const { user, boardId } = await newUserWithBoard()
+    const res = await post(appWith({ AI_QUOTA_MONTHLY_JOBS: '0' }), { kind: 'expand_node', boardId, baseVersion: 0, nodeId: 'n1', mode: 'children' }, user)
+    expect(res.status).toBe(429)
+    expect(((await res.json()) as { message: string }).message).not.toMatch(/settings/)
   })
 
   it('without limits configured, nobody is stopped', async () => {
@@ -116,5 +193,24 @@ describe('/ai mounted in the app (B1.6)', () => {
     const res = await post(app, importJob(boardId), user)
     expect(res.status).toBe(503)
     expect(await res.json()).toMatchObject({ code: 'offline' })
+  })
+})
+
+describe('jobProvider (mirrors the gateway router)', () => {
+  const config = { default: DEFAULT_MODEL, byKind: { expand_node: { provider: 'openai' as const, model: 'm' } }, platformKeys: {}, effort: 'low' as const }
+  it('uses the request model, else the per-kind model, else the default; none for Markdown import', () => {
+    expect(jobProvider(config, { kind: 'chat', model: { provider: 'gemini', model: 'g' } })).toBe('gemini')
+    expect(jobProvider(config, { kind: 'expand_node' })).toBe('openai')
+    expect(jobProvider(config, { kind: 'generate_map' })).toBe(DEFAULT_MODEL.provider)
+    expect(jobProvider(config, { kind: 'import_markdown' })).toBeNull()
+  })
+})
+
+describe('quota config', () => {
+  it('reads an empty AI_QUOTA_* variable as unset, not 0', () => {
+    const c = loadConfig({ NODE_ENV: 'test', AI_QUOTA_MONTHLY_JOBS: '', AI_QUOTA_MONTHLY_COST_USD: ' ' })
+    expect(c.AI_QUOTA_MONTHLY_JOBS).toBeUndefined()
+    expect(c.AI_QUOTA_MONTHLY_COST_USD).toBeUndefined()
+    expect(loadConfig({ NODE_ENV: 'test', AI_QUOTA_MONTHLY_JOBS: '0' }).AI_QUOTA_MONTHLY_JOBS).toBe(0)
   })
 })
