@@ -6,10 +6,14 @@ import { createApi } from './api'
 import './auth/auth.css'
 import { t } from './i18n'
 import './index.css'
+import './ui/theme.css'
+import { initTheme } from './ui/theme'
 
 const root = createRoot(document.getElementById('root')!)
 
 try {
+  initTheme() // before the first render, so there's no flash of the wrong theme
+
   const api = createApi()
   root.render(
     <StrictMode>
