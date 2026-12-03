@@ -6,7 +6,7 @@ import { HttpError } from '../errors'
 import { dropKnownTitles } from './context'
 import { ExpandDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft } from './draft'
 import { focusOnProposal, friendTurn, openConversation, usageEvent } from './friend/engine'
-import { ModelError, type ModelAdapter, type ModelUsage, type StructuredRequest } from './model'
+import { ModelError, usageOfError, type ModelAdapter, type ModelUsage, type StructuredRequest } from './model'
 import type { AiBoard, AiCaller, AiConversation, AiFile, AiJobFinish, AiPorts, OutlineCachePort, OutlineKey } from './ports'
 import { EXPAND_SYSTEM, expandMessages, outlineMessages, outlineSystem, retryNote, type OutlineMaterial } from './prompts'
 import { ExtractError, fileMaterial } from './extract/material'
@@ -213,13 +213,14 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     }
 
     if (turn) yield* focusOnProposal(ops)
-    const { usage } = spent
-    if (usage) yield { type: 'usage', model: usage.model, tokensIn: usage.tokensIn, tokensOut: usage.tokensOut, ...(usage.costUsd !== undefined ? { costUsd: usage.costUsd } : {}) }
+    if (spent.usage) yield usageEvent(spent.usage)
     await finish({ status: 'done' })
     yield { type: 'done', batch: batchOf(ops) }
   } catch (err) {
     const event = toErrorEvent(err, signal, deps.logError)
     await finish({ status: event.code === 'cancelled' ? 'cancelled' : 'error', errorCode: event.code })
+    // What the run cost before it failed, so the client can show it.
+    if (spent.usage) yield usageEvent(spent.usage)
     yield event
   } finally {
     // The consumer stopped reading (the client went away) before a terminal event.
@@ -268,8 +269,10 @@ async function* outlineOps(o: OutlineRun): AsyncGenerator<Op[], string[], void> 
         yield piece
       }
     } catch (err) {
+      // Charged whatever happens next: a run that breaks after its first box still used the model.
+      const used = usageOfError(err)
+      if (used) o.charge(used)
       if (sent || !(err instanceof ModelError) || err.code !== 'invalid_output') throw err
-      if (err.usage) o.charge(err.usage)
       problems = [err.message]
       continue
     }

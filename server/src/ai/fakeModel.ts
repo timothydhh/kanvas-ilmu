@@ -1,6 +1,6 @@
 import { MAX_QUESTIONS, PROMPT_FIELDS } from './friend/prompt'
 import type { ModelAdapter, ModelMessage, ModelResult, ModelUsage, StreamEnd, StructuredRequest } from './model'
-import { ModelError } from './model'
+import { ModelError, withUsage } from './model'
 
 /** Returns the raw output for one call. Throw a ModelError to simulate a provider failure. */
 export type FakeScript = (call: { task: string; system: string; messages: ModelMessage[] }) => unknown
@@ -50,18 +50,25 @@ export class FakeModelAdapter implements ModelAdapter {
     const raw = (this.options.script ?? defaultScript)({ task, system, messages })
     const text = JSON.stringify(raw) ?? ''
     const size = this.options.chunkChars ?? 64
-    for (let at = 0; at < text.length; at += size) {
-      if (this.options.chunkDelayMs) await sleep(this.options.chunkDelayMs, signal)
-      signal?.throwIfAborted()
-      yield text.slice(at, at + size)
+    let at = 0
+    try {
+      for (; at < text.length; at += size) {
+        if (this.options.chunkDelayMs) await sleep(this.options.chunkDelayMs, signal)
+        signal?.throwIfAborted()
+        yield text.slice(at, at + size)
+      }
+    } catch (err) {
+      // Like a real provider, a stream cut part way still used what it sent.
+      throw withUsage(err, this.usageOf(request, text.slice(0, at)))
     }
     return { usage: this.usageOf(request, raw), complete: true }
   }
 
-  // Roughly 4 characters per token, so cost and eval numbers move when inputs grow.
+  // Roughly 4 characters per token, so cost and eval numbers move when inputs grow. A string is output already sent.
   private usageOf({ system, messages }: StructuredRequest<unknown>, raw: unknown): ModelUsage {
     const chars = system.length + messages.reduce((sum, m) => sum + m.content.length, 0)
-    return { model: this.model, tokensIn: Math.ceil(chars / 4), tokensOut: Math.ceil((JSON.stringify(raw) ?? '').length / 4), costUsd: 0 }
+    const out = typeof raw === 'string' ? raw : (JSON.stringify(raw) ?? '')
+    return { model: this.model, tokensIn: Math.ceil(chars / 4), tokensOut: Math.ceil(out.length / 4), costUsd: 0 }
   }
 }
 

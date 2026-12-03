@@ -34,15 +34,19 @@ function boardPorts() {
 }
 
 /** Runs a map job to its end, checking the proposal after every ops event. */
-async function run(model: ModelAdapter, o: { input?: MapInput; ports?: MemoryAiPorts; baseVersion?: number; onEvent?: (e: AiStreamEvent) => void } = {}) {
+async function run(
+  model: ModelAdapter,
+  o: { input?: MapInput; ports?: MemoryAiPorts; baseVersion?: number; chunkSize?: number; signal?: AbortSignal; onEvent?: (e: AiStreamEvent) => void } = {},
+) {
   const ports = o.ports ?? boardPorts()
   let n = 0
   const request: AiJobRequest = { kind: 'generate_map', boardId: 'b1', baseVersion: o.baseVersion ?? 2, input: o.input ?? { kind: 'topic', topic: 'Cells' } }
   const job = await prepareJob({ id: OWNER }, request, ports)
   const evs: AiStreamEvent[] = []
   const sent: Op[] = []
-  // A large chunk size, so each box is one ops event.
-  for await (const e of streamJob(job, undefined, { ports, model, newId: (p) => `${p}-${++n}`, chunkSize: 100, logError: () => {} })) {
+  // A large chunk size unless one is given (undefined means the runner's default), so each box is one ops event.
+  const chunkSize = 'chunkSize' in o ? o.chunkSize : 100
+  for await (const e of streamJob(job, o.signal, { ports, model, newId: (p) => `${p}-${++n}`, chunkSize, logError: () => {} })) {
     o.onEvent?.(e)
     evs.push(e)
     if (e.type !== 'ops') continue
@@ -131,14 +135,37 @@ describe('streamJob: a map streamed box by box (C1.5)', () => {
     expect(opsEvents(evs)[1].map((o) => o.op)).toEqual(['add_cluster', 'add_node', 'add_edge'])
   })
 
-  it('keeps the boxes already sent when the provider fails mid-map, without asking again', async () => {
-    const model = textModel([FIRST_BOX], { fail: new ModelError('provider_error', 'The model provider is overloaded.') })
+  it('keeps the boxes already sent when the provider fails mid-map, charges what it used, and does not ask again', async () => {
+    const used = { model: 'stub', tokensIn: 900, tokensOut: 40, costUsd: 0.004 }
+    const model = textModel([FIRST_BOX], { fail: new ModelError('provider_error', 'The model provider is overloaded.', true, used) })
     const { evs, sent, ports } = await run(model)
     expect(titles(sent)).toEqual(['Respiration', 'ATP'])
-    expect(evs[evs.length - 1]).toEqual({ type: 'error', code: 'provider_error', message: 'The model provider is overloaded.', retryable: true })
+    expect(evs.slice(-2)).toEqual([
+      { type: 'usage', ...used },
+      { type: 'error', code: 'provider_error', message: 'The model provider is overloaded.', retryable: true },
+    ])
     expect(model.calls).toBe(1)
     const jobId = evs[0].type === 'job' ? evs[0].jobId : ''
-    expect(ports.job(jobId)).toMatchObject({ status: 'error', result: { errorCode: 'provider_error' } })
+    expect(ports.job(jobId)).toMatchObject({ status: 'error', result: { errorCode: 'provider_error', tokensIn: 900, tokensOut: 40, costUsd: 0.004 } })
+  })
+
+  it('stops after the boxes already sent when the student cancels, and records what the stream used', async () => {
+    const controller = new AbortController()
+    const model = new FakeModelAdapter({ script: (call) => defaultScript({ ...call, task: 'outline_boxes' }), chunkChars: 16, chunkDelayMs: 2 })
+    const { evs, sent, ports } = await run(model, { signal: controller.signal, onEvent: (e) => e.type === 'ops' && controller.abort() })
+    expect(opsEvents(evs)).toHaveLength(1)
+    expect(titles(sent)).toHaveLength(3)
+    expect(evs[evs.length - 1]).toEqual({ type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false })
+    const jobId = evs[0].type === 'job' ? evs[0].jobId : ''
+    expect(ports.job(jobId)).toMatchObject({ status: 'cancelled', result: { tokensIn: expect.any(Number), tokensOut: expect.any(Number) } })
+    expect((ports.job(jobId)?.result?.tokensOut ?? 0) > 0).toBe(true)
+  })
+
+  it('keeps every prefix valid with the default chunk size, which splits a box across events', async () => {
+    const { evs, sent } = await run(new FakeModelAdapter(), { chunkSize: undefined })
+    expect(opsEvents(evs).length).toBeGreaterThan(1)
+    expect(opsEvents(evs).every((ops) => ops.length <= 6)).toBe(true)
+    expect(titles(sent)).toHaveLength(5)
   })
 
   it('never retries output it could not read once a box has gone out, so no box is sent twice', async () => {
