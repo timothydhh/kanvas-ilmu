@@ -22,6 +22,14 @@ const ConfigSchema = z.object({
   MAX_FILE_BYTES: z.coerce.number().int().positive().default(50 * 1024 * 1024),
   /** Supabase service role key: bypasses RLS, used only for Storage here. Server only. */
   SUPABASE_SERVICE_ROLE_KEY: z.string().min(20).optional(),
+  /**
+   * Encrypts users' own provider keys (BYOK) at rest: 32 bytes, base64 (`openssl rand -base64 32`).
+   * Server only. Without it, BYOK is off and the platform key is used.
+   */
+  PROVIDER_KEY_SECRET: z
+    .string()
+    .refine((v) => Buffer.from(v, 'base64').length === 32, 'must be 32 bytes, base64-encoded')
+    .optional(),
   /** Private Storage bucket for uploads. */
   STORAGE_BUCKET: z.string().min(3).default('files'),
   /** Reported by /health. Set by the deploy pipeline. */
