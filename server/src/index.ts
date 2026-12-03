@@ -7,6 +7,14 @@ import { createPgSql } from './db/sql'
 import { createQueue } from './queue/queue'
 import { registerThumbnailJob } from './thumbnails/job'
 
+// Local development reads server/.env. Variables already set in the environment win, and
+// production (Fly secrets, no file) skips this.
+try {
+  process.loadEnvFile()
+} catch (e) {
+  if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+}
+
 const config = loadConfig()
 const sql = config.DATABASE_URL ? createPgSql(config.DATABASE_URL) : null
 const storage = defaultStorage(config)

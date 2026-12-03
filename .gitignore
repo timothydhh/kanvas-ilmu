@@ -35,3 +35,4 @@ pnpm-debug.log*
 
 # Local review output
 semantic-review/
+supabase/.temp/
