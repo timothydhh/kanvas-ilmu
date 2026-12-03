@@ -4,6 +4,7 @@ import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FakeModelAdapter } from '../fakeModel'
+import { formatFindResult, isFindSetFile, loadFindSet, runFindSet } from './findSet'
 import { formatResult, loadEvalSet, runEvalSet } from './run'
 
 const SETS_DIR = fileURLToPath(new URL('../../../../evals/sets/', import.meta.url))
@@ -20,6 +21,13 @@ async function main(args: string[]) {
   const model = new FakeModelAdapter()
   let failed = 0
   for (const file of files) {
+    // Find sets need no model: they score search and pointing against fixed boards.
+    if (isFindSetFile(file)) {
+      const result = runFindSet(loadFindSet(file))
+      console.log(`${formatFindResult(result)}\n`)
+      if (!result.pass) failed++
+      continue
+    }
     const result = await runEvalSet(loadEvalSet(file), model)
     console.log(`${formatResult(result)}\n`)
     failed += result.cases.filter((c) => !c.pass).length
