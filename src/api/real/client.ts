@@ -5,8 +5,9 @@
  * Errors: every method rejects with a C-2 `ApiError`. The server's error body is passed through;
  * a network failure becomes `offline` (retryable); anything else without a body is mapped by status.
  *
- * Save status (`status`): 'saving' while a write is in flight, 'error' after a write failed until
- * the next one succeeds, 'offline' after a network failure until a call gets through.
+ * Save status (`status`): 'saving' while a write is in flight, 'error' after a write failed (in a
+ * way a retry could fix) until a write succeeds, 'offline' after a network failure, a 503 or a
+ * token refresh that couldn't reach Supabase, until a call gets through.
  */
 import { isApiError, type ApiError, type ApiErrorCode, type Board, type BoardWithContent, type FileRef, type Folder, type InviteLink, type KanvasApi, type Member, type Project, type SaveStatus, type Session, type SubmitOpsResult, type Workspace } from '../../shared/api'
 import { createRealAi } from './ai'
@@ -61,8 +62,32 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
     for (const l of [...listeners]) l(status)
   }
 
+  /** `offline` errors (network, 503, a token refresh that couldn't reach Supabase) set the offline flag. */
+  const markOffline = (e: unknown) => {
+    if (isApiError(e) && e.code === 'offline') offline = true
+  }
+
+  /**
+   * How a write ended, for the save status: 'ok' clears an earlier failure, 'failed' (a retry could
+   * fix it: network, server, conflict) sets it, 'refused' (bad input, no permission) leaves it as is.
+   */
+  type Outcome = 'ok' | 'failed' | 'refused'
+  const outcomeOf = (e: unknown): Outcome => (!isApiError(e) || e.retryable ? 'failed' : 'refused')
+  const settleWrite = (outcome: Outcome) => {
+    pendingWrites--
+    if (outcome === 'ok') failed = false
+    else if (outcome === 'failed') failed = true
+    update()
+  }
+
   async function token(): Promise<string> {
-    const t = await auth.accessToken()
+    let t: string | null
+    try {
+      t = await auth.accessToken()
+    } catch (e) {
+      markOffline(e)
+      throw e
+    }
     if (!t) throw apiError('unauthorized', 'Sign in to continue.')
     return t
   }
@@ -73,7 +98,7 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
       pendingWrites++
       update()
     }
-    let saveFailed = false
+    let outcome: Outcome = 'ok'
     try {
       const t = await token()
       let res: Response
@@ -88,19 +113,19 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
         throw apiError('offline', "Can't reach the server. Check your connection.")
       }
       offline = false
-      if (!res.ok) throw await errorFrom(res)
+      if (!res.ok) {
+        const err = await errorFrom(res)
+        markOffline(err)
+        throw err
+      }
       return (res.status === 204 ? undefined : await res.json()) as T
     } catch (e) {
       // A rejected request (bad input, no permission) is the caller's to show. The indicator only
       // reports failures to save that a retry could fix: network, server errors, conflicts.
-      saveFailed = !isApiError(e) || e.retryable
+      outcome = outcomeOf(e)
       throw e
     } finally {
-      if (write) {
-        pendingWrites--
-        failed = saveFailed
-        update()
-      }
+      if (write) settleWrite(outcome)
     }
   }
 
@@ -108,12 +133,7 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
     return new Promise((resolve, reject) => {
       pendingWrites++
       update()
-      /** `saveFailed`: a failure a retry could fix (network, server), as for `call`. */
-      const done = (saveFailed: boolean) => {
-        pendingWrites--
-        failed = saveFailed
-        update()
-      }
+      const done = settleWrite
       token().then((t) => {
         const xhr = (options.xhr ?? (() => new XMLHttpRequest()))()
         xhr.open('POST', `${root}/projects/${enc(projectId)}/files`)
@@ -123,7 +143,7 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
         }
         xhr.onerror = () => {
           offline = true
-          done(true)
+          done('failed')
           reject(apiError('offline', "Can't reach the server. Check your connection."))
         }
         xhr.onload = () => {
@@ -136,11 +156,12 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
           }
           if (xhr.status >= 200 && xhr.status < 300) {
             onProgress?.(1)
-            done(false)
+            done('ok')
             resolve(body as FileRef)
           } else {
             const err = isApiError(body) ? body : apiError(CODE_BY_STATUS[xhr.status] ?? 'internal', `Upload failed (${xhr.status})`)
-            done(err.retryable)
+            markOffline(err)
+            done(outcomeOf(err))
             reject(err)
           }
         }
@@ -148,10 +169,20 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
         form.append('file', file)
         xhr.send(form)
       }, (e) => {
-        done(false)
+        done(outcomeOf(e))
         reject(e)
       })
     })
+  }
+
+  // Joining projects someone invited this address to (verified email only, checked server-side).
+  // Once per user per page load: Supabase repeats SIGNED_IN on tab refocus and in other tabs.
+  // A failed claim is forgotten so the next SIGNED_IN tries again.
+  const claimed = new Set<string>()
+  const claimInvites = (userId: string) => {
+    if (claimed.has(userId)) return
+    claimed.add(userId)
+    call('POST', '/me/claim-invites', undefined, false).catch(() => claimed.delete(userId))
   }
 
   const ai = createRealAi({ baseUrl: root, getToken: () => auth.accessToken(), fetch: options.fetch })
@@ -164,8 +195,7 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
       signOut: () => auth.signOut(),
       onSessionChange(cb) {
         return auth.onSessionChange((session: Session | null, event) => {
-          // Joining projects someone invited this address to (verified email only, checked server-side).
-          if (event === 'SIGNED_IN' && session) void call('POST', '/me/claim-invites', undefined, false).catch(() => {})
+          if (event === 'SIGNED_IN' && session) claimInvites(session.user.id)
           cb(session)
         })
       },
