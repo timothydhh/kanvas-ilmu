@@ -145,6 +145,7 @@ async function realHarness(): Promise<ApiContractHarness> {
 
 describeApiContract('real client + server (PGlite)', realHarness, { describe, it, expect }, {
   skip: {
-    'ai: reportOutcome accepts valid outcomes and rejects invalid ones': 'the AI outcome route is in #96 (C1.9), not on this branch',
+    'ai: reportOutcome rejects an invalid outcome with invalid_input': 'createApp mounts /ai only from #99 (B1.6)',
+    'ai: reportOutcome on an unknown job is not_found': 'createApp mounts /ai only from #99 (B1.6)',
   },
 })

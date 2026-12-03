@@ -57,5 +57,6 @@ describeApiContract('mock', async () => mockHarness(), { describe, it, expect },
   skip: {
     'projects: pinned is per user, and viewers can pin': 'mock pins the project for every member and needs editor to pin',
     'boards: submitOps rejects a malformed baseVersion with invalid_batch': "mock answers invalid_input for a negative baseVersion",
+    'ai: reportOutcome on an unknown job is not_found': 'mock accepts an outcome for any job id',
   },
 })

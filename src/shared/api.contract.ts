@@ -84,7 +84,8 @@ const CASES = [
   'sharing: only the owner manages members; the owner stays',
   'files: upload and get a file',
   'files: access follows the project role',
-  'ai: reportOutcome accepts valid outcomes and rejects invalid ones',
+  'ai: reportOutcome rejects an invalid outcome with invalid_input',
+  'ai: reportOutcome on an unknown job is not_found',
   'status: writes go saving → saved; refused writes do not flip it to error',
   'errors: every rejection is an ApiError',
 ] as const
@@ -648,10 +649,16 @@ export function describeApiContract(name: string, setup: () => Promise<ApiContra
     })
 
     // ---------------------------------------------------------- ai
-    test('ai: reportOutcome accepts valid outcomes and rejects invalid ones', async (h) => {
+    // The success path needs a real finished job (the server only takes the caller's own `done`
+    // job), so it belongs with the ai.run cases once /ai is mounted (#99).
+    test('ai: reportOutcome rejects an invalid outcome with invalid_input', async (h) => {
       const ana = await h.user('ana')
-      await ana.api.ai.reportOutcome(uid(), { decision: 'accepted_partial', proposedNodes: 5, acceptedNodes: 3 })
       await rejectsWith(ana.api.ai.reportOutcome(uid(), { decision: 'accepted_partial', proposedNodes: 2, acceptedNodes: 3 }), 'invalid_input')
+    })
+
+    test('ai: reportOutcome on an unknown job is not_found', async (h) => {
+      const ana = await h.user('ana')
+      await rejectsWith(ana.api.ai.reportOutcome(MISSING_ID, { decision: 'accepted_partial', proposedNodes: 5, acceptedNodes: 3 }), 'not_found')
     })
 
     // ---------------------------------------------------------- status & errors
