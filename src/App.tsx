@@ -7,18 +7,22 @@ import NodeBrief, { type Connection, type SpawnKind } from './NodeBrief'
 import ZoomControls from './ZoomControls'
 import { buildSubItems, demoComments, demoProgress, demoTeamProgress, WORLD } from './data'
 import { demoBoard } from './shared/fixtures/demoBoard'
-import type { Op } from './shared/ops'
+import type { Op, OpBatch } from './shared/ops'
 import type { EdgeLabel, MasteryStatus as SharedMastery } from './shared/types'
 import { loadBoardStore, type BoardApi, type BoardStore } from './store/boardStore'
 import { createProgressStore, type ProgressStore } from './store/progressStore'
 import { createLocalBoardApi } from './store/localBoardApi'
 import { setActiveBoardStore, useBoardSnapshot, useProgress } from './store/activeBoard'
 import { toViewGraph } from './store/view'
+import { edgeGeometry } from './canvas/geometry'
 import { createHistory } from './store/history'
 import { ContextMenu, useContextMenu, type MenuItem } from './ui/ContextMenu'
 import { can } from './settings/permissions'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
+import { ProposalLayer } from './canvas/ProposalLayer'
+import { canSplitByBox, ghostBounds, opsForBoxes, previewProposal, translateProposal } from './canvas/proposal'
+import type { AiJobOutcome } from './shared/ai'
 import { Toolbar } from './canvas/Toolbar'
 import { PLACE_TOOLS, TOOL_BY_KEY, type Tool } from './canvas/tools'
 import { ExpandCard } from './ui/ExpandCard'
@@ -80,32 +84,6 @@ function fitClusterToNode(clusters: ViewCluster[], node: ViewNode): ViewCluster[
   })
 }
 
-/** Cubic Bézier between two nodes, attached to the facing sides. */
-function edgeGeometry(a: ViewNode, b: ViewNode) {
-  let x1: number, y1: number, x2: number, y2: number, c1x: number, c1y: number, c2x: number, c2y: number
-  if (b.x > a.x + NODE_W + 20 || b.x + NODE_W + 20 < a.x) {
-    const right = b.x > a.x
-    x1 = right ? a.x + NODE_W : a.x
-    x2 = right ? b.x : b.x + NODE_W
-    y1 = a.y + NODE_H / 2
-    y2 = b.y + NODE_H / 2
-    const k = Math.max(60, Math.abs(x2 - x1) / 2) * (right ? 1 : -1)
-    c1x = x1 + k; c1y = y1; c2x = x2 - k; c2y = y2
-  } else {
-    const down = b.y > a.y
-    x1 = a.x + NODE_W / 2
-    x2 = b.x + NODE_W / 2
-    y1 = down ? a.y + NODE_H : a.y
-    y2 = down ? b.y : b.y + NODE_H
-    const k = Math.max(50, Math.abs(y2 - y1) / 2) * (down ? 1 : -1)
-    c1x = x1; c1y = y1 + k; c2x = x2; c2y = y2 - k
-  }
-  return {
-    d: `M ${x1} ${y1} C ${c1x} ${c1y}, ${c2x} ${c2y}, ${x2} ${y2}`,
-    mid: { x: (x1 + 3 * c1x + 3 * c2x + x2) / 8, y: (y1 + 3 * c1y + 3 * c2y + y2) / 8 },
-  }
-}
-
 function clusterBounds(clusters: ViewCluster[]): Bounds {
   const minX = Math.min(...clusters.map((c) => c.x))
   const minY = Math.min(...clusters.map((c) => c.y))
@@ -121,6 +99,10 @@ interface CanvasProps {
   initialComments: Record<string, NodeComment[]>
   /** The viewer's role allows editing the board. Viewers and commenters get no editing actions. */
   canEdit: boolean
+  /** An AI proposal to show as ghost cards. Nothing is added until the user accepts. */
+  proposal?: { jobId: string; batch: OpBatch }
+  /** Called once the user has decided on the proposal. */
+  onProposalResolved?: (jobId: string, outcome: AiJobOutcome) => void
   /** Fly to this node and select it (global search opens /board/:id?node=ID). Unknown ids are ignored. */
   focusNodeId?: string
 }
@@ -130,10 +112,12 @@ type CtxTarget =
   | { kind: 'box'; id: string; at: { x: number; y: number } }
   | { kind: 'canvas'; at: { x: number; y: number } }
 
-function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId }: CanvasProps) {
+function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal, onProposalResolved }: CanvasProps) {
   const snapshot = useBoardSnapshot(store)
   const progress = useProgress(progressStore)
   const [comments, setComments] = useState(initialComments)
+  /** The proposal being reviewed: its ops (already placed beside the board), and counts for the outcome. */
+  const [pending, setPending] = useState<{ jobId: string; ops: Op[]; proposedNodes: number; acceptedNodes: number } | null>(null)
   const ctx = useContextMenu<CtxTarget>()
   /** The node title or box name being edited in place. */
   const [editing, setEditing] = useState<{ kind: 'node' | 'box'; id: string } | null>(null)
@@ -296,6 +280,44 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
     [layer, progressStore, showToast],
   )
+
+  // ---- AI proposal (A1.8): shown as ghost cards, added only when accepted ----
+  const staged = useMemo(() => (pending ? previewProposal(snapshot, pending.ops) : null), [pending, snapshot])
+  const onResolvedRef = useRef(onProposalResolved)
+  onResolvedRef.current = onProposalResolved
+  useEffect(() => {
+    if (!proposal) return
+    const board = store.getSnapshot()
+    const ops = translateProposal(board, proposal.batch.ops)
+    const s = previewProposal(board, ops)
+    if (s.error) {
+      showToastRef.current(`The AI's proposal doesn't fit this board: ${s.error}`)
+      onResolvedRef.current?.(proposal.jobId, { decision: 'rejected', proposedNodes: s.proposedNodes, acceptedNodes: 0 })
+      return
+    }
+    setPending({ jobId: proposal.jobId, ops, proposedNodes: s.proposedNodes, acceptedNodes: 0 })
+    const b = ghostBounds(s.ghosts)
+    if (b) fitBounds(b, { pad: 160, maxScale: 0.9 })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [proposal?.jobId])
+  const resolveProposal = (p: NonNullable<typeof pending>, accepted: number, everything: boolean) => {
+    const decision = accepted === 0 ? 'rejected' : everything && accepted >= p.proposedNodes ? 'accepted_all' : 'accepted_partial'
+    onResolvedRef.current?.(p.jobId, { decision, proposedNodes: p.proposedNodes, acceptedNodes: accepted })
+    setPending(null)
+  }
+  const countNodes = (ops: readonly Op[]) => ops.filter((o) => o.op === 'add_node').length
+  const acceptProposal = (boxId?: string) => {
+    if (!pending) return
+    const board = store.getSnapshot()
+    const subset = boxId ? opsForBoxes(pending.ops, new Set([boxId]), board) : pending.ops
+    const r = store.commit(subset, { type: 'ai', id: pending.jobId })
+    if (!r.ok) return showToast(`Couldn't add it: ${r.errors[0]?.message}`)
+    const accepted = pending.acceptedNodes + countNodes(subset)
+    const rest = boxId ? pending.ops.filter((o) => !subset.includes(o)) : []
+    showToast(`Added ${countNodes(subset)} nodes. Press Ctrl+Z to undo.`)
+    if (rest.some((o) => o.op === 'add_node' || o.op === 'add_cluster')) setPending({ ...pending, ops: rest, acceptedNodes: accepted })
+    else resolveProposal(pending, accepted, !boxId)
+  }
 
   // ---- editing actions (one OpBatch each, so one undo step) ----
   /** Commit ops; on success select/edit the thing that was created. */
@@ -747,6 +769,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             className={`world ${detailed ? 'is-detailed' : 'is-overview'}`}
             style={{ width: WORLD.w, height: WORLD.h }}
           >
+            {staged && !staged.error && <ProposalLayer ghosts={staged.ghosts} board={snapshot} detailed={detailed} onAcceptBox={canSplitByBox(staged.ghosts) ? (id) => acceptProposal(id) : undefined} />}
             {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
             {boxDraft && <div className="cluster-draft" style={{ left: boxDraft.x, top: boxDraft.y, width: boxDraft.w, height: boxDraft.h }} />}
             {graph.clusters.map((c) => {
@@ -988,6 +1011,20 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           </div>
         )}
 
+        {pending && staged && (
+          <div className="proposal-bar panel" role="region" aria-label="AI proposal">
+            {staged.error ? (
+              <span className="error">This proposal no longer fits the board: {staged.error}</span>
+            ) : (
+              <>
+                <strong>AI proposal</strong>
+                <span className="muted">{staged.ghosts.nodes.length} {staged.ghosts.nodes.length === 1 ? 'node' : 'nodes'}, {staged.ghosts.clusters.length} {staged.ghosts.clusters.length === 1 ? 'box' : 'boxes'}. Not on your board yet.</span>
+                <button type="button" className="btn btn-primary" onClick={() => acceptProposal()}>Add all</button>
+              </>
+            )}
+            <button type="button" className="btn" onClick={() => resolveProposal(pending, pending.acceptedNodes, false)}>Discard</button>
+          </div>
+        )}
         <Toolbar tool={tool} onTool={setTool} canEdit={canEdit} onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai'))} />
 
         <footer className="hud-bottom">
@@ -1098,13 +1135,16 @@ interface BoardViewProps {
   api: BoardApi
   /** Fly to this node and select it once the board has loaded. Unknown ids are ignored. */
   focusNodeId?: string
+  /** An AI proposal to review on the canvas (ghost cards). Nothing is added until the user accepts. */
+  proposal?: { jobId: string; batch: OpBatch }
+  onProposalResolved?: (jobId: string, outcome: AiJobOutcome) => void
 }
 
 /**
  * The canvas for one board (seam with the app shell: rendered at /board/:id).
  * Loads the board, keeps it in a BoardStore, and saves every edit as an op batch.
  */
-export function BoardView({ boardId, api, focusNodeId }: BoardViewProps) {
+export function BoardView({ boardId, api, focusNodeId, proposal, onProposalResolved }: BoardViewProps) {
   const [state, setState] = useState<
     { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; store: BoardStore; progress: ProgressStore; canEdit: boolean }
   >({ status: 'loading' })
@@ -1152,6 +1192,8 @@ export function BoardView({ boardId, api, focusNodeId }: BoardViewProps) {
       team={boardId === DEMO_BOARD_ID ? demoTeamProgress : {}}
       initialComments={boardId === DEMO_BOARD_ID ? demoComments : {}}
       focusNodeId={focusNodeId}
+      proposal={proposal}
+      onProposalResolved={onProposalResolved}
     />
   )
 }
