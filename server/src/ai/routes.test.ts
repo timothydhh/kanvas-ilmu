@@ -299,7 +299,7 @@ describe('POST /ai/jobs: errors during the stream', () => {
   it('refuses output that does not match the schema, after one retry', async () => {
     const { app, model, ports } = failing(() => ({ nodes: 'not a list' }))
     const evs = await events(await post(app, topicJob))
-    expect(last(evs)).toMatchObject({ type: 'error', code: 'invalid_output', retryable: false })
+    expect(last(evs)).toMatchObject({ type: 'error', code: 'invalid_output', retryable: true })
     expect(streamedOps(evs)).toEqual([])
     expect(model.calls).toHaveLength(2)
     expect(ports.job(jobIdOf(evs))?.status).toBe('error')
@@ -358,7 +358,7 @@ describe('retrying output that cannot be used', () => {
     const model = new ScriptedModel([offSchema, offSchema, good])
     const { app, ports } = setup(model)
     const evs = await events(await post(app, topicJob))
-    expect(last(evs)).toMatchObject({ type: 'error', code: 'invalid_output', message: expect.stringContaining('even after one retry') })
+    expect(last(evs)).toMatchObject({ type: 'error', code: 'invalid_output', retryable: true, message: expect.stringContaining('even after one retry') })
     expect(streamedOps(evs)).toEqual([])
     expect(model.calls).toHaveLength(2)
     expect(ports.job(jobIdOf(evs))).toMatchObject({ status: 'error', result: { errorCode: 'invalid_output', tokensIn: 200, tokensOut: 20, costUsd: 0.02 } })

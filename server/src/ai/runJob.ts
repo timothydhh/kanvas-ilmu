@@ -3,7 +3,8 @@ import type { AiErrorCode, AiJobRequest, AiStage, AiStreamEvent } from '../../..
 import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../../../src/shared/ops'
 import type { GraphNode, Id } from '../../../src/shared/types'
 import { HttpError } from '../errors'
-import { ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type PlaceableDraft } from './draft'
+import { dropKnownTitles } from './context'
+import { ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft, type PlaceableDraft } from './draft'
 import { ModelError, type ModelAdapter, type ModelUsage, type StructuredRequest } from './model'
 import type { AiBoard, AiCaller, AiFile, AiJobFinish, AiPorts } from './ports'
 import { EXPAND_SYSTEM, expandMessages, OUTLINE_SYSTEM, outlineMessages, retryNote } from './prompts'
@@ -109,12 +110,15 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     const warnings: string[] = []
     if (request.kind === 'expand_node') {
       const node = board.snapshot.nodes.find((n) => n.id === request.nodeId) as GraphNode
-      const call = { task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(node, request.mode), schema: ExpandDraftSchema, signal }
-      const res = await generateWithRetry(model, call, (output) => ({ ok: true, value: output }), charge)
+      const call = { task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(board.snapshot, node, request.mode), schema: ExpandDraftSchema, signal }
+      // A draft whose every node repeats a title already here is retried like an unusable outline.
+      const usable = (output: ExpandDraft): Usable<ExpandDraft> =>
+        dropKnownTitles(output.nodes, board.snapshot, node.id).kept.length ? { ok: true, value: output } : { ok: false, problems: ['Every new node repeated a title the message already lists.'] }
+      const res = await generateWithRetry(model, call, usable, charge)
       if (res.retried) warnings.push(RETRIED)
       yield progress('outline')
       yield progress('connect')
-      ops = placeExpandDraft(res.value, node, request.mode, newId)
+      ops = placeExpandDraft(res.value, node, request.mode, newId, { snapshot: board.snapshot, warnings })
     } else {
       let draft: PlaceableDraft
       let existing: Map<string, Id> | undefined
@@ -219,7 +223,8 @@ async function generateWithRetry<O, T>(
       problems = [err.message]
     }
   }
-  throw new StreamError('invalid_output', `The model's answer could not be used, even after one retry: ${problems[0]}`)
+  // Retryable: another try from the student can still get a usable answer, at their choice.
+  throw new StreamError('invalid_output', `The model's answer could not be used, even after one retry: ${problems[0]}`, true)
 }
 
 function addUsage(a: ModelUsage, b: ModelUsage): ModelUsage {
