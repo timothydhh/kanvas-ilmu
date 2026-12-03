@@ -13,7 +13,10 @@ import {
   type AiPorts,
   type AiTask,
   type BoardsPort,
+  type ChunksPort,
   type ConversationsPort,
+  type FileChunk,
+  type FileChunks,
   type FilesPort,
   type JobsPort,
   type KeysPort,
@@ -74,6 +77,7 @@ export class MemoryAiPorts implements AiPorts {
   private readonly conversationRows = new Map<Id, MemoryConversation>()
   private readonly messageIds = new Set<Id>()
   private readonly outlineRows = new Map<string, Record<string, unknown>>()
+  private readonly chunkRows = new Map<Id, FileChunks>()
 
   constructor(
     private readonly now: () => string = () => new Date().toISOString(),
@@ -266,6 +270,26 @@ export class MemoryAiPorts implements AiPorts {
     },
   }
 
+  readonly chunks: ChunksPort = {
+    replace: async (caller, fileId, extractorVersion, chunks) => {
+      this.readableFile(caller.id, fileId)
+      checkChunks(extractorVersion, chunks)
+      const sorted = structuredClone(chunks).sort((a, b) => a.index - b.index)
+      this.chunkRows.set(fileId, { extractorVersion, chunks: sorted })
+    },
+    list: async (caller, fileId) => {
+      this.readableFile(caller.id, fileId)
+      const stored = this.chunkRows.get(fileId)
+      return stored ? structuredClone(stored) : null
+    },
+  }
+
+  private readableFile(userId: Id, fileId: Id): MemoryFile {
+    const f = this.fileRows.get(fileId)
+    if (!f || !f.readers.has(userId)) throw new HttpError('not_found', `file ${fileId} not found`)
+    return f
+  }
+
   private ownConversation(userId: Id, conversationId: Id): MemoryConversation {
     const c = this.conversationRows.get(conversationId)
     if (!c || c.userId !== userId) throw new HttpError('not_found', `conversation ${conversationId} not found`)
@@ -285,6 +309,26 @@ function outlineKey(key: OutlineKey): string {
 /** Characters as Postgres `length()` counts them: code points, not UTF-16 units. */
 function charLength(s: string): number {
   return [...s].length
+}
+
+// A NUL, or a surrogate without its pair: Postgres text can't hold either.
+const UNSTORABLE = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/
+
+/** Everything `file_extractions` and `file_chunks` would reject, checked before anything is stored. */
+function checkChunks(extractorVersion: string, chunks: FileChunk[]): void {
+  const n = charLength(extractorVersion)
+  if (n < 1 || n > AI_TABLE_LIMITS.extractorVersion) {
+    throw new HttpError('invalid_input', `extractorVersion must be 1 to ${AI_TABLE_LIMITS.extractorVersion} characters`)
+  }
+  const seen = new Set<number>()
+  for (const c of chunks) {
+    if (!Number.isInteger(c.index) || c.index < 0) throw new HttpError('invalid_input', `chunk index ${c.index} is not a whole number from 0`)
+    if (seen.has(c.index)) throw new HttpError('invalid_input', `chunk index ${c.index} appears twice`)
+    seen.add(c.index)
+    if (c.page !== null && (!Number.isInteger(c.page) || c.page < 1)) throw new HttpError('invalid_input', `chunk page ${c.page} is not a whole number from 1`)
+    checkLength(`chunk ${c.index} text`, c.text, AI_TABLE_LIMITS.chunkText)
+    if (UNSTORABLE.test(c.text)) throw new HttpError('invalid_input', `chunk ${c.index} text has a NUL or an unpaired surrogate`)
+  }
 }
 
 function checkLength(field: string, value: string, max: number): void {

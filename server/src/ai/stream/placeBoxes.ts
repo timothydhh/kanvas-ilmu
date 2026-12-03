@@ -1,7 +1,7 @@
 import { layoutBoard } from '../../../../src/shared/layout'
 import { LIMITS, type Op } from '../../../../src/shared/ops'
 import type { BoardSnapshot, Id } from '../../../../src/shared/types'
-import { clip, rightOf, THEMES, UPWARD } from '../draft'
+import { clip, rightOf, THEMES } from '../draft'
 import { DraftRepair, parentLinks } from '../validate'
 import type { Box } from './boxes'
 
@@ -62,7 +62,7 @@ export async function* placeBoxes(boxes: AsyncIterable<Box>, o: PlaceBoxesOption
       const layout = await layoutBoard({
         clusters: [{ id: clusterId }],
         nodes: fresh.map((f) => ({ id: f.id, clusterId })),
-        edges: edges.filter((e) => inBox.has(e.from) && inBox.has(e.to)).map((e) => (UPWARD.has(e.label) ? { from: e.to, to: e.from } : e)),
+        edges: edges.filter((e) => inBox.has(e.from) && inBox.has(e.to)),
       })
       const r = layout.clusters.get(clusterId)!
       const at = rows.place(r.w, r.h)
