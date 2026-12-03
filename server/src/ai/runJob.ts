@@ -3,12 +3,13 @@ import type { AiErrorCode, AiJobRequest, AiStage, AiStreamEvent } from '../../..
 import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../../../src/shared/ops'
 import type { GraphNode, Id } from '../../../src/shared/types'
 import { HttpError } from '../errors'
-import { cleanDraft, ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type PlaceableDraft } from './draft'
+import { cleanDraft, ExpandDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type PlaceableDraft } from './draft'
 import { ModelError, type ModelAdapter, type ModelUsage } from './model'
 import type { AiBoard, AiCaller, AiFile, AiJobFinish, AiPorts } from './ports'
-import { EXPAND_SYSTEM, expandMessages, outlineMessages, outlineSystem, type OutlineMaterial } from './prompts'
+import { EXPAND_SYSTEM, expandMessages, type OutlineMaterial } from './prompts'
 import { ExtractError, fileMaterial } from './extract/material'
 import { groundDraft, type Grounding } from './ground'
+import { fileHashOf, outlineDraft } from './outline'
 
 export interface JobDeps {
   ports: AiPorts
@@ -85,10 +86,12 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     })
   }
 
+  // Hashed once: it keys the outline cache and goes on the job record.
+  const fileHash = job.file ? fileHashOf(job.file.bytes) : undefined
   const { id: jobId } = await ports.jobs.start(caller, {
     kind: request.kind,
     boardId: board.id,
-    inputRef: inputRefOf(request),
+    inputRef: inputRefOf(request, fileHash),
     ...(usesModel ? { model: model.model, ...(model.provider ? { provider: model.provider } : {}) } : {}),
   })
   const batchId = newId('batch')
@@ -121,11 +124,12 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
         warnings.push(...imported.warnings)
       } else {
         const { material, shown } = ingested!
-        const res = await model.generate({ task: 'outline', system: outlineSystem(material), messages: outlineMessages(material), schema: MapDraftSchema, signal })
-        usage = res.usage
+        const outline = await outlineDraft(material, { model, cache: ports.outlineCache, fileHash, signal, logError: deps.logError })
+        // A cache hit reports zero tokens and zero cost, so the job record shows the regeneration was free.
+        usage = outline.usage
         // Before cleaning, which may rebuild nodes; placement looks the pages up by draft key.
-        if (job.file) grounding = groundDraft(res.output, job.file.id, shown)
-        const cleaned = cleanDraft(res.output)
+        if (job.file) grounding = groundDraft(outline.draft, job.file.id, shown)
+        const cleaned = cleanDraft(outline.draft)
         warnings.push(...cleaned.warnings)
         draft = cleaned.draft
       }
@@ -195,10 +199,10 @@ async function ingest({ request, file }: PreparedJob, warnings: string[], signal
   }
 }
 
-function inputRefOf(request: AiJobRequest): Record<string, unknown> {
+function inputRefOf(request: AiJobRequest, fileHash: string | undefined): Record<string, unknown> {
   if (request.kind === 'generate_map') {
     const i = request.input
-    return i.kind === 'file' ? { input: 'file', fileId: i.fileId } : { input: i.kind }
+    return i.kind === 'file' ? { input: 'file', fileId: i.fileId, ...(fileHash ? { fileHash } : {}) } : { input: i.kind }
   }
   if (request.kind === 'expand_node') return { nodeId: request.nodeId, mode: request.mode }
   return { input: 'markdown' }
