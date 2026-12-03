@@ -14,7 +14,7 @@ Make the canvas the fastest way to build and use a map. Track A owns everything 
 | | Item |
 | --- | --- |
 | **Owns (author)** | C-1 `src/shared/types.ts`, `src/shared/ops.ts` (types, `applyOps`, `invertOps`, `validateBatch`), the mock implementation of C-2, all of `src/` except `src/shared/api.ts`, `src/shared/ai.ts` and server code |
-| **Consumes** | C-2 API interface and C-3 AI stream format, both authored by Track B |
+| **Consumes** | C-2 API interface (authored by Track B) and C-3 AI stream format (authored by Track C) |
 | **Must not** | Call providers or Supabase directly from components. Everything goes through the C-2 client |
 
 ## 3. Requirements by phase
@@ -86,7 +86,7 @@ Exports (PNG/SVG/PDF/Markdown), public read-only viewer + embed, tablet touch (p
 
 ## 5. Out of scope for Track A
 
-Auth logic, database, sync server, provider calls, prompt design, file parsing, key encryption, MCP. Raise an issue for Track B instead of working around a missing endpoint; extend the mock in the meantime.
+Auth logic, database, sync server, provider calls, prompt design, file parsing, key encryption, MCP. Raise a `handoff` issue instead of working around a missing endpoint (Track B for data, sync and files; Track C for anything a model does); extend the mock in the meantime.
 
 ## 6. Open items for Track A
 

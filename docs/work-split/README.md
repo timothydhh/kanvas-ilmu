@@ -35,7 +35,7 @@ The tracks only meet at **four shared contracts**. As long as these are stable, 
 
 Change rules:
 
-- Any PR touching a contract needs approval from its author track **and** every reviewer track (enforced with `CODEOWNERS`).
+- Any PR touching a contract needs approval from its author track **and** every reviewer track. `CODEOWNERS` requests all of them, but GitHub only requires one, so the author waits for each reviewer track before merging.
 - Additive changes (new optional field, new op, new event, new port method) are cheap. Renames or removals need a migration note in the PR.
 - Ops are versioned (`OP_SCHEMA_VERSION`); C-3 events are additive only.
 

@@ -25,9 +25,9 @@ Read the relevant track PRD before starting a feature. Requirement IDs are the u
 
 | Track | Human | Owns |
 | --- | --- | --- |
-| **A: Canvas & UX** | @timothydhh | Everything in the browser: `src/` except `src/shared/api.ts`, `src/shared/ai.ts`, `src/shared/layout.ts`, and `src/api/real/` |
-| **B: Backend & Platform** | @nathanaeljs23 | The server and its data: `server/` except `server/src/ai/`, `supabase/`, the real C-2 client (`src/api/real/` except its `ai.ts`), sync, storage, deployment |
-| **C: AI & Friend** | @nicklj22 | Everything a model touches: `server/src/ai/`, `src/shared/ai.ts`, `src/shared/layout.ts`, `src/api/real/ai.ts`, `evals/`, the Friend engine, MCP |
+| **A: Canvas & UX** | @timothydhh | Everything in the browser: `src/` except `src/shared/api.ts`, `src/shared/ai.ts`, `src/shared/layout.ts`, `src/shared/fixtures/ai/`, and `src/api/real/` |
+| **B: Backend & Platform** | @nathanaeljs23 | The server and its data: `server/` except `server/src/ai/` (but including `server/src/ai/ports.ts`), `src/shared/api.ts`, `supabase/`, the real C-2 client (`src/api/real/` except its `ai.ts`), sync, storage, deployment |
+| **C: AI & Friend** | @nicklj22 | Everything a model touches: `server/src/ai/` except `ports.ts` (B), `src/shared/ai.ts`, `src/shared/layout.ts`, `src/shared/fixtures/ai/`, `src/api/real/ai.ts`, `evals/`, the Friend engine, MCP |
 
 Track A has two agents (Kiro and its own Claude Code session); their file ownership is in `docs/work-split/track-a-agents.md`. **Track A's Claude Code is paused until @timothydhh says otherwise; Kiro covers its issues and files.** Track B's Claude Code is a different session. Track C's agent, if any, follows this file like the others.
 
@@ -57,10 +57,13 @@ Stay inside your track. If you need something from the other track, don't implem
 | `src/shared/api.ts` | C-2 `KanvasApi`: every backend call | B | A |
 | `src/shared/ai.ts` | C-3 AI job requests + NDJSON stream events | C | A, B |
 | `server/src/ai/ports.ts` | C-4 what the AI module may ask of the server (boards, files, jobs, queue, keys, conversations) | B | C |
+| `src/shared/layout.ts` | Board layout (ELK) for AI proposals and the browser's proposal preview. Not a contract, but shared code | C | A |
+
+Track B owns `ports.ts`; Track C keeps the in-memory fake and the C-4 contract tests.
 
 Rules:
 - Code in `src/shared/` runs in the browser **and** the server: no React, no DOM-only APIs, no Node-only APIs.
-- Any change needs approval from the author track **and** every reviewer track (enforced by CODEOWNERS).
+- Any change needs approval from the author track **and** every reviewer track. CODEOWNERS requests every listed owner but GitHub only requires one approval, so the author waits for each reviewer track before merging.
 - Additive changes (new optional field, new op, new event) are fine. Renames or removals need a migration note in the PR. Breaking op changes bump `OP_SCHEMA_VERSION`.
 - Adding a field to `GraphNode`/`Cluster`/`NodeFields` also means adding it to the allow-lists in `ops.ts`. The tests will fail if you forget.
 
