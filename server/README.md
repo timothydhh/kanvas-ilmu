@@ -18,8 +18,14 @@ npm run dev            # http://localhost:8787/health
 | --- | --- |
 | `npm run dev` | Start with reload on change |
 | `npm start` | Start once |
+| `npm run build` | Bundle server + `src/shared` into `dist/index.js` (esbuild) for production |
+| `npm run start:prod` | Run the bundle (what the Docker image runs) |
 | `npm run lint` | Type-check |
 | `npm test` | Unit tests |
+
+## Deploy
+
+Staging runs on Fly.io; every push to `main` deploys it. Image: `server/Dockerfile` (built from the repo root). Setup, secrets and commands: [`docs/deploy.md`](../docs/deploy.md).
 
 ## Layout
 
@@ -33,11 +39,8 @@ npm run dev            # http://localhost:8787/health
 | `src/boards/` | `submitOps` (validation, idempotency, conflicts), `BoardRepo` (in-memory and Postgres), routes `GET /boards/:id` and `POST /boards/:id/ops` |
 | `src/projects/` | Workspaces, folders, projects (B0.6): `service.ts` (SQL + role checks), `routes.ts` (Zod-validated HTTP) |
 | `src/sharing/` | Members, email + link invites, roles, leave, accept, claim on sign-in (B0.7) |
-<<<<<<< HEAD
 | `src/files/` | Uploads (B1.3): `ObjectStorage` (Supabase Storage / memory), `POST /projects/:id/files`, `GET /files/:id` with 1-hour signed URLs |
-=======
 | `src/queue/` | Background jobs on Postgres (B1.4): `enqueue`, `handle(kind, fn)`, retries with backoff, crash recovery, dedupe keys |
->>>>>>> origin/main
 | `src/db/` | `Sql` interface + `pg` pool (`DATABASE_URL`); `testDb.ts` runs the migrations on PGlite for tests |
 
 ## Conventions

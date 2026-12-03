@@ -27,6 +27,12 @@ describe('app', () => {
     expect(res.headers.get('x-request-id')).toBeTruthy()
   })
 
+  it('GET /health reports the deployed commit from GIT_SHA', async () => {
+    const sha = '0123456789abcdef0123456789abcdef01234567'
+    const res = await createApp(loadConfig({ NODE_ENV: 'test', GIT_SHA: sha })).request('/health')
+    expect(await res.json()).toMatchObject({ status: 'ok', version: sha })
+  })
+
   it('unknown routes return an ApiError body', async () => {
     const res = await createApp(config).request('/nope')
     expect(res.status).toBe(404)
