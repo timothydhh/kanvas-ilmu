@@ -1,8 +1,10 @@
 import { z } from 'zod'
 import type { ExpandMode } from '../../../src/shared/ai'
-import { layoutBoard } from '../../../src/shared/layout'
+import { layoutBoard, type Rect } from '../../../src/shared/layout'
 import { LIMITS, type Op } from '../../../src/shared/ops'
 import type { BoardSnapshot, ClusterTheme, EdgeLabel, GraphNode, Id } from '../../../src/shared/types'
+import { dropKnownTitles } from './context'
+import { ModelError } from './model'
 
 /** Most nodes one proposal may add. */
 export const MAX_DRAFT_NODES = 40
@@ -17,7 +19,19 @@ export const DRAFT_EDGE_LABELS = ['prerequisite of', 'used in', 'example of', 'p
 /** What the model returns for a map. Keys are the model's own; final ids are assigned here, never by the model. */
 export const MapDraftSchema = z.strictObject({
   groups: z.array(z.strictObject({ key, name: title })).max(20),
-  nodes: z.array(z.strictObject({ key, title, takeaway: takeaway.optional(), group: key.optional() })).min(1).max(MAX_DRAFT_NODES),
+  nodes: z
+    .array(
+      z.strictObject({
+        key,
+        title,
+        takeaway: takeaway.optional(),
+        group: key.optional(),
+        // Lets the outline nest (PRD §8.3 step 2) without a second shape: each parent becomes a `part of` link.
+        parent: key.describe('Key of the node this one is a part of, usually in the same group.').optional(),
+      }),
+    )
+    .min(1)
+    .max(MAX_DRAFT_NODES),
   edges: z.array(z.strictObject({ from: key, to: key, label: z.enum(DRAFT_EDGE_LABELS) })).max(MAX_DRAFT_NODES * 3),
 })
 export type MapDraft = z.infer<typeof MapDraftSchema>
@@ -27,44 +41,6 @@ export const ExpandDraftSchema = z.strictObject({
   nodes: z.array(z.strictObject({ key, title, takeaway: takeaway.optional() })).min(1).max(5),
 })
 export type ExpandDraft = z.infer<typeof ExpandDraftSchema>
-
-const normalize = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
-
-/** Drops duplicate nodes (same title) and edges that point nowhere, loop, or repeat. Returns warnings for the stream. */
-export function cleanDraft(draft: MapDraft): { draft: MapDraft; warnings: string[] } {
-  const keep = new Map<string, string>()
-  const byTitle = new Map<string, string>()
-  const nodes: MapDraft['nodes'] = []
-  for (const n of draft.nodes) {
-    if (keep.has(n.key)) continue
-    const first = byTitle.get(normalize(n.title))
-    if (first) {
-      keep.set(n.key, first)
-      continue
-    }
-    byTitle.set(normalize(n.title), n.key)
-    keep.set(n.key, n.key)
-    nodes.push(n)
-  }
-
-  const seen = new Set<string>()
-  const edges: MapDraft['edges'] = []
-  for (const e of draft.edges) {
-    const from = keep.get(e.from)
-    const to = keep.get(e.to)
-    const id = `${from}|${to}|${e.label}`
-    if (!from || !to || from === to || seen.has(id)) continue
-    seen.add(id)
-    edges.push({ ...e, from, to })
-  }
-
-  const warnings: string[] = []
-  const droppedNodes = draft.nodes.length - nodes.length
-  const droppedEdges = draft.edges.length - edges.length
-  if (droppedNodes) warnings.push(`Removed ${droppedNodes} duplicate ${droppedNodes === 1 ? 'node' : 'nodes'}.`)
-  if (droppedEdges) warnings.push(`Removed ${droppedEdges} ${droppedEdges === 1 ? 'link' : 'links'} that repeated or pointed at nothing.`)
-  return { draft: { groups: draft.groups, nodes, edges }, warnings }
-}
 
 const THEMES: ClusterTheme[] = ['emerald', 'amber', 'indigo', 'teal']
 // Expanded nodes sit in a row under the node they came from; whole maps go through layoutBoard.
@@ -83,6 +59,8 @@ export interface PlaceMapOptions {
   anchor?: { x: number; y: number }
   /** Put every node in this existing box instead of creating boxes. */
   targetClusterId?: Id
+  /** Draft keys that stand for cards already on the board, so edges can point at them. */
+  existing?: ReadonlyMap<string, Id>
 }
 
 /** Turns a cleaned draft into ops with final ids. Positions come from the C1.4 layout. */
@@ -96,7 +74,7 @@ export async function placeMapDraft(draft: PlaceableDraft, o: PlaceMapOptions): 
   // Ids first, in stream order (each box, then its nodes), so the layout can key on them.
   const boxes: { id: Id; name: string; theme: ClusterTheme }[] = []
   const order: ({ box: (typeof boxes)[number] } | { id: Id; clusterId: Id; node: PlaceableDraft['nodes'][number] })[] = []
-  const ids = new Map<string, Id>()
+  const ids = new Map<string, Id>(o.existing)
   groups.forEach((g, gi) => {
     const nodes = members.get(g.key) ?? []
     if (!nodes.length) return
@@ -124,16 +102,18 @@ export async function placeMapDraft(draft: PlaceableDraft, o: PlaceMapOptions): 
     },
     { origin: target ? { x: target.x, y: target.y + target.h } : (o.anchor ?? { x: rightOf(o.snapshot), y: 0 }) },
   )
+  // checkBatch refuses positions outside the world, which a far anchor or a map near the edge would otherwise reach.
+  const { dx, dy } = intoWorld([...layout.clusters.values(), ...[...layout.nodes.values()].map((p) => ({ ...p, w: 0, h: 0 }))])
 
   const ops: Op[] = order.map((item): Op => {
     if ('box' in item) {
       const r = layout.clusters.get(item.box.id)!
-      return { op: 'add_cluster', ...item.box, x: r.x, y: r.y, w: r.w, h: r.h }
+      return { op: 'add_cluster', ...item.box, x: r.x + dx, y: r.y + dy, w: r.w, h: r.h }
     }
     const { node } = item
     const p = layout.nodes.get(item.id)!
     const data = { ...(node.takeaway ? { takeaway: node.takeaway } : {}), ...(node.content ? { content: node.content } : {}) }
-    return { op: 'add_node', id: item.id, clusterId: item.clusterId, kind: 'concept', title: node.title, x: p.x, y: p.y, ...(Object.keys(data).length ? { data } : {}) }
+    return { op: 'add_node', id: item.id, clusterId: item.clusterId, kind: 'concept', title: node.title, x: p.x + dx, y: p.y + dy, ...(Object.keys(data).length ? { data } : {}) }
   })
   for (const e of edges) ops.push({ op: 'add_edge', ...e })
   return ops
@@ -145,11 +125,24 @@ const EXPAND_EDGE: Record<ExpandMode, { label: EdgeLabel; customLabel?: string }
   analogy: { label: 'custom', customLabel: 'analogy' },
 }
 
-/** New nodes go under the expanded node, each linked to it by the mode's label. */
-export function placeExpandDraft(draft: ExpandDraft, node: GraphNode, mode: ExpandMode, newId: (prefix: string) => Id): Op[] {
+export interface ExpandBoard {
+  snapshot: BoardSnapshot
+  /** Warnings for the stream are added here. */
+  warnings: string[]
+}
+
+/**
+ * New nodes go under the expanded node, each linked to it by the mode's label.
+ * Given the board, suggestions that repeat the node, a node linked to it or a box sibling are dropped with a warning.
+ */
+export function placeExpandDraft(draft: ExpandDraft, node: GraphNode, mode: ExpandMode, newId: (prefix: string) => Id, board?: ExpandBoard): Op[] {
   const ops: Op[] = []
   const edge = EXPAND_EDGE[mode]
-  draft.nodes.forEach((n, i) => {
+  const { kept, dropped } = board ? dropKnownTitles(draft.nodes, board.snapshot, node.id) : { kept: draft.nodes, dropped: 0 }
+  // An empty batch would fail validation with a message that means nothing to the student.
+  if (!kept.length) throw new ModelError('invalid_output', 'Every suggestion repeated a node that is already here. Try again or pick another mode.', true)
+  if (board && dropped) board.warnings.push(`Dropped ${dropped} ${dropped === 1 ? 'suggestion' : 'suggestions'} that repeated a node already here.`)
+  kept.forEach((n, i) => {
     const id = newId('n')
     ops.push({
       op: 'add_node',
@@ -157,8 +150,9 @@ export function placeExpandDraft(draft: ExpandDraft, node: GraphNode, mode: Expa
       clusterId: node.clusterId,
       kind: 'concept',
       title: n.title,
-      x: node.x + i * CELL_W,
-      y: node.y + CELL_H,
+      // A node at the world's edge would otherwise push its new neighbors out of bounds.
+      x: Math.min(node.x + i * CELL_W, LIMITS.world.maxX),
+      y: Math.min(node.y + CELL_H, LIMITS.world.maxY),
       ...(n.takeaway ? { data: { takeaway: n.takeaway } } : {}),
     })
     ops.push({ op: 'add_edge', id: newId('e'), from: id, to: node.id, ...edge })
@@ -261,7 +255,17 @@ const plain = (s: string) =>
     .replace(/\s+/g, ' ')
     .trim()
 
-const clip = (s: string, max: number = LIMITS.maxTitleLength) => (s.length > max ? `${s.slice(0, max - 1)}…` : s)
+export const clip = (s: string, max: number = LIMITS.maxTitleLength) => (s.length > max ? `${s.slice(0, max - 1)}…` : s)
+
+/** How far to move a group of rectangles so that all of it is inside the world bounds. */
+function intoWorld(rects: Rect[]): { dx: number; dy: number } {
+  const { world } = LIMITS
+  const shift = (lo: number, hi: number, min: number, max: number) => (lo < min ? min - lo : hi > max ? max - hi : 0)
+  return {
+    dx: shift(Math.min(...rects.map((r) => r.x)), Math.max(...rects.map((r) => r.x + r.w)), world.minX, world.maxX),
+    dy: shift(Math.min(...rects.map((r) => r.y)), Math.max(...rects.map((r) => r.y + r.h)), world.minY, world.maxY),
+  }
+}
 
 function rightOf(snapshot: BoardSnapshot): number {
   if (!snapshot.clusters.length && !snapshot.nodes.length) return 0

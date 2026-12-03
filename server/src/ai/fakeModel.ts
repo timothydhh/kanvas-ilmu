@@ -30,11 +30,12 @@ export class FakeModelAdapter implements ModelAdapter {
     signal?.throwIfAborted()
 
     const raw = (this.options.script ?? defaultScript)({ task, system, messages })
-    const parsed = schema.safeParse(raw)
-    if (!parsed.success) throw new ModelError('invalid_output', `fake output for ${task} does not match the schema`)
     const chars = system.length + messages.reduce((sum, m) => sum + m.content.length, 0)
     // Roughly 4 characters per token, so cost and eval numbers move when inputs grow.
-    return { output: parsed.data, usage: { model: this.model, tokensIn: Math.ceil(chars / 4), tokensOut: Math.ceil(JSON.stringify(raw).length / 4), costUsd: 0 } }
+    const usage = { model: this.model, tokensIn: Math.ceil(chars / 4), tokensOut: Math.ceil((JSON.stringify(raw) ?? '').length / 4), costUsd: 0 }
+    const parsed = schema.safeParse(raw)
+    if (!parsed.success) throw new ModelError('invalid_output', `fake output for ${task} does not match the schema`, false, usage)
+    return { output: parsed.data, usage }
   }
 }
 
@@ -45,11 +46,12 @@ export class FakeModelAdapter implements ModelAdapter {
  * 'friend' follows Study Friend flow A: one question for a new goal, then a starter map (see `fakeFriendTurn`).
  */
 export const defaultScript: FakeScript = ({ task, messages }) => {
-  const last = messages[messages.length - 1]?.content ?? ''
-  const field = (name: string) => new RegExp(`^${name}:\\s*(.+)$`, 'm').exec(last)?.[1].trim()
+  // The material is in the first turn; later turns are follow-ups such as a retry.
+  const first = messages[0]?.content ?? ''
+  const field = (name: string) => new RegExp(`^${name}:\\s*(.+)$`, 'm').exec(first)?.[1].trim()
 
   if (task === 'outline') {
-    const subject = (field('Topic') ?? last.replace(/^Material:\s*/, '').split('\n').find((l) => l.trim()) ?? 'Your material').slice(0, 60)
+    const subject = (field('Topic') ?? first.replace(/^Material:\s*/, '').split('\n').find((l) => l.trim()) ?? 'Your material').slice(0, 60)
     const titles = ['Overview', 'Key ideas', 'Worked example', 'Common pitfalls', 'Practice questions']
     return {
       groups: [{ key: 'g1', name: subject }],
@@ -70,7 +72,12 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
     return { nodes: [{ key: 'x1', title: mode === 'example' ? `Example of ${node}` : `${node} is like…` }] }
   }
 
-  if (task === 'friend') return fakeFriendTurn(last, String(JSON.parse(field(PROMPT_FIELDS.message) ?? '""')), field(PROMPT_FIELDS.questionsLeft))
+  if (task === 'friend') {
+    // A Friend turn is built fresh each time, so the current prompt is the last message.
+    const last = messages[messages.length - 1]?.content ?? ''
+    const lastField = (name: string) => new RegExp(`^${name}:\\s*(.+)$`, 'm').exec(last)?.[1].trim()
+    return fakeFriendTurn(last, String(JSON.parse(lastField(PROMPT_FIELDS.message) ?? '""')), lastField(PROMPT_FIELDS.questionsLeft))
+  }
 
   throw new ModelError('invalid_output', `the fake has no script for task ${task}`)
 }
