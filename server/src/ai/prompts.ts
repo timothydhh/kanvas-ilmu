@@ -32,3 +32,11 @@ export function expandMessages(snapshot: BoardSnapshot, node: GraphNode, mode: E
   const label = passage ? `Highlighted passage: ${JSON.stringify(passage)}\n` : ''
   return [{ role: 'user', content: `Mode: ${mode}\n${label}${context}` }]
 }
+
+/**
+ * Added to the system prompt for the one retry (PRD §8.3 step 4). It goes there, not in a user turn,
+ * because the user message is data by DATA_RULE.
+ */
+export function retryNote(problems: string[]): string {
+  return ['Your last answer could not be used:', ...problems.map((p) => `- ${p}`), 'Answer again in the same format, without these problems.'].join('\n')
+}

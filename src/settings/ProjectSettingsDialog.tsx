@@ -24,9 +24,11 @@ export function ProjectSettingsDialog({ api, project, onClose, onSaved }: {
     e.preventDefault()
     if (!editable || !name.trim()) return
     const patch: UpdateProjectInput = { name: name.trim() }
-    // C-2 can't clear a date, so an emptied field leaves the stored one alone.
+    // An emptied field clears the stored date (C-2 takes null); an unchanged empty one sends nothing.
+    const key = study ? 'examDate' : 'deadline'
     const day = toCalendarDate(date)
-    if (day) patch[study ? 'examDate' : 'deadline'] = day
+    if (day) patch[key] = day
+    else if (project[key]) patch[key] = null
     setBusy(true)
     setError(null)
     try {

@@ -18,6 +18,9 @@ import { createHistory } from './store/history'
 import { ContextMenu, useContextMenu, type MenuItem } from './ui/ContextMenu'
 import { can } from './settings/permissions'
 import { InlineEdit } from './canvas/InlineEdit'
+import { QuickLook } from './canvas/QuickLook'
+import { ExpandCard } from './ui/ExpandCard'
+import type { Rect } from './ui/expandMath'
 import {
   addConnectedNode, BOX_THEMES, deleteBox, deleteNode, duplicateNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
   type Built,
@@ -146,12 +149,19 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const toastTimer = useRef<number>()
 
   // Latest state for event listeners registered once.
-  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos })
-  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos }
+  /** Quick Look: the node shown full size, and the rect it grows from. */
+  const [look, setLook] = useState<{ id: string; from: Rect | null } | null>(null)
+
+  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look })
+  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look }
 
   const camera = useCanvasCamera({
     initial: { x: 40, y: 60, scale: 0.5 },
-    enabled: () => !live.current.sub && !live.current.wheel,
+    enabled: () => !live.current.sub && !live.current.wheel && !live.current.look,
+    onSpaceTap: () => {
+      const id = live.current.selectedNodeId
+      if (id) openLookRef.current(id)
+    },
     onItemDrag: (id, dx, dy) =>
       setDragPos((prev) => {
         const cur = prev.get(id) ?? live.current.graph.nodes.find((n) => n.id === id)
@@ -226,7 +236,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       const isRedo = (key === 'z' && e.shiftKey) || (key === 'y' && e.ctrlKey && !e.metaKey)
       if (!isUndo && !isRedo) return
       // Let text fields keep their own undo; ignore while a drag, the wheel, or the sub-canvas is active.
-      if (isTyping() || live.current.sub || live.current.wheel || live.current.dragPos.size) return
+      if (isTyping() || live.current.sub || live.current.wheel || live.current.look || live.current.dragPos.size) return
       e.preventDefault()
       const h = historyRef.current
       if (h && (isUndo ? h.undo() : h.redo())) showToastRef.current(isUndo ? 'Undone' : 'Redone')
@@ -294,7 +304,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         const mark = (['learning', 'mastered', 'review'] as const)
           .filter((s) => s !== n.status)
           .map((s): MenuItem => ({ id: `mark-${s}`, label: `Mark as ${STATUS_LABEL[s].toLowerCase()}`, onSelect: () => setNodeStatus(n.id, s) }))
-        const items: MenuItem[] = [{ id: 'open', label: 'Open brief', onSelect: () => openBrief(n.id) }]
+        const items: MenuItem[] = [
+          { id: 'look', label: 'Quick Look', shortcut: 'Space', onSelect: () => openLook(n.id) },
+          { id: 'open', label: 'Open brief', onSelect: () => openBrief(n.id) },
+        ]
         if (canEdit) {
           items.push(
             { id: 'rename', label: 'Edit title', onSelect: () => setEditing({ kind: 'node', id: n.id }) },
@@ -508,7 +521,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   // Shift opens the wheel, Esc closes panels.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (isTyping() || live.current.sub || live.current.wheel) return
+      if (isTyping() || live.current.sub || live.current.wheel || live.current.look) return
       if (e.key === 'Shift' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
         openWheelAt(camera.mouseRef.current.x, camera.mouseRef.current.y, 'hold')
       } else if (e.key === 'Escape') {
@@ -557,6 +570,29 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       }),
     }
   }, [graph, effectiveStatus])
+
+  /** Reading order for Quick Look's arrows: box by box, then top to bottom, left to right. */
+  const lookOrder = useMemo(() => {
+    const boxIndex = new Map(graph.clusters.map((c, i) => [c.id, i]))
+    return [...graph.nodes]
+      .sort((a, b) => (boxIndex.get(a.clusterId) ?? 99) - (boxIndex.get(b.clusterId) ?? 99) || a.y - b.y || a.x - b.x)
+      .map((n) => n.id)
+  }, [graph.clusters, graph.nodes])
+  const connectionsOf = (id: string): Connection[] =>
+    graph.edges.flatMap((e): Connection[] => {
+      if (e.to === id && nodeById.get(e.from)) return [{ node: nodeById.get(e.from)!, label: e.label, direction: 'in' }]
+      if (e.from === id && nodeById.get(e.to)) return [{ node: nodeById.get(e.to)!, label: e.label, direction: 'out' }]
+      return []
+    })
+  /** The node as the current layer sees it (personal or team status). */
+  const effectiveNode = (n: ViewNode): ViewNode => ({ ...n, status: effectiveStatus(n) })
+  const openLook = useCallback((id: string) => {
+    const el = document.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(id)}"]`)
+    setSelectedNodeId(id)
+    setLook({ id, from: el ? el.getBoundingClientRect() : null })
+  }, [])
+  const openLookRef = useRef(openLook)
+  openLookRef.current = openLook
 
   const briefNode = briefNodeId ? nodeById.get(briefNodeId) : undefined
   const briefConnections: Connection[] = briefNode
@@ -623,10 +659,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             <svg className="edges" width={WORLD.w} height={WORLD.h}>
               <defs>
                 <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path d="M0,0 L10,5 L0,10 z" fill="#475569" />
+                  <path d="M0,0 L10,5 L0,10 z" style={{ fill: 'var(--edge)' }} />
                 </marker>
                 <marker id="arrow-hi" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                  <path d="M0,0 L10,5 L0,10 z" fill="#34d399" />
+                  <path d="M0,0 L10,5 L0,10 z" style={{ fill: 'var(--emerald)' }} />
                 </marker>
               </defs>
               {graph.edges.map((e) => {
@@ -667,6 +703,13 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     bloomId === n.id && 'node-bloom',
                   ].filter(Boolean).join(' ')}
                   style={{ left: n.x, top: n.y, width: NODE_W, '--status': STATUS_COLOR[status] } as CSSProperties}
+                  tabIndex={0}
+                  onFocus={() => setSelectedNodeId(n.id)}
+                  onKeyDown={(e) => {
+                    if (e.target !== e.currentTarget) return
+                    if (e.key === 'Enter') openBrief(n.id)
+                    else ctx.onKeyDown({ kind: 'node', id: n.id })(e)
+                  }}
                   onContextMenu={onNodeMenu(n.id)}
                   onPointerDown={(e) => canEdit && camera.startItemDrag(n.id, e)}
                   onClick={(e) => {
@@ -800,6 +843,32 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         />
       )}
 
+      {look && (() => {
+        const n = nodeById.get(look.id)
+        if (!n) return null
+        const order = lookOrder
+        const i = order.indexOf(n.id)
+        const go = (id: string) => openLook(id)
+        return (
+          <ExpandCard
+            key={n.id}
+            from={look.from}
+            label={n.title}
+            onClose={() => setLook(null)}
+            returnFocus={() => document.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(n.id)}"]`)}
+            onPrev={i > 0 ? () => go(order[i - 1]) : undefined}
+            onNext={i >= 0 && i < order.length - 1 ? () => go(order[i + 1]) : undefined}
+          >
+            <QuickLook
+              node={effectiveNode(n)}
+              boxName={graph.clusters.find((c) => c.id === n.clusterId)?.name}
+              connections={connectionsOf(n.id)}
+              onJump={go}
+              onOpenBrief={() => { setLook(null); openBrief(n.id) }}
+            />
+          </ExpandCard>
+        )
+      })()}
       {ctx.menu && <ContextMenu x={ctx.menu.x} y={ctx.menu.y} label={ctx.menu.target.kind === 'node' ? 'Node actions' : ctx.menu.target.kind === 'box' ? 'Box actions' : 'Canvas actions'} items={menuItems(ctx.menu.target)} onClose={ctx.close} />}
       {toast && <div className="toast panel">{toast}</div>}
     </div>
