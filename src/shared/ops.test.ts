@@ -246,3 +246,94 @@ describe('large boards', () => {
     expect(performance.now() - t0).toBeLessThan(1500)
   })
 })
+
+describe('dates (#10)', () => {
+  const withDue = (dueDate: string) => batch([addNode('t', 'c1', { kind: 'task', fields: { dueDate } })])
+  it.each(['1', 'December 2', '12/02/2026', '2026-12-02 10:00', '2026-02-31', '2026-13-01', '2026-1-5', '2025-02-29'])('rejects %s as a task date', (d) => {
+    expect(validateBatch(sampleBoard, withDue(d)).length).toBeGreaterThan(0)
+    expect(validateBatch(sampleBoard, batch([addNode('t', 'c1', { fields: { startDate: d } })])).length).toBeGreaterThan(0)
+  })
+  it.each(['2026-12-02', '2024-02-29', '2026-12-02T10:00:00Z', '2026-12-02T10:00+07:00'])('accepts %s as a task date', (d) => {
+    expect(validateBatch(sampleBoard, withDue(d))).toEqual([])
+  })
+  it.each(['1', 'December 2', '12/02/2026', '2026-12-02 10:00', '2026-12-02', '2026-02-31T10:00:00Z', '2026-12-02T10:00:00'])('rejects createdAt %s', (d) => {
+    expect(validateBatch(sampleBoard, batch([addNode('d')], { createdAt: d })).some((e) => /createdAt/.test(e.message))).toBe(true)
+  })
+  it.each(['2026-12-02T10:00:00Z', '2026-12-02T10:00:00.123Z', '2026-12-02T10:00:00+07:00', '2026-12-02T10:00-05:30'])('accepts createdAt %s', (d) => {
+    expect(validateBatch(sampleBoard, batch([addNode('d')], { createdAt: d }))).toEqual([])
+  })
+})
+
+describe('fields patch merge (#10)', () => {
+  const task = node('t', 'c1', { kind: 'task', fields: { assignees: ['u1'], priority: 'high', dueDate: '2026-12-20' } })
+  const board: BoardSnapshot = { ...sampleBoard, nodes: [...sampleBoard.nodes, task] }
+  const fieldsOf = (g: BoardSnapshot) => g.nodes.find((n) => n.id === 't')!.fields
+  it('patching one key keeps the others', () => {
+    const g = applyOps(board, [{ op: 'update_node', id: 't', patch: { fields: { dueDate: '2026-12-31' } } }])
+    expect(fieldsOf(g)).toStrictEqual({ assignees: ['u1'], priority: 'high', dueDate: '2026-12-31' })
+  })
+  it('null inside fields removes that key; fields: null removes all', () => {
+    expect(fieldsOf(applyOps(board, [{ op: 'update_node', id: 't', patch: { fields: { priority: null } } }]))).toStrictEqual({ assignees: ['u1'], dueDate: '2026-12-20' })
+    expect('fields' in applyOps(board, [{ op: 'update_node', id: 't', patch: { fields: null } }]).nodes.find((n) => n.id === 't')!).toBe(false)
+  })
+  it('removing the last key removes fields', () => {
+    const one: BoardSnapshot = { ...sampleBoard, nodes: [...sampleBoard.nodes, node('t', 'c1', { fields: { priority: 'low' } })] }
+    expect('fields' in applyOps(one, [{ op: 'update_node', id: 't', patch: { fields: { priority: null } } }]).nodes.find((n) => n.id === 't')!).toBe(false)
+  })
+  it.each<[string, Op[]]>([
+    ['set one key', [{ op: 'update_node', id: 't', patch: { fields: { dueDate: '2026-12-31' } } }]],
+    ['add a new key', [{ op: 'update_node', id: 't', patch: { fields: { taskStatus: 'todo' } } }]],
+    ['remove one key', [{ op: 'update_node', id: 't', patch: { fields: { priority: null } } }]],
+    ['remove all', [{ op: 'update_node', id: 't', patch: { fields: null } }]],
+    ['set on a node without fields', [{ op: 'update_node', id: 'b', patch: { fields: { priority: 'low' } } }]],
+    ['two patches in a row', [
+      { op: 'update_node', id: 't', patch: { fields: { dueDate: '2026-12-31' } } },
+      { op: 'update_node', id: 't', patch: { fields: { assignees: ['u2'], priority: null } } },
+    ]],
+  ])('undo restores exactly the previous fields: %s', (_n, ops) => roundTrip(board, ops))
+  it('still rejects unknown keys and bad values inside a fields patch', () => {
+    expect(validateBatch(board, batch([{ op: 'update_node', id: 't', patch: { fields: { evil: 1 } as never } }])).length).toBeGreaterThan(0)
+    expect(validateBatch(board, batch([{ op: 'update_node', id: 't', patch: { fields: { dueDate: '12/31/2026' } } }])).length).toBeGreaterThan(0)
+  })
+})
+
+describe('__proto__ in a fields patch (#38 review)', () => {
+  // Parsed from a string: an object literal with __proto__ sets the prototype at creation and wouldn't reproduce it.
+  const wire = (patch: string) => JSON.parse(`{"batchId":"b1","schemaVersion":1,"boardId":"bd","author":{"type":"user","id":"u"},"state":"applied","baseVersion":0,"createdAt":"2026-12-02T10:00:00Z","ops":[{"op":"update_node","id":"a","patch":${patch}}]}`)
+  it('rejects __proto__ and other unknown keys inside a fields patch before applying', () => {
+    for (const patch of [
+      '{"fields":{"__proto__":{"taskStatus":"done","evil":"x"}}}',
+      '{"fields":{"evil":1}}',
+      '{"fields":{"taskStatus":"done","constructor":1}}',
+    ]) {
+      const r = checkBatch(sampleBoard, wire(patch))
+      expect(r.ok).toBe(false)
+      expect(r.errors[0].message).toMatch(/unknown field fields\./)
+    }
+  })
+  it('rejects a fields patch that is not an object', () => {
+    expect(validateBatch(sampleBoard, wire('{"fields":"x"}')).length).toBeGreaterThan(0)
+    expect(validateBatch(sampleBoard, wire('{"fields":[1]}')).length).toBeGreaterThan(0)
+  })
+  it('applyOps on untrusted ops cannot set a prototype or add keys either', () => {
+    const op = JSON.parse('{"op":"update_node","id":"a","patch":{"fields":{"__proto__":{"taskStatus":"done","evil":"x"},"priority":"low"}}}')
+    const out = applyOps(sampleBoard, [op]).nodes.find((n) => n.id === 'a')!
+    expect(Object.getPrototypeOf(out.fields)).toBe(Object.prototype)
+    expect((out.fields as Record<string, unknown>).taskStatus).toBeUndefined()
+    expect((out.fields as Record<string, unknown>).evil).toBeUndefined()
+    expect(out.fields).toStrictEqual({ quiz: [{ q: '?', options: ['x', 'y'], answer: 1 }], priority: 'low' })
+    const top = JSON.parse('{"op":"update_node","id":"a","patch":{"__proto__":{"title":"pwn"},"takeaway":"ok"}}')
+    const n = applyOps(sampleBoard, [top]).nodes.find((x) => x.id === 'a')!
+    expect(n.title).toBe('Node a')
+    expect(n.takeaway).toBe('ok')
+  })
+  it('valid fields patches from a JSON string still work and agree after a round trip', () => {
+    const b = wire('{"fields":{"priority":"high"}}')
+    const r = checkBatch(sampleBoard, b)
+    expect(r.ok).toBe(true)
+    if (r.ok) {
+      const a = r.result.nodes.find((n) => n.id === 'a')!
+      expect(JSON.parse(JSON.stringify(a))).toStrictEqual(a)
+    }
+  })
+})
