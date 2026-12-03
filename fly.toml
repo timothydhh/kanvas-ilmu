@@ -1,0 +1,42 @@
+# Fly.io config for the STAGING API server (B0.9). Setup and secrets: docs/deploy.md.
+# Deploys run from the repo root so the image can include src/shared/:
+#   fly deploy --remote-only --build-arg GIT_SHA=$(git rev-parse HEAD)
+# main deploys automatically through .github/workflows/deploy-staging.yml.
+
+# Change if the name is taken when you run `fly launch`; the workflow reads it from here.
+app = "kanvas-ilmu-staging"
+# Singapore: closest Fly region to Indonesian users. Keep the Supabase project in the same region.
+primary_region = "sin"
+
+[build]
+  dockerfile = "server/Dockerfile"
+
+# Non-secret settings. Secrets (keys, DATABASE_URL, ...) go in `fly secrets set`, never here.
+[env]
+  NODE_ENV = "production"
+  PORT = "8080"
+  STORAGE_BUCKET = "files"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  # Keep one machine up: background jobs (the Postgres queue) only run while a machine is running.
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 200
+    hard_limit = 250
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/health"
+    interval = "15s"
+    timeout = "5s"
+    grace_period = "10s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

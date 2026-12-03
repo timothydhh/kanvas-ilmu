@@ -4,16 +4,18 @@
  *
  * Nodes are layered top to bottom inside each box, then the boxes and loose nodes are packed
  * in input order. Edges between boxes don't move anything, because boxes are packed, not layered.
- * The same input always gives the same positions.
+ * `part of` and `example of` point from the detail to the whole, so they are laid out the other way round:
+ * the whole sits above its parts. The same input always gives the same positions.
  */
 import ELK, { type ElkExtendedEdge, type ElkNode } from 'elkjs/lib/elk.bundled.js'
 import type { Op } from './ops'
-import type { BoardSnapshot, Id } from './types'
+import type { BoardSnapshot, EdgeLabel, Id } from './types'
 
 export interface LayoutInput {
   clusters: readonly { id: Id }[]
   nodes: readonly { id: Id; clusterId: Id | null }[]
-  edges: readonly { from: Id; to: Id }[]
+  /** A board's own edges can go in as they are: the label says which way the edge points. */
+  edges: readonly { from: Id; to: Id; label?: EdgeLabel }[]
 }
 
 export interface Rect {
@@ -57,6 +59,9 @@ const BOX_OPTIONS = {
   'elk.padding': `[top=${PAD.top},left=${PAD.left},bottom=${PAD.bottom},right=${PAD.right}]`,
 }
 
+/** Labels that point from the detail up to the whole. */
+export const UPWARD_LABELS: ReadonlySet<EdgeLabel> = new Set<EdgeLabel>(['part of', 'example of'])
+
 // The bundled build runs in the browser and in Node without a worker.
 const elk = new ELK()
 
@@ -85,7 +90,8 @@ export async function layoutBoard(input: LayoutInput, options: LayoutOptions = {
     const box = boxOf.get(e.from)
     if (box == null || box !== boxOf.get(e.to) || e.from === e.to) return
     const list = boxEdges.get(box) ?? []
-    list.push({ id: `e${i}`, sources: [e.from], targets: [e.to] })
+    const up = e.label !== undefined && UPWARD_LABELS.has(e.label)
+    list.push({ id: `e${i}`, sources: [up ? e.to : e.from], targets: [up ? e.from : e.to] })
     boxEdges.set(box, list)
   })
 
