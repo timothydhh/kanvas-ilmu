@@ -8,11 +8,14 @@ import { can } from '../settings/permissions'
 import { ProjectSettingsDialog } from '../settings/ProjectSettingsDialog'
 import { ShareDialog } from '../settings/ShareDialog'
 import { apiErrorKey } from '../ui/apiErrorKey'
+import { ExpandCard } from '../ui/ExpandCard'
+import type { Rect } from '../ui/expandMath'
 import { ThemeToggle } from '../ui/ThemeToggle'
 import { ContextMenu, useContextMenu, type MenuItem } from '../ui/ContextMenu'
 import { MoveDialog, NameDialog, NewProjectDialog } from './dialogs'
 import { buildFolderTree, dropZone, folderOptions, folderPath, pinnedProjects, planFolderDrop, recentProjects, upcomingDates, type DropZone, type FolderNode } from './model'
 import { ProjectCard, type CardAction } from './ProjectCard'
+import { ProjectPreview } from './ProjectPreview'
 import { applyTemplate, BLANK, TEMPLATES, templateBatch } from './templates'
 import './dashboard.css'
 
@@ -45,6 +48,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
   const [dialog, setDialog] = useState<DialogState>(null)
   const [hint, setHint] = useState<{ id: Id | 'root'; zone: DropZone } | null>(null)
   const drag = useRef<Drag>(null)
+  const [preview, setPreview] = useState<{ projectId: Id; from: Rect | null } | null>(null)
   const ctx = useContextMenu<CtxTarget>()
 
   const viewKey = view.kind === 'folder' ? 'folder' : view.kind
@@ -135,9 +139,16 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
     </li>
   )
 
+  /** Grow the preview out of the project's card, like Quick Look. */
+  const openPreview = (p: Project) => {
+    const r = document.querySelector(`[data-project-id="${CSS.escape(p.id)}"]`)?.getBoundingClientRect()
+    setPreview({ projectId: p.id, from: r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null })
+  }
+
   const projectActions = (p: Project): CardAction[] => {
     const out: CardAction[] = []
     if (view.kind === 'folder' || view.kind === 'shared') {
+      out.push({ label: t('preview.menu'), run: () => openPreview(p) })
       if (can(p.role, 'edit')) out.push({ label: p.pinned ? t('dashboard.project.unpin') : t('dashboard.project.pin'), run: () => void act(() => api.projects.update(p.id, { pinned: !p.pinned })) })
       if (can(p.role, 'edit') && view.kind === 'folder') out.push({ label: t('dashboard.project.move'), run: () => setDialog({ kind: 'moveProject', project: p }) })
       out.push({ label: t('dashboard.project.settings'), run: () => setDialog({ kind: 'settings', project: p }) })
@@ -322,6 +333,24 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
         </div>
       </main>
 
+      {preview && (() => {
+        const i = shownProjects.findIndex((p) => p.id === preview.projectId)
+        const current = shownProjects[i]
+        if (!current) return null
+        return (
+          <ExpandCard
+            key={current.id}
+            from={preview.from}
+            label={current.name}
+            onClose={() => setPreview(null)}
+            returnFocus={() => document.querySelector<HTMLElement>(`[data-project-id="${CSS.escape(current.id)}"] .card-main`)}
+            onPrev={i > 0 ? () => openPreview(shownProjects[i - 1]) : undefined}
+            onNext={i < shownProjects.length - 1 ? () => openPreview(shownProjects[i + 1]) : undefined}
+          >
+            <ProjectPreview api={api} project={current} onOpen={(boardId) => { setPreview(null); onOpenBoard(boardId) }} />
+          </ExpandCard>
+        )
+      })()}
       {ctx.menu && <ContextMenu x={ctx.menu.x} y={ctx.menu.y} label={t('dashboard.menu.label')} items={menuItems(ctx.menu.target)} onClose={ctx.close} />}
 
       {dialog?.kind === 'newProject' && workspace && (
