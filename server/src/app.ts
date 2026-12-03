@@ -6,6 +6,7 @@ import { secureHeaders } from 'hono/secure-headers'
 import { requireUser, supabaseVerifier } from './auth'
 import type { AuthUser, VerifyToken } from './auth'
 import { registerBoardRoutes } from './boards/routes'
+import { registerProjectRoutes } from './projects/routes'
 import type { Config } from './config'
 import { createPgSql, type Sql } from './db/sql'
 import { HttpError, toHttpError } from './errors'
@@ -69,6 +70,7 @@ export function createApp(config: Config, deps: AppDeps = {}) {
   })
 
   registerBoardRoutes(app, auth, sql)
+  registerProjectRoutes(app, auth, sql)
 
   app.notFound((c) => c.json(new HttpError('not_found', `no route for ${c.req.method} ${c.req.path}`).toBody(), 404))
 
