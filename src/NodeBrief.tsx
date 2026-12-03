@@ -19,6 +19,8 @@ interface Props {
   onClose: () => void
   onSetStatus: (s: MasteryStatus) => void
   onSpawn: (kind: SpawnKind, snippet?: string) => void
+  /** An AI job is running: the shortcut buttons are disabled until it finishes or the brief closes. */
+  busy?: boolean
   onAddComment: (text: string) => void
   onFocusNode: (id: string) => void
 }
@@ -93,11 +95,11 @@ export default function NodeBrief(props: Props) {
         <section>
           <h4>AI shortcuts</h4>
           <div className="shortcut-row">
-            <button className="btn" onClick={() => props.onSpawn('explain')}>/explain deeper</button>
-            <button className="btn" onClick={() => props.onSpawn('example')}>/real example</button>
-            <button className="btn" onClick={() => props.onSpawn('analogy')}>/simple analogy</button>
+            <button className="btn" disabled={props.busy} onClick={() => props.onSpawn('explain')}>/explain deeper</button>
+            <button className="btn" disabled={props.busy} onClick={() => props.onSpawn('example')}>/real example</button>
+            <button className="btn" disabled={props.busy} onClick={() => props.onSpawn('analogy')}>/simple analogy</button>
           </div>
-          <p className="muted small">Each answer becomes a new node linked to this one.</p>
+          <p className="muted small">{props.busy ? 'The AI is working on it…' : 'Each answer comes back as a proposal you review on the canvas.'}</p>
         </section>
 
         {node.quiz && (
