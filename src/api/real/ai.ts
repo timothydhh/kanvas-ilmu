@@ -41,7 +41,13 @@ const AI_CODE: Partial<Record<ApiErrorCode, AiErrorCode>> = { quota_exceeded: 'q
 const CODE_BY_STATUS: Record<number, ApiErrorCode> = { 401: 'unauthorized', 403: 'forbidden', 404: 'not_found', 409: 'conflict', 422: 'invalid_batch', 429: 'rate_limited' }
 const RETRYABLE = new Set<ApiErrorCode>(['conflict', 'rate_limited', 'offline', 'internal'])
 
+// Enough for any ApiError body; a proxy's error page can be far bigger and only its status matters.
+const MAX_ERROR_BODY = 64 * 1024
+const SIGN_IN_AGAIN = "Couldn't confirm you're signed in. Sign in again."
+
 const ABORTED = Symbol('aborted')
+/** Marks a getToken failure, so it isn't reported as a network problem. */
+class TokenError extends Error {}
 const MALFORMED = Symbol('malformed')
 
 const cancelled = (): AiErrorEvent => ({ type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false })
@@ -62,6 +68,38 @@ function readApiError(status: number, body: string): ApiError {
   }
   const code = CODE_BY_STATUS[status] ?? (status >= 500 ? 'internal' : 'invalid_input')
   return apiError(code, `The server answered with HTTP ${status}.`)
+}
+
+/** The start of an error response's body, without downloading all of it. */
+async function readErrorBody(response: Response): Promise<string> {
+  if (!response.body) return ''
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let text = ''
+  let bytes = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) return text + decoder.decode()
+      bytes += value.byteLength
+      text += decoder.decode(value, { stream: true })
+      if (bytes >= MAX_ERROR_BODY) return text
+    }
+  } catch {
+    return text
+  } finally {
+    reader.cancel().catch(() => {})
+  }
+}
+
+/** Calls `getToken`, keeping its ApiErrors and marking anything else it throws. */
+async function tokenFrom(getToken: RealAiOptions['getToken']): Promise<string | null> {
+  try {
+    return await getToken()
+  } catch (err) {
+    if (isApiError(err)) throw err
+    throw new TokenError(String(err))
+  }
 }
 
 /** One NDJSON line. Unknown event types are skipped (null): new events are an additive C-3 change. */
@@ -119,20 +157,22 @@ export function createRealAi(options: RealAiOptions): RealAi {
       if (signal?.aborted) return cancelled()
       let response: Response | typeof ABORTED
       try {
-        const token = await abort.race(Promise.resolve().then(getToken))
+        const token = await abort.race(tokenFrom(getToken))
         if (token === ABORTED) return cancelled()
         const init: RequestInit = { method: 'POST', headers: { ...headers(token), Accept: 'application/x-ndjson' }, body: JSON.stringify(request), signal }
         response = await abort.race(fetchImpl(`${root}/ai/jobs`, init))
       } catch (err) {
         if (signal?.aborted) return cancelled()
         if (isApiError(err)) return toAiError(err)
+        // C-3 has no auth code; not retryable, since retrying won't sign the user in.
+        if (err instanceof TokenError) return { type: 'error', code: 'internal', message: SIGN_IN_AGAIN, retryable: false }
         return failed("Couldn't reach the server.")
       }
       if (response === ABORTED) return cancelled()
 
       // Problems found before the stream starts come back as a C-2 ApiError body.
       if (!response.ok) {
-        const body = await abort.race(response.text().catch(() => ''))
+        const body = await abort.race(readErrorBody(response))
         if (body === ABORTED || signal?.aborted) return cancelled()
         return toAiError(readApiError(response.status, body))
       }
@@ -185,13 +225,14 @@ export function createRealAi(options: RealAiOptions): RealAi {
   async function reportOutcome(jobId: Id, outcome: AiJobOutcome): Promise<void> {
     let response: Response
     try {
-      const token = await getToken()
+      const token = await tokenFrom(getToken)
       response = await fetchImpl(`${root}/ai/jobs/${encodeURIComponent(jobId)}/outcome`, { method: 'POST', headers: headers(token), body: JSON.stringify(outcome) })
     } catch (err) {
       if (isApiError(err)) throw err
+      if (err instanceof TokenError) throw { ...apiError('unauthorized', SIGN_IN_AGAIN), retryable: false }
       throw apiError('offline', "Couldn't reach the server.")
     }
-    if (!response.ok) throw readApiError(response.status, await response.text().catch(() => ''))
+    if (!response.ok) throw readApiError(response.status, await readErrorBody(response))
   }
 
   return { run, reportOutcome }

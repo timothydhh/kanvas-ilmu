@@ -1,18 +1,19 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Hono } from 'hono'
+import { z } from 'zod'
 import type { AiStreamEvent } from '../../../src/shared/ai'
 import { sampleBoard } from '../../../src/shared/fixtures/sampleBoard'
 import { checkBatch, validateBatch, type Op, type OpBatch } from '../../../src/shared/ops'
 import { MAX_IMPORT_NODES } from './draft'
 import { FakeModelAdapter, type FakeScript } from './fakeModel'
 import { MemoryAiPorts } from './memoryPorts'
-import { ModelError } from './model'
+import { ModelError, type ModelAdapter, type ModelMessage, type ModelResult, type StructuredRequest } from './model'
 import { createAiRoutes, type AiEnv } from './routes'
 import { streamJob, prepareJob } from './runJob'
 
 const OWNER = 'u-owner'
 
-function setup(model = new FakeModelAdapter(), logError = vi.fn()) {
+function setup<M extends ModelAdapter = FakeModelAdapter>(model: M = new FakeModelAdapter() as ModelAdapter as M, logError = vi.fn()) {
   const ports = new MemoryAiPorts()
   ports.addBoard('b1', { snapshot: sampleBoard, version: 2, members: { [OWNER]: 'owner', 'u-viewer': 'viewer' } })
   let n = 0
@@ -270,30 +271,38 @@ describe('POST /ai/jobs: errors during the stream', () => {
   const failing = (script: FakeScript) => setup(new FakeModelAdapter({ script }))
 
   it('turns a provider failure into a retryable provider_error and sends no ops', async () => {
-    const { app, ports } = failing(() => {
+    const { app, ports, model } = failing(() => {
       throw new ModelError('provider_error', 'The model provider is overloaded.')
     })
     const evs = await events(await post(app, topicJob))
     expect(last(evs)).toEqual({ type: 'error', code: 'provider_error', message: 'The model provider is overloaded.', retryable: true })
     expect(streamedOps(evs)).toEqual([])
+    // The client decides whether to try again; the server retries only output it could not use.
+    expect(model.calls).toHaveLength(1)
     expect(ports.job(jobIdOf(evs))).toMatchObject({ status: 'error', result: { errorCode: 'provider_error' } })
   })
 
-  it('refuses output that fails checkBatch, such as a prerequisite cycle', async () => {
-    const { app, ports } = failing(() => ({
+  it('breaks a prerequisite cycle and warns, instead of failing checkBatch', async () => {
+    const { app, model } = failing(() => ({
       groups: [],
       nodes: [{ key: 'a', title: 'Limits' }, { key: 'b', title: 'Derivatives' }],
       edges: [{ from: 'a', to: 'b', label: 'prerequisite of' }, { from: 'b', to: 'a', label: 'prerequisite of' }],
     }))
     const evs = await events(await post(app, topicJob))
-    expect(last(evs)).toMatchObject({ type: 'error', code: 'invalid_output', retryable: false })
-    expect(streamedOps(evs)).toEqual([])
-    expect(ports.job(jobIdOf(evs))?.status).toBe('error')
+    const batch = doneBatch(evs)
+    expect(checkBatch(sampleBoard, batch).ok).toBe(true)
+    expect(batch.ops.filter((o) => o.op === 'add_edge')).toHaveLength(1)
+    expect(evs.some((e) => e.type === 'warning' && e.message.includes('loop'))).toBe(true)
+    expect(model.calls).toHaveLength(1)
   })
 
-  it('refuses output that does not match the schema', async () => {
-    const { app } = failing(() => ({ nodes: 'not a list' }))
-    expect(last(await events(await post(app, topicJob)))).toMatchObject({ type: 'error', code: 'invalid_output' })
+  it('refuses output that does not match the schema, after one retry', async () => {
+    const { app, model, ports } = failing(() => ({ nodes: 'not a list' }))
+    const evs = await events(await post(app, topicJob))
+    expect(last(evs)).toMatchObject({ type: 'error', code: 'invalid_output', retryable: true })
+    expect(streamedOps(evs)).toEqual([])
+    expect(model.calls).toHaveLength(2)
+    expect(ports.job(jobIdOf(evs))?.status).toBe('error')
   })
 
   it('hides unexpected errors behind a retryable internal error', async () => {
@@ -303,6 +312,79 @@ describe('POST /ai/jobs: errors during the stream', () => {
     expect(last(evs)).toMatchObject({ type: 'error', code: 'internal', retryable: true })
     expect(JSON.stringify(evs)).not.toContain('hunter2')
     expect(logError).toHaveBeenCalledOnce()
+  })
+})
+
+/** Answers call n with `answers[n]` (a function is called, and may throw). Each call costs 100 tokens in, 10 out and $0.01. */
+class ScriptedModel implements ModelAdapter {
+  readonly provider = null
+  readonly model = 'scripted'
+  readonly calls: { system: string; messages: ModelMessage[] }[] = []
+  constructor(private readonly answers: unknown[]) {}
+
+  async generate<T>(request: StructuredRequest<T>): Promise<ModelResult<T>> {
+    this.calls.push({ system: request.system, messages: request.messages })
+    const usage = { model: this.model, tokensIn: 100, tokensOut: 10, costUsd: 0.01 }
+    const answer = this.answers[this.calls.length - 1]
+    const raw = typeof answer === 'function' ? answer() : answer
+    const parsed = request.schema.safeParse(raw)
+    if (!parsed.success) throw new ModelError('invalid_output', 'nodes: expected an array', false, usage)
+    return { output: parsed.data, usage }
+  }
+}
+
+describe('retrying output that cannot be used', () => {
+  const good = { groups: [{ key: 'g', name: 'Optics' }], nodes: [{ key: 'k1', title: 'Refraction', group: 'g' }, { key: 'k2', title: 'Lenses', group: 'g', parent: 'k1' }], edges: [] }
+  const offSchema = { nodes: 'not a list' }
+
+  it('asks once more with the problems listed, then streams the good answer with both calls in the usage', async () => {
+    const model = new ScriptedModel([offSchema, good])
+    const { app, ports } = setup(model)
+    const evs = await events(await post(app, topicJob))
+    const batch = doneBatch(evs)
+    expect(checkBatch(sampleBoard, batch).ok).toBe(true)
+    expect(batch.ops.find((o) => o.op === 'add_edge')).toMatchObject({ label: 'part of' })
+
+    expect(model.calls).toHaveLength(2)
+    // Same turns; the problems go in the system prompt because user turns are data.
+    expect(model.calls[1].messages).toEqual(model.calls[0].messages)
+    expect(model.calls[1].system).toBe(`${model.calls[0].system}\n\nYour last answer could not be used:\n- nodes: expected an array\nAnswer again in the same format, without these problems.`)
+    expect(evs.find((e) => e.type === 'usage')).toEqual({ type: 'usage', model: 'scripted', tokensIn: 200, tokensOut: 20, costUsd: 0.02 })
+    expect(evs.some((e) => e.type === 'warning' && e.message.includes('asked once more'))).toBe(true)
+    expect(ports.job(jobIdOf(evs))).toMatchObject({ status: 'done', result: { tokensIn: 200, tokensOut: 20, costUsd: 0.02 } })
+  })
+
+  it('gives up with invalid_output after the second bad answer, and records what both calls cost', async () => {
+    const model = new ScriptedModel([offSchema, offSchema, good])
+    const { app, ports } = setup(model)
+    const evs = await events(await post(app, topicJob))
+    expect(last(evs)).toMatchObject({ type: 'error', code: 'invalid_output', retryable: true, message: expect.stringContaining('even after one retry') })
+    expect(streamedOps(evs)).toEqual([])
+    expect(model.calls).toHaveLength(2)
+    expect(ports.job(jobIdOf(evs))).toMatchObject({ status: 'error', result: { errorCode: 'invalid_output', tokensIn: 200, tokensOut: 20, costUsd: 0.02 } })
+  })
+
+  it('retries a draft with nothing new left after cleaning, such as only cards already in the box', async () => {
+    const repeats = { groups: [], nodes: [{ key: 'k1', title: 'Node c' }], edges: [] }
+    const model = new ScriptedModel([repeats, good])
+    const { app } = setup(model)
+    const ops = doneBatch(await events(await post(app, { ...topicJob, targetClusterId: 'c2' }))).ops
+    expect(ops.filter((o) => o.op === 'add_node').map((o) => o.op === 'add_node' && o.title)).toEqual(['Refraction', 'Lenses'])
+    expect(model.calls[1].system).toContain('No new nodes were left after cleaning.')
+  })
+
+  it('retries an expand answer that misses the schema', async () => {
+    const model = new ScriptedModel([offSchema, { nodes: [{ key: 'x1', title: 'Snell law' }] }])
+    const { app } = setup(model)
+    const evs = await events(await post(app, { kind: 'expand_node', boardId: 'b1', baseVersion: 2, nodeId: 'a', mode: 'deeper' }))
+    expect(doneBatch(evs).ops.filter((o) => o.op === 'add_node')).toHaveLength(1)
+    expect(evs.find((e) => e.type === 'usage')).toMatchObject({ tokensIn: 200 })
+  })
+
+  it('reports the cost of an off-schema answer from the fake, so retries are counted', async () => {
+    const fake = new FakeModelAdapter({ script: () => offSchema })
+    const call = fake.generate({ task: 'outline', system: 's', messages: [{ role: 'user', content: 'Topic: x' }], schema: z.object({ nodes: z.array(z.string()) }) })
+    await expect(call).rejects.toMatchObject({ code: 'invalid_output', usage: { model: 'fake', tokensIn: expect.any(Number) } })
   })
 })
 
@@ -323,6 +405,24 @@ describe('cancelling', () => {
     await reading
     expect(last(rest)).toEqual({ type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false })
     expect(ports.job(first.value && first.value.type === 'job' ? first.value.jobId : '')).toMatchObject({ status: 'cancelled', result: { errorCode: 'cancelled' } })
+  })
+
+  it('ends with a cancelled error when the signal aborts during the retry', async () => {
+    const { ports, newId } = setup()
+    const controller = new AbortController()
+    const model = new ScriptedModel([
+      { nodes: 'not a list' },
+      () => {
+        controller.abort()
+        throw controller.signal.reason
+      },
+    ])
+    const job = await prepareJob({ id: OWNER }, { kind: 'generate_map', boardId: 'b1', baseVersion: 2, input: { kind: 'topic', topic: 'Optics' } }, ports)
+    const evs: AiStreamEvent[] = []
+    for await (const e of streamJob(job, controller.signal, { ports, model, newId })) evs.push(e)
+    expect(model.calls).toHaveLength(2)
+    expect(last(evs)).toEqual({ type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false })
+    expect(ports.job(jobIdOf(evs))).toMatchObject({ status: 'cancelled', result: { tokensIn: 100 } })
   })
 
   it('records the job as cancelled when the client goes away', async () => {

@@ -29,11 +29,12 @@ export class FakeModelAdapter implements ModelAdapter {
     signal?.throwIfAborted()
 
     const raw = (this.options.script ?? defaultScript)({ task, system, messages })
-    const parsed = schema.safeParse(raw)
-    if (!parsed.success) throw new ModelError('invalid_output', `fake output for ${task} does not match the schema`)
     const chars = system.length + messages.reduce((sum, m) => sum + m.content.length, 0)
     // Roughly 4 characters per token, so cost and eval numbers move when inputs grow.
-    return { output: parsed.data, usage: { model: this.model, tokensIn: Math.ceil(chars / 4), tokensOut: Math.ceil(JSON.stringify(raw).length / 4), costUsd: 0 } }
+    const usage = { model: this.model, tokensIn: Math.ceil(chars / 4), tokensOut: Math.ceil((JSON.stringify(raw) ?? '').length / 4), costUsd: 0 }
+    const parsed = schema.safeParse(raw)
+    if (!parsed.success) throw new ModelError('invalid_output', `fake output for ${task} does not match the schema`, false, usage)
+    return { output: parsed.data, usage }
   }
 }
 
@@ -43,11 +44,12 @@ export class FakeModelAdapter implements ModelAdapter {
  * 'expand' gives two nodes for `deeper` and one otherwise.
  */
 export const defaultScript: FakeScript = ({ task, messages }) => {
-  const last = messages[messages.length - 1]?.content ?? ''
-  const field = (name: string) => new RegExp(`^${name}:\\s*(.+)$`, 'm').exec(last)?.[1].trim()
+  // The material is in the first turn; later turns are follow-ups such as a retry.
+  const first = messages[0]?.content ?? ''
+  const field = (name: string) => new RegExp(`^${name}:\\s*(.+)$`, 'm').exec(first)?.[1].trim()
 
   if (task === 'outline') {
-    const subject = (field('Topic') ?? last.replace(/^Material:\s*/, '').split('\n').find((l) => l.trim()) ?? 'Your material').slice(0, 60)
+    const subject = (field('Topic') ?? first.replace(/^Material:\s*/, '').split('\n').find((l) => l.trim()) ?? 'Your material').slice(0, 60)
     const titles = ['Overview', 'Key ideas', 'Worked example', 'Common pitfalls', 'Practice questions']
     return {
       groups: [{ key: 'g1', name: subject }],
