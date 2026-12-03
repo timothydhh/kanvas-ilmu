@@ -70,7 +70,15 @@ export function reduceRun(state: AiRunState, a: AiRunAction): AiRunState {
     case 'ops': return { ...state, ops: [...state.ops, ...a.ops] }
     case 'warning': return { ...state, warnings: [...state.warnings, a.message] }
     case 'usage': return state
-    case 'done': return { ...state, phase: 'done', fraction: 1, batch: a.batch, ops: a.batch.ops }
+    // Friend chat events (C-3 `chat` jobs); the prompt dialog never starts one.
+    case 'message_start':
+    case 'message_delta':
+    case 'message_end':
+    case 'choices':
+    case 'action':
+      return state
+    // A `done` with no batch is a chat turn that only talks, so keep the streamed ops.
+    case 'done': return a.batch ? { ...state, phase: 'done', fraction: 1, batch: a.batch, ops: a.batch.ops } : { ...state, phase: 'done', fraction: 1 }
     case 'error':
       // Cancelling is the user's choice, not a failure.
       return a.code === 'cancelled' ? { ...initialRun } : { ...state, phase: 'failed', error: { code: a.code, message: a.message, retryable: a.retryable } }
