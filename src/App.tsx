@@ -14,6 +14,7 @@ import { createProgressStore, type ProgressStore } from './store/progressStore'
 import { createLocalBoardApi } from './store/localBoardApi'
 import { setActiveBoardStore, useBoardSnapshot, useProgress } from './store/activeBoard'
 import { toViewGraph } from './store/view'
+import { createHistory } from './store/history'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
 import type {
   ViewCluster,
@@ -169,6 +170,35 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
   const showToastRef = useRef(showToast)
   showToastRef.current = showToast
   useEffect(() => store.onError((m) => showToastRef.current(m)), [store])
+
+  // ---- undo / redo (A0.2): one action = one batch = one step ----
+  // Created inside the effect so React StrictMode's mount, cleanup, mount cycle gets a live history
+  // (a useMemo'd one would be disposed by the first cleanup and never listen again).
+  const historyRef = useRef<ReturnType<typeof createHistory> | null>(null)
+  useEffect(() => {
+    const h = createHistory(store, { onDropped: (m) => showToastRef.current(m) })
+    historyRef.current = h
+    return () => {
+      h.dispose()
+      if (historyRef.current === h) historyRef.current = null
+    }
+  }, [store])
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.altKey) return
+      const key = e.key.toLowerCase()
+      const isUndo = key === 'z' && !e.shiftKey
+      const isRedo = (key === 'z' && e.shiftKey) || (key === 'y' && e.ctrlKey && !e.metaKey)
+      if (!isUndo && !isRedo) return
+      // Let text fields keep their own undo; ignore while a drag, the wheel, or the sub-canvas is active.
+      if (isTyping() || live.current.sub || live.current.wheel || live.current.dragPos.size) return
+      e.preventDefault()
+      const h = historyRef.current
+      if (h && (isUndo ? h.undo() : h.redo())) showToastRef.current(isUndo ? 'Undone' : 'Redone')
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   const effectiveStatus = useCallback(
     (n: ViewNode): MasteryStatus => (layer === 'team' ? n.teamStatus ?? 'new' : n.status),
@@ -361,7 +391,7 @@ function BoardCanvas({ store, progressStore, team, initialComments }: CanvasProp
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isTyping() || live.current.sub || live.current.wheel) return
-      if (e.key === 'Shift' && !e.repeat) {
+      if (e.key === 'Shift' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) {
         openWheelAt(camera.mouseRef.current.x, camera.mouseRef.current.y, 'hold')
       } else if (e.key === 'Escape') {
         setBriefNodeId(null)
