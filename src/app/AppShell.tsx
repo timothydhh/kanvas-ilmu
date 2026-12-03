@@ -12,7 +12,7 @@ import { boardPath, navigate, useRoute } from './router'
 
 /**
  * The app around the canvas: login, then the dashboard at `/` and a board at `/board/:id`.
- * `renderBoard` is how the canvas plugs in (Kiro's `<BoardView boardId api />` once it exists).
+ * `renderBoard` is how the canvas plugs in (`<BoardView boardId api />` from src/App.tsx).
  */
 export function AppShell({ api, renderBoard }: { api: KanvasApi; renderBoard: (boardId: string, api: KanvasApi) => ReactNode }) {
   return (
@@ -57,7 +57,7 @@ function BoardRoute({ api, boardId, renderBoard }: { api: KanvasApi; boardId: Id
   return (
     <>
       {renderBoard(boardId, api)}
-      <AccountChip api={api} onBack={() => navigate('/')} onAskAi={session ? () => setAiOpen(true) : undefined} />
+      <AccountChip onBack={() => navigate('/')} onAskAi={session ? () => setAiOpen(true) : undefined} />
       {aiOpen && <AiPromptDialog api={api} boardId={boardId} onAccept={accept} onClose={() => setAiOpen(false)} />}
     </>
   )

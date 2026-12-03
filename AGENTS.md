@@ -27,7 +27,7 @@ Read the relevant track PRD before starting a feature. Requirement IDs are the u
 | **A: Canvas & UX** | @timothydhh | Everything in the browser: `src/` except `src/shared/api.ts` and `src/shared/ai.ts` |
 | **B: Backend & AI** | @nathanaeljs23 | Everything behind the API: `server/`, database, sync, AI gateway, connectors |
 
-Track A has two agents (Kiro and its own Claude Code session); their file ownership is in `docs/work-split/track-a-agents.md`. Track B's Claude Code is a different session.
+Track A has two agents (Kiro and its own Claude Code session); their file ownership is in `docs/work-split/track-a-agents.md`. **Track A's Claude Code is paused until @timothydhh says otherwise; Kiro covers its issues and files.** Track B's Claude Code is a different session.
 
 Stay inside your track. If you need something from the other track, don't implement it yourself: open a `handoff` issue (see §7) and work against a mock in the meantime.
 
