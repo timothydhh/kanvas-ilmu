@@ -158,6 +158,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [paletteOpen, setPaletteOpen] = useState(false)
   /** Guide lines (world x's and y's) shown while a drag snaps to other nodes. */
   const [guides, setGuides] = useState<{ v: number[]; h: number[] }>({ v: [], h: [] })
+  /** Raw (unsnapped) drag positions, so snapping doesn't fight a slow drag. */
+  const dragRaw = useRef<Map<string, { x: number; y: number }>>(new Map())
   /** The box being drawn with the Box tool (world coordinates). */
   const [boxDraft, setBoxDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   /** A rectangle drag on the canvas: drawing a box, or a Ctrl/Cmd marquee that selects nodes. */
@@ -199,27 +201,32 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       const id = live.current.selectedNodeId
       if (id) openLookRef.current(id)
     },
-    onItemDrag: (id, dx, dy) =>
-      setDragPos((prev) => {
-        // Dragging one selected node drags the whole selection.
-        const ids = live.current.selection.includes(id) ? live.current.selection : [id]
-        const next = new Map(prev)
-        for (const k of ids) {
-          const cur = prev.get(k) ?? live.current.graph.nodes.find((n) => n.id === k)
-          if (cur) next.set(k, { x: clamp(cur.x + dx, 40, 2920), y: clamp(cur.y + dy, 40, 2060) })
-        }
-        // Snap the dragged node (and the rest of the selection with it) to line up with other nodes.
-        const movedNode = next.get(id)
-        if (movedNode && ids.length <= 8) {
-          const others = live.current.graph.nodes.filter((n) => !ids.includes(n.id))
-          const snapped = snapPosition(movedNode, others)
-          const sx = snapped.x - movedNode.x
-          const sy = snapped.y - movedNode.y
-          if (sx || sy) for (const k of ids) { const c = next.get(k)!; next.set(k, { x: c.x + sx, y: c.y + sy }) }
-          setGuides(snapped.guides)
-        } else setGuides({ v: [], h: [] })
-        return next
-      }),
+    onItemDrag: (id, dx, dy) => {
+      // Accumulate the raw, unsnapped positions in a ref. Snapping reads these, so a slow drag isn't
+      // repeatedly pulled back onto the same guide line by its own previous shift.
+      const ids = live.current.selection.includes(id) ? live.current.selection : [id]
+      const raw = dragRaw.current
+      for (const k of ids) {
+        const cur = raw.get(k) ?? live.current.graph.nodes.find((n) => n.id === k)
+        if (cur) raw.set(k, { x: clamp(cur.x + dx, 40, 2920), y: clamp(cur.y + dy, 40, 2060) })
+      }
+      // Snap the dragged node to other nodes; shift the whole selection by the same amount.
+      const movedNode = raw.get(id)
+      let sx = 0
+      let sy = 0
+      let g: { v: number[]; h: number[] } = { v: [], h: [] }
+      if (movedNode && ids.length <= 8) {
+        const others = live.current.graph.nodes.filter((n) => !ids.includes(n.id))
+        const snapped = snapPosition(movedNode, others)
+        sx = snapped.x - movedNode.x
+        sy = snapped.y - movedNode.y
+        g = snapped.guides
+      }
+      const shown = new Map<string, { x: number; y: number }>()
+      for (const k of ids) { const c = raw.get(k)!; shown.set(k, { x: c.x + sx, y: c.y + sy }) }
+      setDragPos(shown)
+      setGuides(g)
+    },
     onItemDragEnd: (_id, moved) => {
       // One move_nodes batch for everything that moved, so the whole drag is one undo step.
       const moves = [...live.current.dragPos].flatMap(([nid, p]) => {
@@ -232,6 +239,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       }
       setDragPos(new Map())
       setGuides({ v: [], h: [] })
+      dragRaw.current = new Map()
     },
   })
   const { focusOn, fitBounds } = camera
@@ -449,7 +457,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           { id: 'new-node', label: 'New node here', onSelect: () => created(newNodeAt(board, t.at.x, t.at.y), 'node', true) },
           { id: 'new-box', label: 'New box here', onSelect: () => created(newBoxAt(board, t.at.x, t.at.y), 'box', true) },
         )
-        if (clipboard) items.push({ id: 'paste', label: `Paste ${clipboard.nodes.length} node${clipboard.nodes.length > 1 ? 's' : ''} here`, shortcut: 'Cmd V', onSelect: () => pasteClipboard() })
+        if (clipboard) items.push({ id: 'paste', label: `Paste ${clipboard.nodes.length} node${clipboard.nodes.length > 1 ? 's' : ''} here`, shortcut: 'Cmd V', onSelect: () => pasteClipboard(t.at) })
       }
       if (canEdit) items.push({ id: 'layout', label: 'Auto-layout board', separatorBefore: items.length > 0, onSelect: () => void autoLayout() })
       items.push({ id: 'fit-all', label: 'Fit to screen', separatorBefore: items.length > 0, onSelect: () => board.clusters.length && fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) })
@@ -467,10 +475,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   }, [store, showToast])
 
   const pasteClipboard = useCallback(
-    (at?: { x: number; y: number }) => {
+    (worldAtPoint?: { x: number; y: number }) => {
       if (!clipboard) return
-      const where = at ?? { x: camera.mouseRef.current.x, y: camera.mouseRef.current.y }
-      const world = screenToWorld(camera.camRef.current, where.x, where.y)
+      // From the keyboard: the cursor's world point. From the menu: the right-clicked world point.
+      const world = worldAtPoint ?? screenToWorld(camera.camRef.current, camera.mouseRef.current.x, camera.mouseRef.current.y)
       const { ops, ids } = pasteNodes(store.getSnapshot(), clipboard, world.x, world.y)
       const r = store.commit(ops)
       if (!r.ok) return showToast(`Couldn't paste: ${r.errors[0]?.message}`)
@@ -787,15 +795,19 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   // Cmd/Ctrl+K opens the command palette from anywhere on the board.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (isTyping() || live.current.sub || live.current.wheel || live.current.look || live.current.paletteOpen) return
       const mod = e.metaKey || e.ctrlKey
-      if (mod && !e.altKey && e.key.toLowerCase() === 'k') {
+      // Cmd/Ctrl+K opens the palette from anywhere except a sub-canvas, even from a text field.
+      if (mod && !e.altKey && e.key.toLowerCase() === 'k' && !live.current.sub) {
         e.preventDefault()
         setPaletteOpen(true)
-      } else if (mod && e.key.toLowerCase() === 'c' && live.current.selection.length) {
+        return
+      }
+      if (isTyping() || live.current.sub || live.current.wheel || live.current.look || live.current.paletteOpen) return
+      const hasTextSelection = !(window.getSelection()?.isCollapsed ?? true)
+      if (mod && e.key.toLowerCase() === 'c' && live.current.selection.length && !hasTextSelection) {
         e.preventDefault()
         copySelection()
-      } else if (mod && e.key.toLowerCase() === 'v' && clipboard) {
+      } else if (mod && e.key.toLowerCase() === 'v' && clipboard && canEdit) {
         e.preventDefault()
         pasteClipboard()
       } else if (mod && e.key.toLowerCase() === 'd' && live.current.selection.length && canEdit) {

@@ -6,6 +6,7 @@
 import type { Op } from '../shared/ops'
 import type { EdgeLabel } from '../shared/types'
 import type { BoardSnapshot, Cluster, ClusterTheme, GraphEdge, GraphNode, Id, NodeKind } from '../shared/types'
+import { NODE_H, NODE_W } from '../theme'
 
 export const newId = (): Id => crypto.randomUUID()
 
@@ -142,8 +143,6 @@ export function branchOut(board: BoardSnapshot, from: Id, x: number, y: number, 
   return { id: b.id, ops: [...b.ops, { op: 'add_edge', id: newId(), from, to: b.id, label }] }
 }
 
-const NODE_W = 210
-const NODE_H = 92
 
 /** A box around the given nodes, and the nodes moved into it, as one batch. */
 export function groupIntoBox(board: BoardSnapshot, ids: readonly Id[]): Built | null {
@@ -204,8 +203,6 @@ export function pasteNodes(board: BoardSnapshot, clip: Clipboard, x: number, y: 
 
 /** Snap threshold in world units: node edges and centres within this of another node's align. */
 export const SNAP = 6
-const SNAP_W = 210
-const SNAP_H = 92
 
 /**
  * Nudge a moving node so an edge or centre within SNAP of another node's lines up exactly.
@@ -214,7 +211,7 @@ const SNAP_H = 92
 export function snapPosition(
   moving: { x: number; y: number },
   others: readonly { x: number; y: number }[],
-  size = { w: SNAP_W, h: SNAP_H },
+  size = { w: NODE_W, h: NODE_H },
 ): { x: number; y: number; guides: { v: number[]; h: number[] } } {
   const vx = [moving.x, moving.x + size.w / 2, moving.x + size.w]
   const hy = [moving.y, moving.y + size.h / 2, moving.y + size.h]

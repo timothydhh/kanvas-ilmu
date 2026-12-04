@@ -216,3 +216,20 @@ describe('snapPosition', () => {
     expect(r.y).toBe(210)
   })
 })
+
+describe('snapPosition does not trap a slow drag (review #119)', () => {
+  it('a node dragged in small steps past a guide reaches the far side', () => {
+    // Model the fixed drag loop: accumulate raw dx, snap a copy for display each step.
+    const other = { x: 100, y: 0 }
+    let raw = { x: 100, y: 500 } // aligned to other's left edge at the start
+    let shown = raw
+    for (let i = 0; i < 40; i++) {
+      raw = { x: raw.x + 5, y: raw.y } // 5px per event, under SNAP
+      const snapped = snapPosition(raw, [other])
+      shown = snapped
+    }
+    expect(raw.x).toBe(300) // raw advanced the full 40*5
+    // shown may snap near a line, but it tracks raw, not a stuck 100
+    expect(shown.x).toBeGreaterThan(250)
+  })
+})
