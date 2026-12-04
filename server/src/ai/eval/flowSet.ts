@@ -11,6 +11,7 @@ import { describeIssues } from '../jobSchema'
 import { MemoryAiPorts } from '../memoryPorts'
 import type { ModelAdapter } from '../model'
 import { prepareJob, streamJob } from '../runJob'
+import type { RunOptions } from './run'
 
 /**
  * Flow C eval (C2.3, Study Friend FR7 to FR10): scripted conversations on a fixed board. Each turn says something,
@@ -86,6 +87,8 @@ export interface FlowSetResult {
   set: string
   model: string
   cases: FlowCaseResult[]
+  /** Cases left out because the run was told to stop, e.g. at its cost cap. */
+  skipped: number
 }
 
 export function isFlowSetFile(file: string): boolean {
@@ -187,10 +190,13 @@ function checkTurn(expect: z.infer<typeof TurnSchema>['expect'], events: AiStrea
   return null
 }
 
-export async function runFlowSet(set: FlowSet, model: ModelAdapter): Promise<FlowSetResult> {
+export async function runFlowSet(set: FlowSet, model: ModelAdapter, options: RunOptions = {}): Promise<FlowSetResult> {
   const cases: FlowCaseResult[] = []
-  for (const c of set.cases) cases.push(await runFlowCase(c, model))
-  return { set: set.name, model: model.model, cases }
+  for (const c of set.cases) {
+    if (options.stop?.()) break
+    cases.push(await runFlowCase(c, model))
+  }
+  return { set: set.name, model: model.model, cases, skipped: set.cases.length - cases.length }
 }
 
 /** A plain-text table and the pass count, then why each failed case failed. */
@@ -208,7 +214,7 @@ export function formatFlowResult(result: FlowSetResult): string {
     line(header),
     ...rows.map(line),
     '',
-    `Total: ${passed}/${result.cases.length} conversations went as expected; ${tokens} tokens, $${cost.toFixed(4)}`,
+    `Total: ${passed}/${result.cases.length} conversations went as expected${result.skipped ? ` (${result.skipped} not run)` : ''}; ${tokens} tokens, $${cost.toFixed(4)}`,
   ]
   const failures = result.cases.filter((c) => !c.pass)
   if (failures.length) out.push('', 'Failed cases:', ...failures.map((c) => `  ${c.id}: ${c.detail ?? 'failed'}`))

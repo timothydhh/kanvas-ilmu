@@ -8,9 +8,32 @@ npm run eval                          # every set in evals/sets/
 npm run eval -- ../evals/sets/smoke.json
 ```
 
-It exits with 1 when a case fails a hard check, and 2 when a set file is invalid.
+It exits with 1 when a case fails a hard check, and 2 when a set file or an option is invalid.
 
-Only the fake model exists so far, so today the sets prove the pipeline runs end to end and nothing about map quality. Eval set v1 (C1.10) adds ~20 real syllabi, decks and briefs, and its numbers go into every PR that changes a prompt or a model.
+By default the sets run on the fake model, which proves the pipeline runs end to end and nothing about map quality. For that, run them on a real model (below). Eval set v1 (C1.10) adds ~20 real syllabi, decks and briefs, and its numbers go into every PR that changes a prompt or a model.
+
+## Real models
+
+A real model runs only when `--model` names it, so `npm run eval` on its own (and in CI) never costs anything.
+
+```bash
+cd server
+npm run eval -- --model anthropic:claude-opus-5-5
+npm run eval -- --files ~/kanvas-eval-files --model anthropic:claude-opus-5-5 --model anthropic:claude-sonnet-5-5 --max-cost 20
+```
+
+- `--model provider:model`: written as for `AI_MODEL`. Repeat it to compare models. Each model runs every set, and a table at the end compares them. Only `anthropic` has an adapter so far.
+- **The key** comes from `server/.env`, the file the server reads: `ANTHROPIC_API_KEY`. If it's missing, the command says which one to set.
+- `--effort low|medium|high|xhigh|max`: defaults to `AI_EFFORT`, else `medium`, as on the server.
+- `--max-cost <usd>`: the most the whole run may spend, all models together. The default is $5.
+  - At the cap, the case that's running finishes, the rest is left out, and the tables say how many cases didn't run.
+  - A model with no known price stops after its first call, since the cap can't hold without one.
+- `--files <folder>`: one `generate_map` case per file in the folder, as if it were uploaded. Hidden files are skipped.
+  - Use it for the C1.10 course files, and keep them outside the repo.
+  - With `--files` and no set files named, only the folder runs.
+- Find sets need no model, so they run once.
+
+`first ms` is the time to the first ops event. C1.5 wants that under 10 s for a file, and the total line gives the median and the slowest. `cost` is worked out from the usage the provider reports, at list prices.
 
 ## Case format
 
@@ -24,6 +47,7 @@ Only the fake model exists so far, so today the sets prove the pipeline runs end
 ```
 
 - `board`: `empty`, or `sample` for `src/shared/fixtures/sampleBoard.ts`.
+- `file`: optional. A file uploaded before the job, as a path relative to the set file. The request reads it as `{ "kind": "file", "fileId": "eval-file" }`.
 - `request`: a C-3 `AiJobRequest` without `boardId` and `baseVersion`, which the runner fills in.
 - `expect.nodes`: inclusive range for the number of new nodes. Leave it out to only report the count.
 - `expect.maxDuplicateRate`: highest share of new nodes whose title repeats another node, from 0 to 1. Default 0.
@@ -85,4 +109,4 @@ A set with `"kind": "friend"` runs whole Friend conversations (C1.11). A simulat
 - `answers`: what the student replies to each question, in order. Past the end they tap the first chip.
 - `board`: `empty` or `sample`, as for job sets.
 
-On the fake model this checks the engine, its memory and the map pipeline, not how good the questions are. Real-model runs come with C1.10.
+On the fake model this checks the engine, its memory and the map pipeline, not how good the questions are. Run it with `--model` for that.

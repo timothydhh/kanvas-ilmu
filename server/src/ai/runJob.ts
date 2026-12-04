@@ -9,8 +9,10 @@ import { focusOnProposal, friendTurn, openConversation, usageEvent, type FriendW
 import { ModelError, usageOfError, type ModelAdapter, type ModelUsage, type StructuredRequest } from './model'
 import type { AiBoard, AiCaller, AiConversation, AiFile, AiJobFinish, AiPorts, OutlineCachePort, OutlineKey } from './ports'
 import { EXPAND_SYSTEM, expandMessages, outlineMessages, outlineSystem, retryNote, type OutlineMaterial } from './prompts'
+import type { ExtractedPage } from './extract/index'
 import { ExtractError, fileMaterial } from './extract/material'
 import { fileHashOf, outlineCacheKey, readCachedOutline, storeOutline } from './outline'
+import { keepReadPages, nodePassages } from './passages'
 import { BoxMapSchema } from './stream/boxes'
 import { placeBoxes, type PlaceBoxesOptions } from './stream/placeBoxes'
 import { capture, streamMap, type StreamedMap } from './stream/streamMap'
@@ -80,6 +82,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
   const newId = deps.newId ?? ((prefix: string) => `${prefix}-${randomUUID()}`)
   const now = deps.now ?? (() => new Date())
   const chunkSize = deps.chunkSize ?? 6
+  const logError = deps.logError ?? ((message: string, err: unknown) => console.error(message, err))
   const usesModel = request.kind !== 'import_markdown'
   const started = Date.now()
   // Summed over every model call, failed ones included, so a retry never hides what it cost.
@@ -133,6 +136,8 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     const warnings: string[] = []
     const ingested = turn?.work ? friendMaterial(turn.work, warnings) : await ingest(job, warnings, signal, () => now().getTime())
     yield progress('ingest')
+    // Runs alongside the outline, so the first node isn't kept waiting. It never throws.
+    const keeping = job.file && ingested?.pages ? keepReadPages(ports.chunks, caller, job.file.id, ingested.pages, logError) : undefined
     if (request.baseVersion < board.version) warnings.push('The board changed since you asked; this proposal is based on the latest version.')
 
     signal?.throwIfAborted()
@@ -197,7 +202,9 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     const expand: { nodeId: Id; mode: ExpandMode; selection?: string } | null = request.kind === 'expand_node' ? request : turn?.work?.kind === 'expand' ? turn.work : null
     if (expand) {
       const node = board.snapshot.nodes.find((n) => n.id === expand.nodeId) as GraphNode
-      const call = { task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(board.snapshot, node, expand.mode, { selection: expand.selection }), schema: ExpandDraftSchema, signal }
+      const chunks = await nodePassages(ports.chunks, caller, board.snapshot, node, { selection: expand.selection, logError })
+      const messages = expandMessages(board.snapshot, node, expand.mode, { selection: expand.selection, chunks })
+      const call = { task: 'expand', system: EXPAND_SYSTEM, messages, schema: ExpandDraftSchema, signal }
       // A draft whose every node repeats a title already here is retried like an unusable outline.
       const usable = (output: ExpandDraft): Usable<ExpandDraft> =>
         dropKnownTitles(output.nodes, board.snapshot, node.id).kept.length ? { ok: true, value: output } : { ok: false, problems: ['Every new node repeated a title the message already lists.'] }
@@ -215,7 +222,6 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
       for (const message of warnings) yield { type: 'warning', message }
       yield progress('outline')
       const { material, shown, timedOut } = ingested!
-      const logError = deps.logError ?? ((message: string, err: unknown) => console.error(message, err))
       const boxes = outlineOps({
         model,
         material,
@@ -242,6 +248,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
 
     if (turn) yield* focusOnProposal(ops)
     if (spent.usage) yield usageEvent(spent.usage)
+    await keeping
     await finish({ status: 'done' })
     yield { type: 'done', batch: batchOf(ops) }
   } catch (err) {
@@ -352,12 +359,13 @@ function addUsage(a: ModelUsage, b: ModelUsage): ModelUsage {
 }
 
 /** The outline's material for a Friend turn that builds a map: the goal, or the attached file it read (FR10). */
-function friendMaterial(work: FriendWork, warnings: string[]): { material: OutlineMaterial; shown: number[]; timedOut?: boolean } | null {
+function friendMaterial(work: FriendWork, warnings: string[]): { material: OutlineMaterial; shown: number[]; pages?: ExtractedPage[]; timedOut?: boolean } | null {
   // A starter map comes from a goal, not a file, so it has no pages to ground in.
   if (work.kind === 'map') return { material: { topic: work.topic }, shown: [] }
   if (work.kind !== 'file') return null
   if (work.warning) warnings.push(work.warning)
-  return { material: work.material, shown: work.shown, ...(work.timedOut ? { timedOut: true } : {}) }
+  // Its pages are kept for later grounding, as for a file given to generate_map.
+  return { material: work.material, shown: work.shown, pages: work.pages, ...(work.timedOut ? { timedOut: true } : {}) }
 }
 
 /** `shown`: the pages or slides whose text is in the material, for grounding. */
@@ -366,7 +374,7 @@ async function ingest(
   warnings: string[],
   signal: AbortSignal | undefined,
   now: () => number,
-): Promise<{ material: OutlineMaterial; shown: number[]; timedOut?: boolean } | null> {
+): Promise<{ material: OutlineMaterial; shown: number[]; pages?: ExtractedPage[]; timedOut?: boolean } | null> {
   if (request.kind !== 'generate_map') return null
   const input = request.input
   if (input.kind === 'topic') return { material: { topic: input.topic }, shown: [] }
@@ -375,9 +383,9 @@ async function ingest(
   if (!file) throw new StreamError('input_unreadable', "Can't read this file.")
   // Small files are read inline for now; long ones are cut to the prompt budget with a warning.
   try {
-    const { material, shown, warning, timedOut } = await fileMaterial(file, { signal, now })
+    const { material, shown, pages, warning, timedOut } = await fileMaterial(file, { signal, now })
     if (warning) warnings.push(warning)
-    return { material, shown, timedOut }
+    return { material, shown, pages, timedOut }
   } catch (err) {
     if (err instanceof ExtractError) throw new StreamError('input_unreadable', err.message)
     throw err

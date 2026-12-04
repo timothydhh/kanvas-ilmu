@@ -74,7 +74,7 @@ export type FriendWork =
   /** A starter map for a goal (Flow A): the `generate_map` pipeline with a topic. */
   | { kind: 'map'; topic: string }
   /** A map of the attached file (FR10): the `generate_map` pipeline with the file, grounded in its pages. */
-  | { kind: 'file'; material: FileMaterial; shown: number[]; warning?: string; timedOut?: boolean }
+  | { kind: 'file'; material: FileMaterial; shown: number[]; pages: ExtractedPage[]; warning?: string; timedOut?: boolean }
   /** The `expand_node` pipeline on a node (FR8). */
   | { kind: 'expand'; nodeId: Id; mode: ExpandMode }
   /** A proposal the engine built with no further model call. `deleteWarning` goes after its deletes (C-3). */
@@ -352,8 +352,8 @@ type Read = { material: Omit<Extract<FriendWork, { kind: 'file' }>, 'kind'>; pro
 /** Read before the model call, so a file that can't be read gets an answer in chat rather than a failed job. */
 async function readAttached(file: AiFile, deps: FriendTurnDeps): Promise<Read> {
   try {
-    const { material, shown, warning, timedOut } = await fileMaterial(file, { signal: deps.signal, now: deps.now })
-    return { material: { material, shown, ...(warning ? { warning } : {}), ...(timedOut ? { timedOut } : {}) } }
+    const { material, shown, pages, warning, timedOut } = await fileMaterial(file, { signal: deps.signal, now: deps.now })
+    return { material: { material, shown, pages, ...(warning ? { warning } : {}), ...(timedOut ? { timedOut } : {}) } }
   } catch (err) {
     if (err instanceof ExtractError) return { problem: err.message }
     throw err
