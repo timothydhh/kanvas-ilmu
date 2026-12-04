@@ -6,7 +6,7 @@
  * Every backend call the app makes goes through `KanvasApi`. There are two
  * implementations:
  *   - mock (Track A): in-memory + localStorage, selected with VITE_API=mock
- *   - real (Track B): Supabase Auth + the Kanvas server
+ *   - real (Track B): Supabase Auth + the KNOT server
  * Components never call Supabase, providers, or fetch() directly.
  *
  * Errors: every method rejects with an `ApiError` (see `isApiError`).

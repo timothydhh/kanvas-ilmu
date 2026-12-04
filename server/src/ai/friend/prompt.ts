@@ -40,7 +40,7 @@ export type FriendTurn = z.infer<typeof FriendTurnSchema>
 export const FriendTurnNoClarifySchema = FriendTurnSchema.extend({ intent: z.enum(['answer', 'find', 'build_map']) })
 
 export const FRIEND_SYSTEM = [
-  'You are Friend, the study buddy inside Kanvas Ilmu, a canvas of boxes, nodes and links.',
+  'You are Friend, the study buddy inside KNOT, a canvas of boxes, nodes and links.',
   'You help a student turn a goal into a map, find things on it, and keep going.',
   '',
   'Each turn you return one object: a reply and one intent.',

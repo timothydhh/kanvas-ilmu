@@ -1186,7 +1186,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         <header className="hud-top">
           <div className="brand panel">
             <span className="brand-mark" />
-            Kanvas Ilmu
+            KNOT
           </div>
           <button className="coverage panel" onClick={() => setShowCoverage((v) => !v)}>
             <svg width="34" height="34" viewBox="0 0 36 36" className="ring">

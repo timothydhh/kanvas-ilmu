@@ -1,6 +1,6 @@
-# Kanvas Ilmu
+# KNOT
 
-A spatial 2D knowledge-graph learning workspace. Syllabus topics become nodes on
+A spatial 2D knowledge-graph learning workspace (formerly Kanvas Ilmu). Syllabus topics become nodes on
 an explorable canvas with game-inspired navigation: Apple-style kinetic camera,
 fog of war, a radial inventory wheel, and nested material sub-canvases.
 
