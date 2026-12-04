@@ -9,7 +9,7 @@ export interface StreamedMap extends PlacedBoxes {
   complete: boolean
   /** The boxes that passed the schema, as the model wrote them, for the outline cache. */
   boxes: Box[]
-  /** Boxes left out for their shape or for the box limit. */
+  /** Boxes left out for their shape or for the box limit, and checks left out for their shape. */
   leftOut: number
 }
 
@@ -29,7 +29,7 @@ export async function* streamMap(model: ModelAdapter, request: StructuredRequest
   const placed = yield* placeBoxes(keep(capture(readBoxes(text), (v) => (read = v)), boxes), o)
   // Both are set: placeBoxes reads the boxes to their end, which reads the text to its end.
   const { usage, complete } = end!
-  const { invalid, overLimit } = read!
+  const { invalid, overLimit, invalidChecks } = read!
 
   if (!placed.nodes) {
     const empty = !complete ? 'The answer was cut off before its first box ended.' : invalid ? 'No box was in the requested shape.' : 'The answer had no boxes.'
@@ -39,8 +39,10 @@ export async function* streamMap(model: ModelAdapter, request: StructuredRequest
   const warnings = [...placed.warnings]
   if (invalid) warnings.push(`Left out ${plural(invalid, 'box', 'boxes')} the model wrote in the wrong shape.`)
   if (overLimit) warnings.push(`Left out ${plural(overLimit, 'box', 'boxes')} past the ${MAX_STREAM_BOXES}-box limit.`)
+  if (invalidChecks) warnings.push(`Left out ${plural(invalidChecks, 'check', 'checks')} on the material that the model wrote in the wrong shape.`)
   if (!complete) warnings.push("The model's answer was cut off, so the map may be missing its last boxes.")
-  return { ...placed, warnings, usage, complete, boxes, leftOut: invalid + overLimit }
+  // A box kept without a broken check isn't the whole answer, so it isn't cached either.
+  return { ...placed, warnings, usage, complete, boxes, leftOut: invalid + overLimit + invalidChecks }
 }
 
 /** Passes the boxes through, keeping each in `into`. */

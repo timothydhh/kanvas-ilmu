@@ -159,14 +159,18 @@ export function placeExpandDraft(draft: ExpandDraft, node: GraphNode, mode: Expa
       clusterId: node.clusterId,
       kind: 'concept',
       title: n.title,
-      // A node at the world's edge would otherwise push its new neighbors out of bounds.
-      x: Math.min(node.x + i * CELL_W, LIMITS.world.maxX),
-      y: Math.min(node.y + CELL_H, LIMITS.world.maxY),
+      ...belowNode(node, i),
       ...(n.takeaway ? { data: { takeaway: n.takeaway } } : {}),
     })
     ops.push({ op: 'add_edge', id: newId('e'), from: id, to: node.id, ...edge })
   })
   return ops
+}
+
+/** Where the `i`th new node next to `node` goes: in a row under it, as expand places them. */
+export function belowNode(node: GraphNode, i: number): { x: number; y: number } {
+  // A node at the world's edge would otherwise push its new neighbors out of bounds.
+  return { x: Math.min(node.x + i * CELL_W, LIMITS.world.maxX), y: Math.min(node.y + CELL_H, LIMITS.world.maxY) }
 }
 
 /** Most nodes one Markdown import may add. Higher than a model proposal, because the outline is the user's own. */

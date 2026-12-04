@@ -12,7 +12,7 @@
  * Errors: every method rejects with an `ApiError` (see `isApiError`).
  */
 
-import type { AiJobOutcome, AiJobRequest, AiStreamEvent } from './ai'
+import type { AiJobOutcome, AiJobRequest, AiKeyTestRequest, AiKeyTestResult, AiStreamEvent } from './ai'
 import type { BatchError, OpBatch } from './ops'
 import type { BoardSnapshot, Id, IsoDate, MasteryStatus } from './types'
 
@@ -291,6 +291,11 @@ export interface KanvasApi {
     run(request: AiJobRequest, signal?: AbortSignal): AsyncIterable<AiStreamEvent>
     /** Report what the user accepted. Feeds the acceptance-rate metric (PRD §12). */
     reportOutcome(jobId: Id, outcome: AiJobOutcome): Promise<void>
+    /**
+     * Check a provider API key before saving it (BYOK). A key or model that fails the check resolves
+     * `{ ok: false }`; the call rejects only when it can't be made (signed out, invalid input, offline).
+     */
+    testKey(request: AiKeyTestRequest): Promise<AiKeyTestResult>
   }
 
   /** Save state across all pending writes. */

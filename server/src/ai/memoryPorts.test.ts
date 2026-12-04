@@ -1,3 +1,4 @@
+import { describe, expect, it } from 'vitest'
 import { sampleBoard } from '../../../src/shared/fixtures/sampleBoard'
 import { MemoryAiPorts } from './memoryPorts'
 import { describePortsContract } from './ports.contract'
@@ -27,4 +28,22 @@ describePortsContract('MemoryAiPorts', async () => {
     ownerAnthropicKey: 'sk-test-owner',
     readJob: async (id) => ports.job(id),
   }
+})
+
+describe('MemoryAiPorts: private progress (Friend FR7, FR9)', () => {
+  it("gives each caller only their own mastery, and the tracking setting only once it is set", async () => {
+    const ports = new MemoryAiPorts()
+    ports.addBoard('b1', { projectId: 'p1', snapshot: sampleBoard, members: { ana: 'owner', bo: 'editor' } })
+    ports.setProgress('b1', 'ana', 'n1', 'mastered')
+    ports.setProgress('b1', 'ana', 'n2', 'learning')
+    ports.setProgress('b1', 'bo', 'n1', 'review')
+
+    expect(await ports.boards.get({ id: 'ana' }, 'b1')).toMatchObject({ progress: { n1: 'mastered', n2: 'learning' } })
+    expect((await ports.boards.get({ id: 'bo' }, 'b1')).progress).toEqual({ n1: 'review' })
+    expect(await ports.boards.get({ id: 'ana' }, 'b1')).not.toHaveProperty('progressTracking')
+
+    ports.setProgressTracking('b1', 'ana', false)
+    expect(await ports.boards.get({ id: 'ana' }, 'b1')).toMatchObject({ progressTracking: false })
+    expect(await ports.boards.get({ id: 'bo' }, 'b1')).not.toHaveProperty('progressTracking')
+  })
 })

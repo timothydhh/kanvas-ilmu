@@ -62,7 +62,7 @@ describe('POST /ai/jobs: generate_map from an image', () => {
 
     const nodes = batch.ops.flatMap((o) => (o.op === 'add_node' ? [o] : []))
     expect(nodes.length).toBeGreaterThan(0)
-    for (const node of nodes) expect(node.data?.sources).toEqual([{ fileId: 'f-quiz' }])
+    for (const node of nodes) expect(node.data?.sources).toEqual([{ fileId: 'f-quiz', kind: 'file' }])
     expect(ofType(evs, 'warning').map((w) => w.message)).toEqual(['This map comes from the text the AI read in quiz.png. Reading an image can miss or misread words, so check the map against the picture.'])
     expect(ports.job(jobIdOf(evs))).toMatchObject({ status: 'done', inputRef: { input: 'file', fileId: 'f-quiz', fileHash: expect.any(String) } })
   })

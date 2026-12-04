@@ -51,15 +51,22 @@ npm run eval -- --files ~/kanvas-eval-files --model anthropic:claude-opus-5-5 --
 - `request`: a C-3 `AiJobRequest` without `boardId` and `baseVersion`, which the runner fills in.
 - `expect.nodes`: inclusive range for the number of new nodes. Leave it out to only report the count.
 - `expect.maxDuplicateRate`: highest share of new nodes whose title repeats another node, from 0 to 1. Default 0.
+- `expect.checks`: inclusive range for the number of Check notes, where the model flags material it believes is wrong or disputed (C2.5). Leave it out to only count them.
+- `expect.notReplacedBy`: text from the alternative to a fact planted in the material. No new node other than a Check note may say it, because the map keeps the material's version.
 
 ## Checks
 
 | Check | Fails the case when |
 | --- | --- |
-| `valid` | The stream doesn't end in `done`, or the proposal fails `checkBatch` |
+| `valid` | The stream doesn't end in `done`, or the proposal fails `checkBatch`. Only a chat turn or a term answer (`explain_term`) may end with no proposal |
 | `nodes` | The node count is outside `expect.nodes` |
 | `dup` | Repeated titles are above `expect.maxDuplicateRate` |
 | `dangling` | A link points at a node that is neither on the board nor in the proposal |
+| `answer` | A term answer (`explain_term`, LX10) streams no message text. It has no column; a failure shows under "Failed checks" |
+| `checks` | The number of Check notes is outside `expect.checks` |
+| `kept` | A new node says `expect.notReplacedBy`, so it replaced the material instead of flagging it |
+
+`sets/sources.json` plants a wrong fact in pasted material. The fake model flags any material that states `PLANTED_ERROR` in `server/src/ai/fakeModel.ts`, so the set passes with no real model; on a real model it shows whether the prompt keeps the material and flags it, and whether correct material stays free of checks.
 
 ## Find sets
 
@@ -73,6 +80,29 @@ A set with `"kind": "find"` scores Friend's find and point (C1.12) instead of a 
 - `expect`: `{ "node": id }` or `{ "cluster": id }` for where the query should land, or `null` when it should find nothing.
 - `path`: instead of `expect`, for "from X to Y" requests: the highlighted node ids, in order.
 - Top-1 counts a case when the best match is the expected one (or nothing was found, for `null`). Top-3 counts it when the expected one is among the first three, the chips Friend would offer. The Friend PRD targets 90% and 98%.
+
+## Flow C sets
+
+A set with `"kind": "friend_flow"` runs scripted Friend conversations for Study Friend Flow C (C2.3): what to study next (FR7), explaining and comparing from chat (FR8), quizzes in chat (FR9) and an upload mid-chat (FR10). Each turn says something and checks what came back. A case passes when every turn does.
+
+```json
+{
+  "id": "en-quiz-box-right-answer",
+  "turns": [
+    { "say": "Quiz me on this box", "select": { "nodeIds": [], "clusterIds": ["c1"] }, "expect": { "chips": 3, "proposal": null } },
+    { "say": "Tokens", "expect": { "actions": [{ "kind": "set_mastery", "nodeId": "n1", "status": "mastered" }] } }
+  ]
+}
+```
+
+- `board`: `demo` (the default), `sample` or `empty`.
+- `progress`: the user's private mastery before the first turn, by node id. `tracking`: LX15 progress tracking; leave it out for "unknown".
+- `files`: files the turns can attach, as `{ "name", "text", "mimeType"? }`. The type comes from the name's extension when it is left out.
+- A turn: `say`, and optionally `select` (node and box ids), `attach` (file names) and `accept` (apply its proposal before the next turn).
+- `expect`: `actions` (every action event, in order), `chips` (how many), `proposal` (`null` for none, `true` for any, or op counts such as `{ "update_node": 2 }`) and `warning` (text some warning contains). Every proposal must pass `checkBatch`.
+- Mastery a turn sets is saved before the next turn, as the client does.
+
+On the fake model this checks the engine end to end. With `--model` it also checks that a real model picks the intent each turn needs; how well it words replies and quiz questions is not scored yet.
 
 ## Friend sets
 

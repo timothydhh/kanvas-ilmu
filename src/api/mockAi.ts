@@ -3,7 +3,8 @@
  * request without calling any model, and streams it the way the real server will.
  * The real server computes layout; the mock lays out a simple grid so ghost cards have positions.
  */
-import type { AiJobRequest, AiStreamEvent } from '../shared/ai'
+import { MAX_API_KEY_LENGTH, type AiJobRequest, type AiKeyTestRequest, type AiKeyTestResult, type AiStreamEvent } from '../shared/ai'
+import type { ApiError } from '../shared/api'
 import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../shared/ops'
 import type { BoardSnapshot, ClusterTheme, EdgeLabel, Id } from '../shared/types'
 
@@ -141,6 +142,36 @@ async function* mockChat(req: Extract<AiJobRequest, { kind: 'chat' }>, jobId: Id
   yield { type: 'done', batch: null }
 }
 
+/**
+ * A canned term-menu answer (LX10): a short message, then the term as one proposed card under the node,
+ * or for `related` a highlight on the node's links and no proposal.
+ */
+async function* mockTerm(req: Extract<AiJobRequest, { kind: 'explain_term' }>, board: { snapshot: BoardSnapshot; version: number }, jobId: Id, batchId: Id, signal: AbortSignal | undefined, d: MockAiDeps): AsyncGenerator<AiStreamEvent> {
+  yield { type: 'job', jobId, batchId, kind: 'explain_term' }
+  await d.sleep(40)
+  if (signal?.aborted) return yield { type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false }
+  const messageId = d.newId('msg')
+  yield { type: 'message_start', messageId }
+  yield { type: 'message_delta', messageId, text: `Mock ${req.action} for “${clip(req.term, 40)}”.` }
+  yield { type: 'message_end', messageId }
+  const n = board.snapshot.nodes.find((k) => k.id === req.nodeId)
+  if (req.action === 'related' || !n) {
+    const linked = board.snapshot.edges.flatMap((e) => (e.from === req.nodeId ? [e.to] : e.to === req.nodeId ? [e.from] : []))
+    if (linked.length) yield { type: 'action', action: { kind: 'highlight', nodeIds: linked } }
+    return yield { type: 'done', batch: null }
+  }
+  const id = d.newId('n')
+  const ops: Op[] = [
+    { op: 'add_node', id, clusterId: n.clusterId, kind: 'concept', title: clip(req.term), x: n.x, y: n.y + CELL_H },
+    { op: 'add_edge', id: d.newId('e'), from: id, to: n.id, label: 'part of' },
+  ]
+  yield { type: 'ops', ops }
+  yield {
+    type: 'done',
+    batch: { batchId, schemaVersion: OP_SCHEMA_VERSION, boardId: req.boardId, author: { type: 'ai', id: jobId }, ops, state: 'proposed', baseVersion: board.version, createdAt: d.now() },
+  }
+}
+
 export async function* runMockAi(req: AiJobRequest, signal: AbortSignal | undefined, d: MockAiDeps): AsyncGenerator<AiStreamEvent> {
   const { snapshot, version } = d.board(req.boardId)
   const jobId = d.newId('job')
@@ -148,6 +179,7 @@ export async function* runMockAi(req: AiJobRequest, signal: AbortSignal | undefi
   const cancelled = (): AiStreamEvent => ({ type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false })
 
   if (req.kind === 'chat') return yield* mockChat(req, jobId, batchId, signal, d)
+  if (req.kind === 'explain_term') return yield* mockTerm(req, { snapshot, version }, jobId, batchId, signal, d)
   yield { type: 'job', jobId, batchId, kind: req.kind }
   const stages = ['ingest', 'outline', 'connect', 'validate', 'layout'] as const
   const ops: Op[] = []
@@ -185,4 +217,29 @@ export async function* runMockAi(req: AiJobRequest, signal: AbortSignal | undefi
   }
   yield { type: 'usage', model: 'mock', tokensIn: 0, tokensOut: ops.length * 12, costUsd: 0 }
   yield { type: 'done', batch }
+}
+
+const KEY_PREFIX: Partial<Record<AiKeyTestRequest['provider'], string>> = { anthropic: 'sk-ant-', openai: 'sk-' }
+const MODEL_PREFIX: Partial<Record<AiKeyTestRequest['provider'], string>> = { anthropic: 'claude-', openai: 'gpt-' }
+const PRINTABLE = /^[\x21-\x7e]+$/
+
+/**
+ * `ai.testKey` without a provider. Same input rules as the server; throws an ApiError for bad input.
+ * Only Anthropic and OpenAI keys can be checked. A key passes when it starts like that provider's keys
+ * ("sk-ant-", "sk-") and a model when it starts like their model ids ("claude-", "gpt-"), so every answer can be tried.
+ */
+export function mockTestKey(req: AiKeyTestRequest): AiKeyTestResult {
+  const invalid = (message: string): ApiError => ({ kind: 'api_error', code: 'invalid_input', message, retryable: false })
+  const apiKey = typeof req?.apiKey === 'string' ? req.apiKey.trim() : ''
+  const model = typeof req?.model === 'string' ? req.model.trim() : req?.model
+  if (!['anthropic', 'openai', 'gemini', 'openrouter', 'ollama'].includes(req?.provider)) throw invalid('Unknown provider')
+  if (!apiKey || apiKey.length > MAX_API_KEY_LENGTH || !PRINTABLE.test(apiKey)) throw invalid('Invalid API key')
+  if (model !== undefined && (typeof model !== 'string' || !model || model.length > 100 || !PRINTABLE.test(model))) throw invalid('Invalid model')
+
+  const keyPrefix = KEY_PREFIX[req.provider]
+  const modelPrefix = MODEL_PREFIX[req.provider]
+  if (!keyPrefix || !modelPrefix) return { ok: false, code: 'unsupported', message: 'Testing keys for this provider is not supported yet.', retryable: false }
+  if (!apiKey.startsWith(keyPrefix)) return { ok: false, code: 'provider_auth', message: 'The AI provider rejected the API key.', retryable: false }
+  if (model !== undefined && !model.startsWith(modelPrefix)) return { ok: false, code: 'model_unavailable', message: 'The key works, but this model is not available to it.', retryable: false }
+  return { ok: true }
 }

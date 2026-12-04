@@ -411,3 +411,51 @@ describe('real AI client: reportOutcome', () => {
     await expect(ai.reportOutcome('job-1', outcome)).rejects.toMatchObject({ kind: 'api_error', code: 'offline', retryable: true })
   })
 })
+
+// ---------------------------------------------------------------- key test
+
+describe('real AI client: testKey', () => {
+  const request = { provider: 'anthropic', apiKey: 'sk-ant-secret', model: 'claude-opus-5-5' } as const
+
+  it('POSTs the request to /ai/keys/test and resolves with the answer', async () => {
+    const { ai, calls } = setup(() => json(200, { ok: true }))
+    await expect(ai.testKey(request)).resolves.toEqual({ ok: true })
+    expect(calls[0].url).toBe('https://api.test/ai/keys/test')
+    expect(calls[0].init.method).toBe('POST')
+    expect(calls[0].init.headers).toMatchObject({ Authorization: 'Bearer tok', 'Content-Type': 'application/json' })
+    expect(JSON.parse(String(calls[0].init.body))).toEqual(request)
+  })
+
+  it('resolves a failed check instead of rejecting, keeping codes it does not know', async () => {
+    const failed = { ok: false, code: 'provider_auth', message: 'The AI provider rejected the API key.', retryable: false }
+    await expect(setup(() => json(200, failed)).ai.testKey(request)).resolves.toEqual(failed)
+    const newer = { ok: false, code: 'key_expired', message: 'Expired.', retryable: false }
+    await expect(setup(() => json(200, newer)).ai.testKey(request)).resolves.toEqual(newer)
+  })
+
+  it('rejects with internal when a 200 body is not a key test answer', async () => {
+    for (const body of ['<html>proxy</html>', '{"ok":"yes"}', '{"ok":false}', 'null']) {
+      const { ai } = setup(() => new Response(body, { status: 200 }))
+      await expect(ai.testKey(request), body).rejects.toMatchObject({ kind: 'api_error', code: 'internal' })
+    }
+  })
+
+  it('rejects with the ApiError from the body', async () => {
+    const body = apiError('invalid_input', false)
+    await expect(setup(() => json(400, body)).ai.testKey(request)).rejects.toEqual(body)
+  })
+
+  it('rejects with unauthorized and sends nothing when signed out', async () => {
+    const { ai, calls } = setup(() => json(200, { ok: true }), () => null)
+    await expect(ai.testKey(request)).rejects.toEqual({ kind: 'api_error', code: 'unauthorized', message: 'Sign in to continue.', retryable: false })
+    expect(calls).toHaveLength(0)
+  })
+
+  it('rejects with unauthorized when getToken fails, and offline on a network failure', async () => {
+    const noToken = setup(() => json(200, { ok: true }), () => Promise.reject(new Error('refresh failed')))
+    await expect(noToken.ai.testKey(request)).rejects.toMatchObject({ kind: 'api_error', code: 'unauthorized', retryable: false })
+    expect(noToken.calls).toHaveLength(0)
+    const { ai } = setup(() => Promise.reject(new TypeError('Failed to fetch')))
+    await expect(ai.testKey(request)).rejects.toMatchObject({ kind: 'api_error', code: 'offline', retryable: true })
+  })
+})

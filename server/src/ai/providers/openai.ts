@@ -1,5 +1,6 @@
 import OpenAI from 'openai'
 import type { Response, ResponseCreateParamsBase, ResponseUsage } from 'openai/resources/responses/responses'
+import { failedCheck, KEY_CHECK_TIMEOUT_MS, MODEL_UNAVAILABLE, TIMED_OUT, type KeyChecker } from '../keyCheck'
 import { ModelError, withUsage, type ModelAdapter, type ModelResult, type ModelUsage, type StreamEnd, type StructuredRequest } from '../model'
 import type { Effort } from './anthropic'
 import { DropNullMembers, strictJsonSchema } from './strictJson'
@@ -132,6 +133,29 @@ export function toModelError(err: unknown, signal?: AbortSignal): unknown {
   // Our request was wrong (bad model id, too large): retrying the same request won't help.
   if (err instanceof OpenAI.APIError) return new ModelError('provider_error', `The AI provider refused the request (${err.status ?? 'no status'}).`, false)
   return err
+}
+
+/**
+ * Checks a BYOK key (C2.1) with one models call, which costs no tokens: the model's own entry when one is
+ * given, else the list.
+ */
+export const checkOpenAiKey: KeyChecker = async (apiKey, options = {}) => {
+  const { model, signal } = options
+  const client = new OpenAI({
+    apiKey,
+    maxRetries: 0,
+    timeout: options.timeoutMs ?? KEY_CHECK_TIMEOUT_MS,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+  })
+  try {
+    if (model === undefined) await client.models.list({ signal })
+    else await client.models.retrieve(model, { signal })
+    return { ok: true }
+  } catch (err) {
+    if (model !== undefined && err instanceof OpenAI.NotFoundError) return MODEL_UNAVAILABLE
+    if (err instanceof OpenAI.APIConnectionTimeoutError) return TIMED_OUT
+    return failedCheck(toModelError(err, signal))
+  }
 }
 
 interface Price {

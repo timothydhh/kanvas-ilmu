@@ -2,8 +2,9 @@ import type { AiJobKind, AiJobRequest } from '../../../src/shared/ai'
 import { HttpError } from '../errors'
 import type { ModelAdapter, StreamEnd, StructuredRequest } from './model'
 import type { AiCaller, KeysPort, Provider } from './ports'
-import { AnthropicAdapter, type Effort } from './providers/anthropic'
-import { OpenAiAdapter } from './providers/openai'
+import { AnthropicAdapter, checkAnthropicKey, type Effort } from './providers/anthropic'
+import { checkOpenAiKey, OpenAiAdapter } from './providers/openai'
+import type { KeyChecker } from './keyCheck'
 
 export interface ModelRef {
   provider: Provider
@@ -25,15 +26,24 @@ export type AdapterFactory = (options: { model: string; apiKey: string; effort: 
 
 export const PROVIDERS: readonly Provider[] = ['anthropic', 'openai', 'gemini', 'openrouter', 'ollama']
 const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
-export const JOB_KINDS: readonly AiJobKind[] = ['generate_map', 'expand_node', 'import_markdown', 'chat']
-/** The model calls a job makes. `outline` draws a map, also the starter map from a Friend goal; `friend` is the Friend's turn. */
-export const MODEL_TASKS = ['outline', 'expand', 'friend'] as const
+export const JOB_KINDS: readonly AiJobKind[] = ['generate_map', 'expand_node', 'import_markdown', 'chat', 'explain_term']
+/**
+ * The model calls a job makes. `outline` draws a map, also the starter map from a Friend goal; `friend` is the Friend's turn;
+ * `term` answers the term menu (LX10).
+ */
+export const MODEL_TASKS = ['outline', 'expand', 'friend', 'term'] as const
 export type ModelTask = (typeof MODEL_TASKS)[number]
 export const DEFAULT_MODEL: ModelRef = { provider: 'anthropic', model: 'claude-opus-5-5' }
 
 export const DEFAULT_ADAPTERS: Partial<Record<Provider, AdapterFactory>> = {
   anthropic: (o) => new AnthropicAdapter(o),
   openai: (o) => new OpenAiAdapter(o),
+}
+
+/** BYOK key checks for POST /ai/keys/test: a provider with an adapter has one. */
+export const DEFAULT_KEY_CHECKERS: Partial<Record<Provider, KeyChecker>> = {
+  anthropic: checkAnthropicKey,
+  openai: checkOpenAiKey,
 }
 
 /** "anthropic:claude-opus-5-5". Splits on the first colon, since some model ids contain one. */
