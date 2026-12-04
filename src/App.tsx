@@ -106,6 +106,8 @@ interface CanvasProps {
   canEdit: boolean
   /** The AI endpoints, when the API has them (node brief shortcuts). */
   ai?: BoardApi['ai']
+  /** The file API, so node sources can open their file. */
+  files?: BoardApi['files']
   /** An AI proposal to show as ghost cards. Nothing is added until the user accepts. */
   proposal?: { jobId: string; batch: OpBatch }
   /** Called once the user has decided on the proposal. */
@@ -119,7 +121,7 @@ type CtxTarget =
   | { kind: 'box'; id: string; at: { x: number; y: number } }
   | { kind: 'canvas'; at: { x: number; y: number } }
 
-function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal: shellProposal, onProposalResolved: shellResolved, ai }: CanvasProps) {
+function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal: shellProposal, onProposalResolved: shellResolved, ai, files }: CanvasProps) {
   const snapshot = useBoardSnapshot(store)
   const progress = useProgress(progressStore)
   const [comments, setComments] = useState(initialComments)
@@ -1266,6 +1268,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             onClose={() => setBriefNodeId(null)}
             onSetStatus={(s) => setNodeStatus(briefNode.id, s)}
             busy={expanding}
+            fileApi={files}
             onSpawn={(kind, snippet) => void expandNode(briefNode.id, kind, snippet)}
             onAddComment={(text) =>
               setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { author: 'You', text }] }))
@@ -1313,6 +1316,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
               boxName={graph.clusters.find((c) => c.id === n.clusterId)?.name}
               connections={connectionsOf(n.id)}
               onJump={go}
+              fileApi={files}
               onOpenBrief={() => { setLook(null); openBrief(n.id) }}
             />
           </ExpandCard>
@@ -1408,6 +1412,7 @@ export function BoardView({ boardId, api, focusNodeId, proposal, onProposalResol
       proposal={proposal}
       onProposalResolved={onProposalResolved}
       ai={api.ai}
+      files={api.files}
     />
   )
 }

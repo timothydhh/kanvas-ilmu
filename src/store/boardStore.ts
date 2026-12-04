@@ -21,6 +21,8 @@ export type BoardApi = Pick<KanvasApi, 'boards'> & {
   projects?: Pick<KanvasApi['projects'], 'get'>
   /** When present, the node brief's AI shortcuts call it. */
   ai?: Pick<KanvasApi['ai'], 'run' | 'reportOutcome'>
+  /** When present, node sources can open the file at its page. */
+  files?: Pick<KanvasApi['files'], 'get'>
 }
 type Unsubscribe = () => void
 
