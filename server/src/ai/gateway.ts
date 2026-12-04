@@ -25,9 +25,12 @@ export type AdapterFactory = (options: { model: string; apiKey: string; effort: 
 
 export const PROVIDERS: readonly Provider[] = ['anthropic', 'openai', 'gemini', 'openrouter', 'ollama']
 const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
-export const JOB_KINDS: readonly AiJobKind[] = ['generate_map', 'expand_node', 'import_markdown', 'chat']
-/** The model calls a job makes. `outline` draws a map, also the starter map from a Friend goal; `friend` is the Friend's turn. */
-export const MODEL_TASKS = ['outline', 'expand', 'friend'] as const
+export const JOB_KINDS: readonly AiJobKind[] = ['generate_map', 'expand_node', 'import_markdown', 'chat', 'explain_term']
+/**
+ * The model calls a job makes. `outline` draws a map, also the starter map from a Friend goal; `friend` is the Friend's turn;
+ * `term` answers the term menu (LX10).
+ */
+export const MODEL_TASKS = ['outline', 'expand', 'friend', 'term'] as const
 export type ModelTask = (typeof MODEL_TASKS)[number]
 export const DEFAULT_MODEL: ModelRef = { provider: 'anthropic', model: 'claude-opus-5-5' }
 

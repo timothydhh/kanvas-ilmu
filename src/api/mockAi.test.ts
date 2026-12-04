@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AiJobRequest, AiStreamEvent } from '../shared/ai'
+import { checkBatch, OP_SCHEMA_VERSION, type Op } from '../shared/ops'
 import { createMockApi } from './index'
 
 async function setup() {
@@ -39,5 +40,35 @@ describe('mock AI chat', () => {
     ac.abort()
     const events = await collect(api.ai.run({ kind: 'chat', boardId: board.id, baseVersion: 0, conversationId: null, message: 'Hi' }, ac.signal))
     expect(events[events.length - 1]).toMatchObject({ type: 'error', code: 'cancelled' })
+  })
+})
+
+describe('mock AI term menu (LX10)', () => {
+  async function boardWithLink() {
+    const { api, board } = await setup()
+    const ops: Op[] = [
+      { op: 'add_node', id: 'n1', clusterId: null, kind: 'concept', title: 'Tokenization', x: 0, y: 0 },
+      { op: 'add_node', id: 'n2', clusterId: null, kind: 'concept', title: 'Stop words', x: 340, y: 0 },
+      { op: 'add_edge', id: 'e1', from: 'n1', to: 'n2', label: 'used in' },
+    ]
+    const { version } = await api.boards.submitOps({ batchId: 'seed', schemaVersion: OP_SCHEMA_VERSION, boardId: board.id, author: { type: 'user', id: 'u' }, ops, state: 'applied', baseVersion: 0, createdAt: new Date().toISOString() })
+    return { api, board, version }
+  }
+
+  it('answers in a message and proposes the term as a card that passes checkBatch', async () => {
+    const { api, board, version } = await boardWithLink()
+    const events = await collect(api.ai.run({ kind: 'explain_term', boardId: board.id, baseVersion: version, nodeId: 'n1', term: 'BPE', action: 'explain' }))
+    expect(events.map((e) => e.type)).toEqual(['job', 'message_start', 'message_delta', 'message_end', 'ops', 'done'])
+    const done = events[events.length - 1]
+    if (done.type !== 'done' || !done.batch) throw new Error('expected a proposal')
+    expect(done.batch.ops).toEqual([expect.objectContaining({ op: 'add_node', title: 'BPE' }), expect.objectContaining({ op: 'add_edge', to: 'n1', label: 'part of' })])
+    expect(checkBatch((await api.boards.get(board.id)).snapshot, done.batch).ok).toBe(true)
+  })
+
+  it('highlights the linked nodes for related, with no proposal', async () => {
+    const { api, board, version } = await boardWithLink()
+    const events = await collect(api.ai.run({ kind: 'explain_term', boardId: board.id, baseVersion: version, nodeId: 'n1', term: 'tokens', action: 'related' }))
+    expect(events.find((e) => e.type === 'action')).toEqual({ type: 'action', action: { kind: 'highlight', nodeIds: ['n2'] } })
+    expect(events[events.length - 1]).toEqual({ type: 'done', batch: null })
   })
 })

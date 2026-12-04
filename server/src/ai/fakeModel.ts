@@ -137,6 +137,28 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
     return { nodes: [{ key: 'x1', title: mode === 'example' ? `Example of ${subject}` : `${subject} is like…` }] }
   }
 
+  // The term menu (LX10): an answer that names the term and the node, longer for `more`. The term itself is the card
+  // for explain, more and compare; `ask` keeps nothing; `related` suggests two new ideas around the term.
+  if (task === 'term') {
+    const term = jsonString(field('Term'))?.slice(0, 60) ?? 'this term'
+    const node = field('Node') ?? 'this node'
+    const card = (title: string, label = 'part of') => ({ title, takeaway: `${title}, as ${node} uses it.`, label })
+    switch (field('Action')) {
+      case 'more':
+        return { answer: `${term} in depth: what it is and how it works in ${node}.\n\nWhy it matters here, with a short example.`, cards: [card(term)] }
+      case 'compare': {
+        const other = jsonString(field('Compare with'))?.slice(0, 60) ?? 'the other term'
+        return { answer: `${term} and ${other} differ in what they do, and both matter for ${node}.`, cards: [card(term)] }
+      }
+      case 'ask':
+        return { answer: `About ${term} in ${node}: ${jsonString(field('Question')) ?? 'that'} Here is the short answer.`, cards: [] }
+      case 'related':
+        return { answer: `Two ideas close to ${term}.`, cards: [card(`${term} in practice`, 'example of'), card(`Limits of ${term}`, 'used in')] }
+      default:
+        return { answer: `${term} is a key idea in ${node}. It names one part of how ${node} works.`, cards: [card(term)] }
+    }
+  }
+
   if (task === 'friend') {
     // A Friend turn is built fresh each time, so the current prompt is the last message.
     const last = messages[messages.length - 1]?.content ?? ''

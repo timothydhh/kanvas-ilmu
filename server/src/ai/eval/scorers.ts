@@ -1,11 +1,11 @@
-import type { AiStreamEvent } from '../../../../src/shared/ai'
+import type { AiJobKind, AiStreamEvent } from '../../../../src/shared/ai'
 import { checkBatch, type Op } from '../../../../src/shared/ops'
 import type { BoardSnapshot } from '../../../../src/shared/types'
 import type { EvalCase } from './evalSet'
 
 /** One measured value. A `hard` check that fails fails the case. */
 export interface Score {
-  name: 'valid' | 'nodes' | 'duplicates' | 'dangling_edges'
+  name: 'valid' | 'nodes' | 'duplicates' | 'dangling_edges' | 'answer'
   value: number
   pass: boolean
   hard: boolean
@@ -17,11 +17,20 @@ type AddEdge = Extract<Op, { op: 'add_edge' }>
 
 const normalize = (s: string) => s.trim().replace(/\s+/g, ' ').toLowerCase()
 
-/** The stream ended in `done` and its batch passes `checkBatch` against the board. */
+// C-3 lets these end with `done: null` when they propose nothing.
+const MAY_PROPOSE_NOTHING = new Set<AiJobKind>(['chat', 'explain_term'])
+
+const kindOf = (events: AiStreamEvent[]) => (events[0]?.type === 'job' ? events[0].kind : undefined)
+
+/** The stream ended in `done` and its batch passes `checkBatch` against the board. Only some kinds may end with no batch. */
 export function scoreValid(board: BoardSnapshot, events: AiStreamEvent[]): Score {
   const end = events[events.length - 1]
   if (end?.type !== 'done') {
     return { name: 'valid', value: 0, pass: false, hard: true, detail: end?.type === 'error' ? `${end.code}: ${end.message}` : 'no terminal event' }
+  }
+  if (end.batch === null) {
+    const kind = kindOf(events)
+    return kind && MAY_PROPOSE_NOTHING.has(kind) ? { name: 'valid', value: 1, pass: true, hard: true } : { name: 'valid', value: 0, pass: false, hard: true, detail: 'no proposal' }
   }
   const checked = checkBatch(board, end.batch)
   return checked.ok
@@ -59,7 +68,15 @@ export function scoreDanglingEdges(board: BoardSnapshot, ops: Op[]): Score {
   return { name: 'dangling_edges', value, pass: value === 0, hard: true }
 }
 
+/** A term answer (LX10) shows text in the brief, so its stream needs a message with some text. */
+export function scoreAnswer(events: AiStreamEvent[]): Score {
+  const chars = events.reduce((sum, e) => sum + (e.type === 'message_delta' ? e.text.trim().length : 0), 0)
+  const pass = chars > 0 && events.some((e) => e.type === 'message_end')
+  return { name: 'answer', value: chars, pass, hard: true, ...(pass ? {} : { detail: 'no answer text' }) }
+}
+
 export function scoreCase(board: BoardSnapshot, events: AiStreamEvent[], expected: EvalCase['expect']): Score[] {
   const ops = events.flatMap((e) => (e.type === 'ops' ? e.ops : []))
-  return [scoreValid(board, events), scoreNodeCount(ops, expected.nodes), scoreDuplicates(board, ops, expected.maxDuplicateRate), scoreDanglingEdges(board, ops)]
+  const scores = [scoreValid(board, events), scoreNodeCount(ops, expected.nodes), scoreDuplicates(board, ops, expected.maxDuplicateRate), scoreDanglingEdges(board, ops)]
+  return kindOf(events) === 'explain_term' ? [...scores, scoreAnswer(events)] : scores
 }

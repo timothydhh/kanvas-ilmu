@@ -16,6 +16,7 @@ import { keepReadPages, nodePassages } from './passages'
 import { BoxMapSchema } from './stream/boxes'
 import { placeBoxes, type PlaceBoxesOptions } from './stream/placeBoxes'
 import { capture, streamMap, type StreamedMap } from './stream/streamMap'
+import { explainTerm } from './term/answer'
 
 export interface JobDeps {
   ports: AiPorts
@@ -49,7 +50,7 @@ export async function prepareJob(caller: AiCaller, request: AiJobRequest, ports:
   }
   // Someone else's conversation, or one that is gone, is a 404 before the stream.
   const conversation = request.kind === 'chat' && request.conversationId ? await ports.conversations.get(caller, request.conversationId) : undefined
-  if (request.kind === 'expand_node' && !board.snapshot.nodes.some((n) => n.id === request.nodeId)) {
+  if ((request.kind === 'expand_node' || request.kind === 'explain_term') && !board.snapshot.nodes.some((n) => n.id === request.nodeId)) {
     throw new HttpError('invalid_input', `node ${request.nodeId} is not on board ${board.id}`)
   }
   if (request.kind === 'generate_map' && request.targetClusterId && !board.snapshot.clusters.some((c) => c.id === request.targetClusterId)) {
@@ -117,6 +118,25 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
 
   try {
     yield { type: 'job', jobId, batchId, kind: request.kind, ...(conversation ? { conversationId: conversation.id } : {}) }
+
+    // The term menu (LX10) answers in the brief, so it skips the map stages below. Its proposal may be empty: done is null then.
+    if (request.kind === 'explain_term') {
+      const createdAt = now().toISOString()
+      const batch = yield* explainTerm(request, board, {
+        generate: async (call) => {
+          const res = await generateWithRetry(model, call, (value) => ({ ok: true, value }), charge)
+          return { value: res.value, warnings: res.retried ? [RETRIED] : [] }
+        },
+        newId,
+        batchOf: (list) => ({ batchId, schemaVersion: OP_SCHEMA_VERSION, boardId: board.id, author: { type: 'ai', id: jobId }, ops: list, state: 'proposed', baseVersion: board.version, createdAt }),
+        chunkSize,
+        signal,
+      })
+      if (spent.usage) yield usageEvent(spent.usage)
+      await finish({ status: 'done' })
+      yield { type: 'done', batch }
+      return
+    }
 
     // A Friend turn (C1.11) replies, asks or points first. Only a turn that builds a starter map goes on to the pipeline below.
     const turn = request.kind === 'chat' && conversation ? yield* friendTurn({ caller, request, board, conversation }, { ports, model, batchId, signal }) : null
@@ -362,6 +382,8 @@ function inputRefOf(request: AiJobRequest, fileHash: string | undefined): Record
     return i.kind === 'file' ? { input: 'file', fileId: i.fileId, ...(fileHash ? { fileHash } : {}) } : { input: i.kind }
   }
   if (request.kind === 'expand_node') return { nodeId: request.nodeId, mode: request.mode }
+  // The action only: the term and question are the student's text.
+  if (request.kind === 'explain_term') return { nodeId: request.nodeId, action: request.action }
   return { input: 'markdown' }
 }
 

@@ -49,11 +49,11 @@ describe.each(aiRecordings)('$name', ({ board, request, events }) => {
     }
   })
 
-  it('ends with the whole proposal, or null for a chat turn that proposed nothing', () => {
+  it('ends with the whole proposal, or null for a chat turn or term answer that proposed nothing', () => {
     if (job.type !== 'job' || last.type !== 'done') throw new Error('expected job ... done')
     const streamed = opsOf(events)
     if (last.batch === null) {
-      expect(request.kind).toBe('chat')
+      expect(['chat', 'explain_term']).toContain(request.kind)
       expect(streamed).toEqual([])
       return
     }
@@ -106,6 +106,7 @@ describe.each(aiRecordings)('$name', ({ board, request, events }) => {
 
     const known = new Set([...boardIds(board), ...addedIds(opsOf(events))])
     for (const ev of events) {
+      if (ev.type === 'action' && ev.action.kind === 'highlight') for (const id of ev.action.nodeIds) expect(known.has(id)).toBe(true)
       if (ev.type !== 'action' || ev.action.kind !== 'focus') continue
       const t = ev.action.target
       const id = 'nodeId' in t ? t.nodeId : 'clusterId' in t ? t.clusterId : undefined
