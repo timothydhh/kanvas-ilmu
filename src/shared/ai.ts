@@ -122,7 +122,6 @@ export const MAX_ASSISTANT_MESSAGE = 100_000
  * the job and streams it, so the stream keeps every guarantee above, and the first event, `job`, says in
  * `kind` which job it picked. Routing uses rules first:
  *   - files attached and an empty board: `generate_map`;
- *   - a pasted link, alone or with a short "map this": `generate_map` from the URL;
  *   - pasted text too long for a chat message: `generate_map` from the text;
  *   - "expand" or "more on" with one node selected: `expand_node`;
  *   - "explain" or "what is" with one node selected: `explain_term` on that node;
