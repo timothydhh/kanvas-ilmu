@@ -1,6 +1,7 @@
 import OpenAI from 'openai'
 import type { CreateEmbeddingResponse } from 'openai/resources/embeddings'
 import { ModelError, withUsage, type ModelUsage } from '../model'
+import { toModelError } from '../providers/openai'
 import { addUsage, type EmbedResult, type Embedder, type Vector } from './embedder'
 
 export interface OpenAiEmbedderOptions {
@@ -121,20 +122,13 @@ export function embeddingUsage(model: string, tokens: number): ModelUsage {
   return { model, tokensIn: tokens, tokensOut: 0, ...(price !== undefined ? { costUsd: (tokens * price) / 1_000_000 } : {}) }
 }
 
-/** Provider errors as C-3 codes. Messages are ours, so nothing from the request (a key included) leaks out. */
+/**
+ * Provider errors as C-3 codes, as the chat adapter maps them (its messages are ours, so a key never leaks),
+ * plus an answer the SDK could not read (e.g. a vector that isn't float32).
+ */
 export function toEmbedError(err: unknown, signal?: AbortSignal): unknown {
-  // Callers turn an abort into their own answer.
-  if (signal?.aborted || err instanceof OpenAI.APIUserAbortError) return err
-  if (err instanceof ModelError) return err
-  if (err instanceof OpenAI.AuthenticationError || err instanceof OpenAI.PermissionDeniedError) {
-    return new ModelError('provider_auth', 'The embedding provider rejected the API key.')
-  }
-  if (err instanceof OpenAI.RateLimitError) return new ModelError('provider_error', 'The embedding provider is rate limiting requests. Try again shortly.')
-  if (err instanceof OpenAI.InternalServerError) return new ModelError('provider_error', 'The embedding provider is unavailable or overloaded. Try again shortly.')
-  if (err instanceof OpenAI.APIConnectionError) return new ModelError('provider_error', 'Could not reach the embedding provider.')
-  // Our request was wrong (bad model id, too long): retrying the same request won't help.
-  if (err instanceof OpenAI.APIError) return new ModelError('provider_error', `The embedding provider refused the request (${err.status ?? 'no status'}).`, false)
-  // The SDK could not read the answer (e.g. a vector that isn't float32).
+  const mapped = toModelError(err, signal)
+  if (mapped !== err || signal?.aborted || err instanceof OpenAI.APIUserAbortError) return mapped
   if (err instanceof OpenAI.OpenAIError || err instanceof TypeError || err instanceof RangeError) {
     return new ModelError('invalid_output', 'The embedding provider sent an answer that could not be read.', false)
   }
