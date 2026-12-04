@@ -1,4 +1,4 @@
-# PRD Update: KNOT demo sprint (5 Dec 2026)
+# KNOT Final PRD: demo sprint (5 Dec 2026)
 
 **Goal:** by **17:00 WIB today**, the live site (https://kanvas-ilmu-main.vercel.app) demos the features below without breaking.
 **Source:** the team's rough "Update PRD" notes, expanded and polished here.
