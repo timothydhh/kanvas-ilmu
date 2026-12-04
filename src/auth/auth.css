@@ -41,3 +41,8 @@
 }
 
 .login-theme { position: fixed; top: 16px; right: 16px; }
+
+/* Sign in / Sign up tabs (U17) */
+.login-tabs { display: flex; gap: 4px; padding: 4px; margin-bottom: 18px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border-strong); }
+.login-tabs button { flex: 1; padding: 7px 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-weight: 600; cursor: pointer; transition: background 200ms cubic-bezier(.2, .8, .2, 1), color 200ms; }
+.login-tabs button.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
