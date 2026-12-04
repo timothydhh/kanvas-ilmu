@@ -31,6 +31,8 @@ export const SELECTION_EVENT = 'kanvas:selection'
 export const FRIEND_ACTION_EVENT = 'kanvas:friend-action'
 
 const ACCEPTS = '.pdf,.pptx,.docx,.md,.markdown,.txt,image/png,image/jpeg,image/webp'
+/** PowerPoint decks are read as text per slide; no slide pictures (U24: no PDF conversion on the server). */
+const isDeck = (f: File) => /\.pptx$/i.test(f.name)
 
 const storage = {
   get(key: string): string | null {
@@ -277,6 +279,7 @@ export function AssistantWindow({ api, boardId, userId, onClose, onProposal, dec
             ))}
           </div>
         )}
+        {files.some(isDeck) && <p className="assistant-hint">Slides are read as text, one slide at a time. To see the slides themselves next to your map, export the deck to PDF and attach that.</p>}
         <div className="assistant-row">
           <button type="button" className="ui-icon-btn" aria-label="Attach a file" title="Attach a file" onClick={() => picker.current?.click()} disabled={state.running}>
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 4.5 5.8 9.2a1.4 1.4 0 0 0 2 2l5-5a2.8 2.8 0 0 0-4-4l-5 5a4.2 4.2 0 0 0 6 6l4.2-4.2" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>

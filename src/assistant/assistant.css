@@ -126,6 +126,7 @@
 
 .assistant-compose { padding: 8px 10px 10px; border-top: 1px solid var(--border); }
 .assistant-chips { margin-bottom: 8px; }
+.assistant-hint { margin: 0 0 8px; font-size: 12px; line-height: 1.4; color: var(--muted); }
 .assistant-chip {
   display: inline-flex;
   align-items: center;
