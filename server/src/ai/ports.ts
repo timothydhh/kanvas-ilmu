@@ -163,8 +163,8 @@ export type StoredChoices = { kind: 'choices' } & Pick<Extract<AiStreamEvent, { 
 /**
  * Friend's own bookkeeping, kept with the message it belongs to so a quiz or an upload can go on next turn
  * without a table of its own (Friend FR9, FR10): a quiz question with its answer, or a file map waiting for a
- * merge choice. Only the AI module reads `state`. It is never sent to the client: a C-2 read of messages must
- * leave these out, or a quiz answer would show.
+ * merge choice. Only the AI module reads `state`, and it is never streamed. RLS lets a user select their own
+ * `messages` rows, so the owner could still read a quiz answer there; a C-2 read of messages must leave these out.
  */
 export type StoredFriendState = { kind: 'friend_state'; state: Record<string, unknown> }
 
