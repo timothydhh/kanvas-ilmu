@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AiJobRequest, AiStreamEvent } from '../../shared/ai'
+import type { AiJobRequest, AiStreamEvent, AssistantHistory, AssistantRequest, SearchResponse } from '../../shared/ai'
 import type { ApiError } from '../../shared/api'
 import { aiRecordings, generateMapTopic, toNdjson } from '../../shared/fixtures/ai'
 import { createMockApi } from '../mockApi'
@@ -457,5 +457,101 @@ describe('real AI client: testKey', () => {
     expect(noToken.calls).toHaveLength(0)
     const { ai } = setup(() => Promise.reject(new TypeError('Failed to fetch')))
     await expect(ai.testKey(request)).rejects.toMatchObject({ kind: 'api_error', code: 'offline', retryable: true })
+  })
+})
+
+// ---------------------------------------------------------------- assistant (U11)
+
+describe('real AI client: assistant', () => {
+  const message: AssistantRequest = { boardId: 'b1', baseVersion: 3, message: 'make me a map', fileIds: ['f1'], conversationId: null }
+  const routed: AiStreamEvent = { type: 'job', jobId: 'job-1', batchId: 'batch-1', kind: 'generate_map', conversationId: 'conv-1' }
+  const sources: AiStreamEvent = { type: 'sources', messageId: 'm1', sources: [{ kind: 'file', fileId: 'f1', page: 2, quote: 'Water boils' }, { kind: 'web', url: 'https://en.wikipedia.org/wiki/Water', title: 'Water' }] }
+  const factCheck: AiStreamEvent = { type: 'fact_check', checks: [{ target: { nodeId: 'n1' }, verdict: 'unsupported', note: 'Not in the material.' }, { target: { messageId: 'm1' }, verdict: 'supported' }] }
+
+  it('POSTs the message to /ai/assistant and streams it like a job, U14 events included', async () => {
+    const { ai, calls } = setup(() => ndjson(bodyOf(line(routed), line(sources), line(factCheck), line(done))))
+    const ac = new AbortController()
+    expect(await collect(ai.assistant(message, ac.signal))).toEqual([routed, sources, factCheck, done])
+    const { url, init } = calls[0]
+    expect(url).toBe('https://api.test/ai/assistant')
+    expect(init.method).toBe('POST')
+    expect(init.headers).toMatchObject({ Authorization: 'Bearer tok', Accept: 'application/x-ndjson' })
+    expect(JSON.parse(String(init.body))).toEqual(message)
+    expect(init.signal).toBe(ac.signal)
+  })
+
+  it('keeps the stream guarantees: a cut response ends with a retryable internal error', async () => {
+    const { ai } = setup(() => ndjson(bodyOf(line(routed))))
+    expect(await collect(ai.assistant(message))).toEqual([routed, expect.objectContaining(internal)])
+  })
+})
+
+describe('real AI client: history', () => {
+  const history: AssistantHistory = {
+    conversationId: 'conv/1',
+    messages: [
+      { id: 'm1', role: 'user', text: 'quiz me', createdAt: '2026-12-05T08:00:00Z', batchId: null },
+      { id: 'm2', role: 'friend', text: 'Which gas do plants take in?', createdAt: '2026-12-05T08:00:02Z', batchId: null, choices: { options: [{ id: 'a', label: 'CO2' }] }, sources: [] },
+    ],
+  }
+
+  it('GETs the conversation of the board and resolves with it', async () => {
+    const { ai, calls } = setup(() => json(200, history))
+    await expect(ai.history('b/1', 'conv/1')).resolves.toEqual(history)
+    expect(calls[0].url).toBe('https://api.test/ai/boards/b%2F1/conversations/conv%2F1')
+    expect(calls[0].init.method).toBe('GET')
+    expect(calls[0].init.body).toBeUndefined()
+    expect(calls[0].init.headers).toMatchObject({ Authorization: 'Bearer tok' })
+  })
+
+  it('rejects with not_found for a conversation the caller does not have on this board', async () => {
+    const body = apiError('not_found', false)
+    await expect(setup(() => json(404, body)).ai.history('b1', 'conv-1')).rejects.toEqual(body)
+  })
+
+  it('rejects with internal when a 200 body is not a history', async () => {
+    await expect(setup(() => new Response('<html>', { status: 200 })).ai.history('b1', 'conv-1')).rejects.toMatchObject({ code: 'internal' })
+    await expect(setup(() => json(200, { messages: 'none' })).ai.history('b1', 'conv-1')).rejects.toMatchObject({ code: 'internal' })
+  })
+
+  it('rejects with unauthorized and sends nothing when signed out', async () => {
+    const { ai, calls } = setup(() => json(200, history), () => null)
+    await expect(ai.history('b1', 'conv-1')).rejects.toMatchObject({ code: 'unauthorized' })
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('real AI client: search (U13)', () => {
+  const answer: SearchResponse = {
+    results: [
+      { nodeId: 'n1', title: 'Mitochondria', snippet: 'They make ATP.', source: 'board', confidence: 1 },
+      { title: 'Ribosome', snippet: 'A machine.', source: 'web', url: 'https://en.wikipedia.org/wiki/Ribosome', confidence: 0.45 },
+    ],
+  }
+
+  it('POSTs the request and resolves with the hits', async () => {
+    const { ai, calls } = setup(() => json(200, answer))
+    await expect(ai.search({ projectId: 'p1', boardId: 'b1', query: 'atp', scope: { clusterId: 'c1' } })).resolves.toEqual(answer)
+    expect(calls[0].url).toBe('https://api.test/ai/search')
+    expect(calls[0].init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ projectId: 'p1', boardId: 'b1', query: 'atp', scope: { clusterId: 'c1' } })
+  })
+
+  it('drops hits it cannot show, and rejects with internal when the body is not results', async () => {
+    await expect(setup(() => json(200, { results: [answer.results[0], { title: 3 }, null] })).ai.search({ projectId: 'p1', query: 'atp' })).resolves.toEqual({ results: [answer.results[0]] })
+    await expect(setup(() => json(200, { hits: [] })).ai.search({ projectId: 'p1', query: 'atp' })).rejects.toMatchObject({ code: 'internal' })
+  })
+
+  it('passes the signal, and a search the user typed past rejects as aborted, not offline', async () => {
+    const ctrl = new AbortController()
+    const { ai, calls } = setup((_url, init) => {
+      ctrl.abort()
+      init.signal?.throwIfAborted()
+      return json(200, answer)
+    })
+    const err = await ai.search({ projectId: 'p1', query: 'atp' }, ctrl.signal).catch((e: unknown) => e)
+    expect(calls[0].init.signal).toBe(ctrl.signal)
+    expect(err).toBeInstanceOf(DOMException)
+    expect((err as DOMException).name).toBe('AbortError')
   })
 })

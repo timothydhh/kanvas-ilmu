@@ -3,7 +3,7 @@
  * request without calling any model, and streams it the way the real server will.
  * The real server computes layout; the mock lays out a simple grid so ghost cards have positions.
  */
-import { MAX_API_KEY_LENGTH, type AiJobRequest, type AiKeyTestRequest, type AiKeyTestResult, type AiStreamEvent } from '../shared/ai'
+import { MAX_API_KEY_LENGTH, MAX_SEARCH_QUERY, type AiCitation, type AiJobRequest, type AiKeyTestRequest, type AiKeyTestResult, type AiStreamEvent, type AssistantMessage, type AssistantRequest, type SearchHit, type SearchRequest, type SearchResponse } from '../shared/ai'
 import type { ApiError } from '../shared/api'
 import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../shared/ops'
 import type { BoardSnapshot, ClusterTheme, EdgeLabel, Id } from '../shared/types'
@@ -219,6 +219,76 @@ export async function* runMockAi(req: AiJobRequest, signal: AbortSignal | undefi
   yield { type: 'done', batch }
 }
 
+/** The mock API's conversations, so `ai.history` can show a chat again. */
+export interface MockConversations {
+  /** `conversationId` when it is the caller's conversation on this board, otherwise a new one. */
+  open(boardId: Id, conversationId: Id | null | undefined): Id
+  append(conversationId: Id, message: AssistantMessage): void
+}
+
+const EXPAND = /^\s*(expand|more on|tell me more)\b/i
+const EXPLAIN = /^\s*(?:explain|what is|what's|what are|define)\b\s*(.*?)[\s?.!]*$/is
+const OUTLINE_LINE = /^\s*(#{1,6}\s|[-*+]\s)/
+
+/** The mock's routing: the rules in `AssistantRequest`, without the server's model fallback. */
+export function mockRoute(req: AssistantRequest, snapshot: BoardSnapshot, conversationId: Id): AiJobRequest {
+  const base = { boardId: req.boardId, baseVersion: req.baseVersion, ...(req.model ? { model: req.model } : {}) }
+  const files = req.fileIds ?? []
+  const nodeIds = req.selection?.nodeIds ?? []
+  const node = nodeIds.length === 1 ? snapshot.nodes.find((n) => n.id === nodeIds[0]) : undefined
+  if (files.length && !snapshot.nodes.length && !snapshot.clusters.length) return { ...base, kind: 'generate_map', input: { kind: 'file', fileId: files[0] } }
+  if (node && EXPAND.test(req.message)) return { ...base, kind: 'expand_node', nodeId: node.id, mode: 'deeper' }
+  const explain = EXPLAIN.exec(req.message)
+  if (node && explain) return { ...base, kind: 'explain_term', nodeId: node.id, term: clip(explain[1] || node.title, 200), action: 'explain' }
+  const lines = req.message.split('\n').filter((l) => l.trim())
+  if (lines.length >= 3 && lines.filter((l) => OUTLINE_LINE.test(l)).length >= lines.length * 0.8) return { ...base, kind: 'import_markdown', markdown: req.message }
+  return {
+    ...base, kind: 'chat', conversationId, message: req.message.slice(0, 10_000),
+    ...(req.selection ? { selection: req.selection } : {}),
+    ...(files.length ? { attachments: files.map((fileId) => ({ fileId })) } : {}),
+  }
+}
+
+/**
+ * The mock `ai.assistant`: routes by `mockRoute`, runs that mock job, and keeps both messages for `ai.history`.
+ * It also sends U14's events so the chat window can show them: an answer cites the selected nodes, or
+ * nothing (general knowledge), and the fact-check marks a proposed node titled with "pitfall" unsupported.
+ */
+export async function* runMockAssistant(req: AssistantRequest, signal: AbortSignal | undefined, d: MockAiDeps & { conversations: MockConversations }): AsyncGenerator<AiStreamEvent> {
+  const { snapshot } = d.board(req.boardId)
+  const conversationId = d.conversations.open(req.boardId, req.conversationId)
+  d.conversations.append(conversationId, { id: d.newId('msg'), role: 'user', text: req.message, createdAt: d.now(), batchId: null })
+  let messageId: Id | undefined
+  let text = ''
+  let choices: AssistantMessage['choices']
+  for await (const event of runMockAi(mockRoute(req, snapshot, conversationId), signal, d)) {
+    if (event.type === 'job') {
+      yield { ...event, conversationId }
+      continue
+    }
+    if (event.type === 'message_start') messageId = event.messageId
+    if (event.type === 'message_delta') text += event.text
+    if (event.type === 'choices') choices = { options: event.options, ...(event.multi ? { multi: true } : {}) }
+    if (event.type === 'done') {
+      const sources: AiCitation[] | undefined = messageId ? (req.selection?.nodeIds ?? []).slice(0, 3).map((nodeId) => ({ kind: 'node', nodeId })) : undefined
+      if (messageId && sources) yield { type: 'sources', messageId, sources }
+      const nodes = (event.batch?.ops ?? []).flatMap((o) => (o.op === 'add_node' ? [o] : []))
+      if (nodes.length) {
+        yield {
+          type: 'fact_check',
+          checks: nodes.map((n) => (/pitfall/i.test(n.title) ? { target: { nodeId: n.id }, verdict: 'unsupported', note: 'Mock: not found in your material.' } : { target: { nodeId: n.id }, verdict: 'supported' })),
+        }
+      }
+      const proposed = nodes.length ? `Proposed ${nodes.length} ${nodes.length === 1 ? 'node' : 'nodes'}.` : ''
+      d.conversations.append(conversationId, {
+        id: messageId ?? d.newId('msg'), role: 'friend', text: text || proposed, createdAt: d.now(), batchId: event.batch?.batchId ?? null,
+        ...(choices ? { choices } : {}), ...(sources ? { sources } : {}),
+      })
+    }
+    yield event
+  }
+}
+
 const KEY_PREFIX: Partial<Record<AiKeyTestRequest['provider'], string>> = { anthropic: 'sk-ant-', openai: 'sk-' }
 const MODEL_PREFIX: Partial<Record<AiKeyTestRequest['provider'], string>> = { anthropic: 'claude-', openai: 'gpt-' }
 const PRINTABLE = /^[\x21-\x7e]+$/
@@ -228,6 +298,33 @@ const PRINTABLE = /^[\x21-\x7e]+$/
  * Only Anthropic and OpenAI keys can be checked. A key passes when it starts like that provider's keys
  * ("sk-ant-", "sk-") and a model when it starts like their model ids ("claude-", "gpt-"), so every answer can be tried.
  */
+/**
+ * `ai.search` offline (U13): the board's nodes by the words they share with the query, in the scope. No files and
+ * no web, so a demo without the server shows course material only.
+ */
+export function mockSearch(req: SearchRequest, snapshot: BoardSnapshot | null): SearchResponse {
+  const query = req.query.trim()
+  if (!query || query.length > MAX_SEARCH_QUERY) throw { kind: 'api_error', code: 'invalid_input', message: `query must be 1 to ${MAX_SEARCH_QUERY} characters`, retryable: false } satisfies ApiError
+  if (!snapshot) return { results: [] }
+  const words = (t: string) => t.toLowerCase().normalize('NFKD').replace(/\p{M}+/gu, '').split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1)
+  const terms = [...new Set(words(query))]
+  const scope = req.scope
+  const linked = scope && 'nodeId' in scope ? new Set([scope.nodeId, ...snapshot.edges.flatMap((e) => (e.from === scope.nodeId ? [e.to] : e.to === scope.nodeId ? [e.from] : []))]) : null
+  const inScope = snapshot.nodes.filter((n) => (!scope ? true : 'clusterId' in scope ? n.clusterId === scope.clusterId : linked!.has(n.id)))
+  const results: SearchHit[] = inScope
+    .map((n) => {
+      const title = new Set(words(n.title))
+      const rest = new Set(words(`${n.takeaway ?? ''} ${n.content ?? ''}`))
+      const score = terms.length ? terms.reduce((sum, t) => sum + (title.has(t) ? 1 : rest.has(t) ? 0.5 : 0), 0) / terms.length : 0
+      const snippet = (n.takeaway ?? n.content ?? '').slice(0, 240)
+      return { nodeId: n.id, title: n.title, snippet, source: 'board' as const, confidence: Math.round(score * 100) / 100 }
+    })
+    .filter((h) => h.confidence > 0)
+    .sort((a, b) => b.confidence - a.confidence)
+    .slice(0, 12)
+  return { results }
+}
+
 export function mockTestKey(req: AiKeyTestRequest): AiKeyTestResult {
   const invalid = (message: string): ApiError => ({ kind: 'api_error', code: 'invalid_input', message, retryable: false })
   const apiKey = typeof req?.apiKey === 'string' ? req.apiKey.trim() : ''

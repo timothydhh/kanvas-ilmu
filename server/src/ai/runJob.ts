@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import type { AiErrorCode, AiJobRequest, AiStage, AiStreamEvent, ExpandMode } from '../../../src/shared/ai'
+import type { AiErrorCode, AiJobRequest, AiStage, AiStreamEvent, ExpandMode, FactCheck } from '../../../src/shared/ai'
 import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../../../src/shared/ops'
 import type { GraphNode, Id } from '../../../src/shared/types'
 import { HttpError } from '../errors'
+import { checkAnswer, citedFile, noteAnswer, pagesOf, type SeenAnswer } from './check/answerCheck'
+import { factCheck } from './check/factCheck'
 import { dropKnownTitles } from './context'
 import { ExpandDraftSchema, ExpandMaterialDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft } from './draft'
 import { focusOnProposal, friendTurn, openConversation, usageEvent, type FriendWork } from './friend/engine'
@@ -13,7 +15,7 @@ import type { ExtractedPage } from './extract/index'
 import { ExtractError, fileMaterial } from './extract/material'
 import { isImageFile } from './extract/index'
 import { fileHashOf, outlineCacheKey, readCachedOutline, storeOutline } from './outline'
-import { keepReadPages, nodePassages } from './passages'
+import { keepReadPages, nodePassages, readChunks } from './passages'
 import { BoxMapSchema } from './stream/boxes'
 import { CheckNotes } from './stream/checks'
 import { placeBoxes, type PlaceBoxesOptions } from './stream/placeBoxes'
@@ -45,9 +47,12 @@ export interface PreparedJob {
 
 const STAGES: AiStage[] = ['ingest', 'outline', 'connect', 'validate', 'layout']
 
-/** Everything that can fail with a plain HTTP error happens here, before the 200 and the first event. */
-export async function prepareJob(caller: AiCaller, request: AiJobRequest, ports: AiPorts): Promise<PreparedJob> {
-  const board = await ports.boards.get(caller, request.boardId)
+/**
+ * Everything that can fail with a plain HTTP error happens here, before the 200 and the first event.
+ * `loaded` is the request's board when the caller has already read it, as the assistant does to route.
+ */
+export async function prepareJob(caller: AiCaller, request: AiJobRequest, ports: AiPorts, loaded?: AiBoard): Promise<PreparedJob> {
+  const board = loaded ?? (await ports.boards.get(caller, request.boardId))
   if (request.baseVersion > board.version) {
     throw new HttpError('invalid_input', `baseVersion ${request.baseVersion} is ahead of the board (version ${board.version})`)
   }
@@ -96,6 +101,20 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
   }
   let finished = false
 
+  // An answer that cites a file is checked against it on the cheap model (U14). It never throws: the answer stands without it.
+  const checkTheAnswer = async (seen: SeenAnswer): Promise<FactCheck | null> => {
+    const file = seen.sources && citedFile(seen.sources)
+    if (!model.checker || !seen.messageId || !file) return null
+    try {
+      const pages = pagesOf(await readChunks(ports.chunks, caller, file.fileId, logError))
+      return await checkAnswer({ checker: model.checker, messageId: seen.messageId, text: seen.text, pages, cited: file.pages, charge, signal })
+    } catch (err) {
+      signal?.throwIfAborted()
+      logError('answer fact-check failed', err)
+      return null
+    }
+  }
+
   const finish = async (result: Pick<AiJobFinish, 'status' | 'errorCode'>) => {
     if (finished) return
     finished = true
@@ -129,7 +148,8 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     // The term menu (LX10) answers in the brief, so it skips the map stages below. Its proposal may be empty: done is null then.
     if (request.kind === 'explain_term') {
       const createdAt = now().toISOString()
-      const batch = yield* explainTerm(request, board, {
+      const seen: SeenAnswer = { text: '' }
+      const explained = explainTerm(request, board, {
         generate: async (call) => {
           const res = await generateWithRetry(model, call, (value) => ({ ok: true, value }), charge)
           return { value: res.value, warnings: res.retried ? [RETRIED] : [] }
@@ -139,6 +159,9 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
         chunkSize,
         signal,
       })
+      const batch = yield* noteAnswer(explained, seen)
+      const check = await checkTheAnswer(seen)
+      if (check) yield { type: 'fact_check', checks: [check] }
       if (spent.usage) yield usageEvent(spent.usage)
       await finish({ status: 'done' })
       yield { type: 'done', batch }
@@ -146,13 +169,16 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     }
 
     // A Friend turn (C1.11, C2.3) replies, asks or points first. Only a turn that changes the board goes on to the pipeline below.
+    const answered: SeenAnswer = { text: '' }
     const turn =
       request.kind === 'chat' && conversation
-        ? yield* friendTurn({ caller, request, board, conversation, ...(job.file ? { file: job.file } : {}) }, { ports, model, batchId, signal, newId, now: () => now().getTime() })
+        ? yield* noteAnswer(friendTurn({ caller, request, board, conversation, ...(job.file ? { file: job.file } : {}) }, { ports, model, batchId, signal, newId, now: () => now().getTime() }), answered)
         : null
     if (turn) charge(turn.usage)
     if (turn && !turn.work) {
-      yield usageEvent(turn.usage)
+      const check = await checkTheAnswer(answered)
+      if (check) yield { type: 'fact_check', checks: [check] }
+      yield usageEvent(spent.usage ?? turn.usage)
       await finish({ status: 'done' })
       yield { type: 'done', batch: null }
       return
@@ -275,8 +301,22 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
         check(piece)
         yield* send(piece)
       }
-      for (const stage of ['connect', 'validate', 'layout'] as const) yield progress(stage)
+      yield progress('connect')
+      yield progress('validate')
+      // U14: the new nodes against the pages they cite, on the cheap model, while the client says "Checking".
+      let checks: FactCheck[] = []
+      if (model.checker && job.file && ingested?.pages?.length) {
+        try {
+          checks = await factCheck({ checker: model.checker, ops, fileId: job.file.id, pages: ingested.pages, charge, signal })
+        } catch (err) {
+          if (signal?.aborted) throw err
+          logError('fact-check failed', err)
+          late = [...late, FACT_CHECK_FAILED]
+        }
+      }
+      yield progress('layout')
       for (const message of late) yield { type: 'warning', message }
+      if (checks.length) yield { type: 'fact_check', checks }
     }
 
     if (turn) yield* focusOnProposal(ops)
@@ -297,6 +337,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
 }
 
 const RETRIED = 'The first answer could not be used, so the model was asked once more. Usage covers both calls.'
+const FACT_CHECK_FAILED = "The fact-check didn't finish, so no node is marked. Each node still cites its pages."
 
 interface OutlineRun {
   model: ModelAdapter
