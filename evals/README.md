@@ -93,6 +93,21 @@ A set with `"kind": "route"`, in `evals/assistant/`, scores which job the chat w
 - `selected`: node ids selected when the message was sent. `files`: how many files were attached.
 - `expect`: the job kind. `node`: for `expand_node` and `explain_term`, the node it should be about.
 
+## Fact-check sets
+
+A set with `"kind": "factcheck"` runs U14's fact-check alone (`server/src/ai/check/factCheck.ts`): each case gives pages of course material and statements that cite them, and the model labels each statement. It isn't in `evals/sets/`, so a plain `npm run eval` skips it; run it on the cheap model the server uses, for well under a cent:
+
+```
+npm run eval -- ../evals/factcheck/planted.json --model anthropic:claude-haiku-5-5
+```
+
+```json
+{ "title": "Ribosomes", "takeaway": "Store the cell's DNA.", "pages": [3], "expect": "unsupported" }
+```
+
+- `expect`: `unsupported` must be flagged (a planted error, or a claim the pages don't make); `supported` must not be (`partly` counts as not flagged); `partly` takes any verdict.
+- A case passes when every statement in it is right. The table ends with how many planted statements were flagged and how many backed ones were flagged by mistake.
+
 ## Flow C sets
 
 A set with `"kind": "friend_flow"` runs scripted Friend conversations for Study Friend Flow C (C2.3): what to study next (FR7), explaining and comparing from chat (FR8), quizzes in chat (FR9) and an upload mid-chat (FR10). Each turn says something and checks what came back. A case passes when every turn does.
