@@ -1,11 +1,13 @@
 import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
 import type { AiJobRequest } from '../../../src/shared/ai'
 import { sampleBoard } from '../../../src/shared/fixtures/sampleBoard'
 import { HttpError } from '../errors'
 import { FakeModelAdapter } from './fakeModel'
 import { createModelRouter, DEFAULT_MODEL, gatewayConfigFromEnv, modelRefFor, NO_MODEL, parseModelRef, type AdapterFactory, type GatewayConfig } from './gateway'
 import { MemoryAiPorts } from './memoryPorts'
+import type { ModelAdapter, StructuredRequest } from './model'
 import { createAiRoutes, type AiEnv } from './routes'
 
 const caller = { id: 'u1' }
@@ -40,11 +42,12 @@ describe('gateway config', () => {
   })
 
   it('reads models, keys and effort from env, with Opus 5.5 at medium effort as the default', () => {
-    expect(gatewayConfigFromEnv({})).toEqual({ default: DEFAULT_MODEL, byKind: {}, platformKeys: {}, effort: 'medium' })
+    expect(gatewayConfigFromEnv({})).toEqual({ default: DEFAULT_MODEL, byKind: {}, platformKeys: {}, effort: 'medium', effortByTask: {} })
     const config = gatewayConfigFromEnv({
       AI_MODEL: 'anthropic:claude-sonnet-5-5',
       AI_MODEL_EXPAND_NODE: 'anthropic:claude-haiku-5-5',
       AI_EFFORT: 'high',
+      AI_EFFORT_OUTLINE: 'low',
       ANTHROPIC_API_KEY: 'k1',
       OPENAI_API_KEY: 'k2',
     })
@@ -53,9 +56,66 @@ describe('gateway config', () => {
       byKind: { expand_node: { provider: 'anthropic', model: 'claude-haiku-5-5' } },
       platformKeys: { anthropic: 'k1', openai: 'k2' },
       effort: 'high',
+      effortByTask: { outline: 'low' },
     })
     expect(() => gatewayConfigFromEnv({ AI_EFFORT: 'extreme' })).toThrow()
+    expect(() => gatewayConfigFromEnv({ AI_EFFORT_FRIEND: 'quick' })).toThrow('AI_EFFORT_FRIEND must be one of low, medium, high, xhigh, max')
     expect(() => gatewayConfigFromEnv({ AI_MODEL_CHAT: 'claude' })).toThrow()
+  })
+})
+
+describe('effort per task', () => {
+  /** Adapters that record each call as task@effort, one per effort they were built with. */
+  function effortRouter(effortByTask: GatewayConfig['effortByTask'], streams = true) {
+    const calls: string[] = []
+    const built: ModelAdapter[] = []
+    const factory: AdapterFactory = ({ model, effort }) => {
+      const usage = { model, tokensIn: 0, tokensOut: 0 }
+      const adapter: ModelAdapter = {
+        provider: 'anthropic',
+        model,
+        async generate<T>(r: StructuredRequest<T>) {
+          calls.push(`${r.task}@${effort}`)
+          return { output: {} as T, usage }
+        },
+        ...(streams
+          ? {
+              async *streamJson(r: StructuredRequest<unknown>) {
+                calls.push(`${r.task}@${effort} streamed`)
+                yield '{}'
+                return { usage, complete: true }
+              },
+            }
+          : {}),
+      }
+      built.push(adapter)
+      return adapter
+    }
+    const config: GatewayConfig = { default: DEFAULT_MODEL, byKind: {}, platformKeys: { anthropic: 'k' }, effort: 'medium', effortByTask }
+    return { router: createModelRouter({ config, keys: new MemoryAiPorts().keys, adapters: { anthropic: factory } }), calls, built }
+  }
+  const call = (task: string): StructuredRequest<unknown> => ({ task, system: 's', messages: [{ role: 'user', content: 'hi' }], schema: z.unknown() })
+
+  it('sends each call to an adapter built with its task\'s effort, so one chat job can reply and draw at different efforts', async () => {
+    const { router, calls, built } = effortRouter({ outline: 'low' })
+    const adapter = await router.forJob(caller, mapJob)
+    expect(adapter.model).toBe(DEFAULT_MODEL.model)
+    await adapter.generate(call('friend'))
+    await adapter.streamJson!(call('outline')).next()
+    await adapter.streamJson!(call('outline')).next()
+    await adapter.generate(call('expand'))
+    expect(calls).toEqual(['friend@medium', 'outline@low streamed', 'outline@low streamed', 'expand@medium'])
+    // The low-effort adapter is built once, when first needed.
+    expect(built).toHaveLength(2)
+  })
+
+  it('returns the plain adapter when no task differs, and streams only when the adapter does', async () => {
+    for (const same of [{}, { outline: 'medium' as const }]) {
+      const { router, built } = effortRouter(same)
+      expect(await router.forJob(caller, mapJob)).toBe(built[0])
+    }
+    const { router } = effortRouter({ outline: 'low' }, false)
+    expect((await router.forJob(caller, mapJob)).streamJson).toBeUndefined()
   })
 })
 

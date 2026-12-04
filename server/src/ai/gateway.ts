@@ -1,6 +1,6 @@
 import type { AiJobKind, AiJobRequest } from '../../../src/shared/ai'
 import { HttpError } from '../errors'
-import type { ModelAdapter } from './model'
+import type { ModelAdapter, StreamEnd, StructuredRequest } from './model'
 import type { AiCaller, KeysPort, Provider } from './ports'
 import { AnthropicAdapter, type Effort } from './providers/anthropic'
 
@@ -16,6 +16,8 @@ export interface GatewayConfig {
   /** Platform keys. A caller's own key (BYOK) wins over these. */
   platformKeys: Partial<Record<Provider, string>>
   effort: Effort
+  /** Per model task, e.g. a lower effort for `outline` so a map's first node comes sooner (C1.5). */
+  effortByTask?: Partial<Record<ModelTask, Effort>>
 }
 
 export type AdapterFactory = (options: { model: string; apiKey: string; effort: Effort }) => ModelAdapter
@@ -23,6 +25,9 @@ export type AdapterFactory = (options: { model: string; apiKey: string; effort: 
 export const PROVIDERS: readonly Provider[] = ['anthropic', 'openai', 'gemini', 'openrouter', 'ollama']
 const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 export const JOB_KINDS: readonly AiJobKind[] = ['generate_map', 'expand_node', 'import_markdown', 'chat']
+/** The model calls a job makes. `outline` draws a map, also the starter map from a Friend goal; `friend` is the Friend's turn. */
+export const MODEL_TASKS = ['outline', 'expand', 'friend'] as const
+export type ModelTask = (typeof MODEL_TASKS)[number]
 export const DEFAULT_MODEL: ModelRef = { provider: 'anthropic', model: 'claude-opus-5-5' }
 
 export const DEFAULT_ADAPTERS: Partial<Record<Provider, AdapterFactory>> = {
@@ -41,7 +46,8 @@ export function parseModelRef(value: string): ModelRef {
 }
 
 /**
- * Reads AI_MODEL, AI_MODEL_<KIND> (e.g. AI_MODEL_EXPAND_NODE), AI_EFFORT and <PROVIDER>_API_KEY.
+ * Reads AI_MODEL, AI_MODEL_<KIND> (e.g. AI_MODEL_EXPAND_NODE), AI_EFFORT, AI_EFFORT_<TASK> (e.g. AI_EFFORT_OUTLINE)
+ * and <PROVIDER>_API_KEY.
  * Throws on a malformed value, so a typo fails at startup instead of on the first job.
  */
 export function gatewayConfigFromEnv(env: Record<string, string | undefined>): GatewayConfig {
@@ -55,9 +61,18 @@ export function gatewayConfigFromEnv(env: Record<string, string | undefined>): G
     const key = env[`${provider.toUpperCase()}_API_KEY`]
     if (key) platformKeys[provider] = key
   }
-  const effort = (env.AI_EFFORT ?? 'medium') as Effort
-  if (!EFFORTS.includes(effort)) throw new Error(`AI_EFFORT must be one of ${EFFORTS.join(', ')}`)
-  return { default: env.AI_MODEL ? parseModelRef(env.AI_MODEL) : DEFAULT_MODEL, byKind, platformKeys, effort }
+  const effort = parseEffort('AI_EFFORT', env.AI_EFFORT ?? 'medium')
+  const effortByTask: NonNullable<GatewayConfig['effortByTask']> = {}
+  for (const task of MODEL_TASKS) {
+    const name = `AI_EFFORT_${task.toUpperCase()}`
+    if (env[name]) effortByTask[task] = parseEffort(name, env[name])
+  }
+  return { default: env.AI_MODEL ? parseModelRef(env.AI_MODEL) : DEFAULT_MODEL, byKind, platformKeys, effort, effortByTask }
+}
+
+function parseEffort(name: string, value: string): Effort {
+  if (!EFFORTS.includes(value as Effort)) throw new Error(`${name} must be one of ${EFFORTS.join(', ')}`)
+  return value as Effort
 }
 
 export interface ModelRouter {
@@ -116,7 +131,37 @@ export function createModelRouter(deps: {
           ? new HttpError('invalid_input', `add your own ${choice.provider} API key to use ${choice.model}`)
           : new HttpError('internal', 'AI is not configured on this server')
       }
-      return factory({ model: ref.model, apiKey, effort: config.effort })
+      return withTaskEffort(factory, { model: ref.model, apiKey }, config.effort, config.effortByTask ?? {})
     },
+  }
+}
+
+/**
+ * The adapter for a job. When some task has its own effort, each call goes to an adapter built with that task's
+ * effort, so the Friend's reply and the map it starts can think for different lengths of time in one job.
+ */
+function withTaskEffort(
+  factory: AdapterFactory,
+  options: { model: string; apiKey: string },
+  effort: Effort,
+  byTask: Partial<Record<ModelTask, Effort>>,
+): ModelAdapter {
+  const main = factory({ ...options, effort })
+  if (Object.values(byTask).every((e) => e === effort)) return main
+  const built = new Map<Effort, ModelAdapter>([[effort, main]])
+  const pick = (task: string): ModelAdapter => {
+    const want = byTask[task as ModelTask] ?? effort
+    let adapter = built.get(want)
+    if (!adapter) built.set(want, (adapter = factory({ ...options, effort: want })))
+    return adapter
+  }
+  return {
+    provider: main.provider,
+    model: main.model,
+    generate: <T>(request: StructuredRequest<T>) => pick(request.task).generate(request),
+    // Only when the adapter streams: jsonText checks for streamJson to decide how to call.
+    ...(main.streamJson
+      ? { streamJson: (request: StructuredRequest<unknown>): AsyncGenerator<string, StreamEnd, void> => pick(request.task).streamJson!(request) }
+      : {}),
   }
 }
