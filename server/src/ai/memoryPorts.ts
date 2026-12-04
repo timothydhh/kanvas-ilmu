@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { AiJobOutcome } from '../../../src/shared/ai'
-import type { BoardSnapshot, Id } from '../../../src/shared/types'
+import type { BoardSnapshot, Id, MasteryStatus } from '../../../src/shared/types'
 import { HttpError } from '../errors'
 import {
   AI_TABLE_LIMITS,
@@ -78,6 +78,10 @@ export class MemoryAiPorts implements AiPorts {
   private readonly messageIds = new Set<Id>()
   private readonly outlineRows = new Map<string, Record<string, unknown>>()
   private readonly chunkRows = new Map<Id, FileChunks>()
+  // Keyed by user and board, as `user_node_progress` is.
+  private readonly progressRows = new Map<string, Record<Id, MasteryStatus>>()
+  // Keyed by user and project (LX15). No entry: the setting is unknown, as before LX15 exists.
+  private readonly trackingRows = new Map<string, boolean>()
 
   constructor(
     private readonly now: () => string = () => new Date().toISOString(),
@@ -123,6 +127,19 @@ export class MemoryAiPorts implements AiPorts {
     })
   }
 
+  /** Test/dev helper: a user's private mastery of a node, as `boards.setProgress` (C-2) stores it. */
+  setProgress(boardId: Id, userId: Id, nodeId: Id, status: MasteryStatus): void {
+    const key = `${userId}:${boardId}`
+    this.progressRows.set(key, { ...this.progressRows.get(key), [nodeId]: status })
+  }
+
+  /** Test/dev helper: a user's progress tracking setting on a board's project (LX15). */
+  setProgressTracking(boardId: Id, userId: Id, on: boolean): void {
+    const b = this.boardRows.get(boardId)
+    if (!b) throw new Error(`no board ${boardId}`)
+    this.trackingRows.set(`${userId}:${b.projectId}`, on)
+  }
+
   setProviderKey(userId: Id, provider: Provider, key: string): void {
     this.keyRows.set(`${userId}:${provider}`, key)
   }
@@ -146,7 +163,15 @@ export class MemoryAiPorts implements AiPorts {
       if ((options.access ?? 'edit') === 'edit' && READ_ONLY_ROLES.has(role)) {
         throw new HttpError('forbidden', `a ${role} cannot change board ${boardId}`)
       }
-      return { id: b.id, version: b.version, snapshot: structuredClone(b.snapshot) }
+      const tracking = this.trackingRows.get(`${caller.id}:${b.projectId}`)
+      return {
+        id: b.id,
+        version: b.version,
+        snapshot: structuredClone(b.snapshot),
+        // Only the caller's own rows, like `user_node_progress` under RLS.
+        progress: { ...this.progressRows.get(`${caller.id}:${b.id}`) },
+        ...(tracking === undefined ? {} : { progressTracking: tracking }),
+      }
     },
   }
 

@@ -282,18 +282,15 @@ describe('Friend engine: board text and the user message are data', () => {
 })
 
 describe('Friend engine: context and cancelling', () => {
-  it('names the selection and warns that attachments are not read yet', async () => {
+  it('names the selection in the prompt, leaving out ids that are not on the board', async () => {
     const { turn, friendPrompts } = setup({ script: friendScript(answer()) })
-    const evs = await turn('Explain this simpler', null, { selection: { nodeIds: ['n8', 'gone'], clusterIds: [] }, attachments: [{ fileId: 'f1' }] })
-    const prompt = friendPrompts()[0]
-    expect(prompt).toContain('Selected as JSON: {"nodes":["Attention"],"boxes":[]}')
-    expect(prompt).toContain('Attached files: 1.')
-    expect(evs.find((e) => e.type === 'warning')).toMatchObject({ message: expect.stringMatching(/can't read attached files/) })
+    await turn('Explain this simpler', null, { selection: { nodeIds: ['n8', 'gone'], clusterIds: [] } })
+    expect(friendPrompts()[0]).toContain('Selected as JSON: {"nodes":["Attention"],"boxes":[]}')
   })
 
   it('caps the board outline so a big board stays cheap', () => {
     const nodes = Array.from({ length: 100 }, (_, i) => ({ id: `x${i}`, clusterId: null, kind: 'concept' as const, title: `Loose ${i}`, x: 0, y: 0 }))
-    const content = friendMessages({ message: 'hi', history: [], summary: null, board: { clusters: [], nodes, edges: [] }, attachments: 0, questionsLeft: 3 })[0].content
+    const content = friendMessages({ message: 'hi', history: [], summary: null, board: { clusters: [], nodes, edges: [] }, questionsLeft: 3 })[0].content
     const line = content.split('\n').find((l) => l.startsWith('{"box":null'))
     expect(JSON.parse(line ?? '{}')).toMatchObject({ box: null, more: 20 })
     expect((JSON.parse(line ?? '{}') as { nodes: string[] }).nodes).toHaveLength(80)
@@ -318,7 +315,7 @@ describe('Friend engine: context and cancelling', () => {
     expect(lines[0]).toBe('user: line 0')
     expect(lines[1]).toBe('user: line 6')
     expect(foldSummary(null, [{ ...msg(1), role: 'friend', batchId: 'b', actions: [{ kind: 'choices', options: [{ id: 'c1', label: 'Yes' }] }] }])).toBe(
-      'friend: line 1 [chips: Yes] [proposed a starter map]',
+      'friend: line 1 [chips: Yes] [made a proposal]',
     )
   })
 })

@@ -24,7 +24,7 @@
  */
 
 import type { Op, OpBatch } from './ops'
-import type { Id } from './types'
+import type { Id, MasteryStatus } from './types'
 
 // ---------------------------------------------------------------- requests
 
@@ -100,7 +100,10 @@ export type AiErrorCode =
   | 'cancelled'
   | 'internal'
 
-/** Navigation Friend applies right away, with no accept step (Study Friend §7.2). */
+/**
+ * What Friend applies right away, with no accept step (Study Friend §7.2): navigation, and the
+ * caller's private mastery after a quiz answer. Content changes are never actions; they are proposals.
+ */
 export type FriendAction =
   | { kind: 'focus'; target: { nodeId: Id } | { clusterId: Id } | { fileId: Id; page?: number } }
   /** `ordered` draws the nodes as a path, in order. */
@@ -108,6 +111,11 @@ export type FriendAction =
   | { kind: 'open_brief'; nodeId: Id }
   | { kind: 'open_material'; fileId: Id; page?: number }
   | { kind: 'set_filter'; filter: 'not_started' | 'learning' | 'needs_review' | 'none' }
+  /**
+   * A quiz answer in chat changed the caller's mastery of a node (Friend FR9, LX K2). The client saves it
+   * with `boards.setProgress`, so it stays private. Never sent while the caller's progress tracking is off (LX15).
+   */
+  | { kind: 'set_mastery'; nodeId: Id; status: MasteryStatus }
 
 export type AiStreamEvent =
   /**

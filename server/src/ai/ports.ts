@@ -12,7 +12,7 @@
  */
 
 import type { AiErrorCode, AiJobKind, AiJobOutcome, AiStreamEvent, FriendAction, ModelChoice } from '../../../src/shared/ai'
-import type { BoardSnapshot, Id, IsoDate } from '../../../src/shared/types'
+import type { BoardSnapshot, Id, IsoDate, MasteryStatus } from '../../../src/shared/types'
 
 /** The signed-in user a call runs for. */
 export interface AiCaller {
@@ -27,6 +27,17 @@ export interface AiBoard {
   id: Id
   version: number
   snapshot: BoardSnapshot
+  /**
+   * The caller's private mastery on this board, as C-2 `BoardWithContent.progress` gives it: a node with
+   * no entry is not started. Friend uses it to pick what to study next (FR7) and to grade quizzes (FR9).
+   * Optional so a port that can't read it yet still works: absent reads as "nothing started".
+   */
+  progress?: Record<Id, MasteryStatus>
+  /**
+   * Whether the caller tracks progress on this board's project (LX15). `false` means quiz answers must
+   * not change mastery. Absent while the setting doesn't exist; Friend then treats tracking as on.
+   */
+  progressTracking?: boolean
 }
 
 export interface BoardsPort {
@@ -149,8 +160,16 @@ export interface AiConversation {
 /** A `choices` event as kept in `messages.actions`, so a reloaded chat can show its chips again. */
 export type StoredChoices = { kind: 'choices' } & Pick<Extract<AiStreamEvent, { type: 'choices' }>, 'options' | 'multi'>
 
+/**
+ * Friend's own bookkeeping, kept with the message it belongs to so a quiz or an upload can go on next turn
+ * without a table of its own (Friend FR9, FR10): a quiz question with its answer, or a file map waiting for a
+ * merge choice. Only the AI module reads `state`. It is never sent to the client: a C-2 read of messages must
+ * leave these out, or a quiz answer would show.
+ */
+export type StoredFriendState = { kind: 'friend_state'; state: Record<string, unknown> }
+
 /** What `messages.actions` holds, in the order it was sent. */
-export type MessageAction = FriendAction | StoredChoices
+export type MessageAction = FriendAction | StoredChoices | StoredFriendState
 
 export interface AiMessage {
   id: Id

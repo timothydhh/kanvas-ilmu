@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import type { AiErrorCode, AiJobRequest, AiStage, AiStreamEvent } from '../../../src/shared/ai'
+import type { AiErrorCode, AiJobRequest, AiStage, AiStreamEvent, ExpandMode } from '../../../src/shared/ai'
 import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../../../src/shared/ops'
 import type { GraphNode, Id } from '../../../src/shared/types'
 import { HttpError } from '../errors'
 import { dropKnownTitles } from './context'
 import { ExpandDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft } from './draft'
-import { focusOnProposal, friendTurn, openConversation, usageEvent } from './friend/engine'
+import { focusOnProposal, friendTurn, openConversation, usageEvent, type FriendWork } from './friend/engine'
 import { ModelError, usageOfError, type ModelAdapter, type ModelUsage, type StructuredRequest } from './model'
 import type { AiBoard, AiCaller, AiConversation, AiFile, AiJobFinish, AiPorts, OutlineCachePort, OutlineKey } from './ports'
 import { EXPAND_SYSTEM, expandMessages, outlineMessages, outlineSystem, retryNote, type OutlineMaterial } from './prompts'
@@ -53,7 +53,9 @@ export async function prepareJob(caller: AiCaller, request: AiJobRequest, ports:
   if (request.kind === 'generate_map' && request.targetClusterId && !board.snapshot.clusters.some((c) => c.id === request.targetClusterId)) {
     throw new HttpError('invalid_input', `box ${request.targetClusterId} is not on board ${board.id}`)
   }
-  const file = request.kind === 'generate_map' && request.input.kind === 'file' ? await ports.files.get(caller, request.input.fileId) : undefined
+  // A chat message reads its first attachment (Friend FR10); a missing file is a 404 here, as for generate_map.
+  const fileId = request.kind === 'generate_map' && request.input.kind === 'file' ? request.input.fileId : request.kind === 'chat' ? request.attachments?.[0]?.fileId : undefined
+  const file = fileId ? await ports.files.get(caller, fileId) : undefined
   return { caller, request, board, file, ...(conversation ? { conversation } : {}) }
 }
 
@@ -115,10 +117,13 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
   try {
     yield { type: 'job', jobId, batchId, kind: request.kind, ...(conversation ? { conversationId: conversation.id } : {}) }
 
-    // A Friend turn (C1.11) replies, asks or points first. Only a turn that builds a starter map goes on to the pipeline below.
-    const turn = request.kind === 'chat' && conversation ? yield* friendTurn({ caller, request, board, conversation }, { ports, model, batchId, signal }) : null
+    // A Friend turn (C1.11, C2.3) replies, asks or points first. Only a turn that changes the board goes on to the pipeline below.
+    const turn =
+      request.kind === 'chat' && conversation
+        ? yield* friendTurn({ caller, request, board, conversation, ...(job.file ? { file: job.file } : {}) }, { ports, model, batchId, signal, newId, now: () => now().getTime() })
+        : null
     if (turn) charge(turn.usage)
-    if (turn && !turn.material) {
+    if (turn && !turn.work) {
       yield usageEvent(turn.usage)
       await finish({ status: 'done' })
       yield { type: 'done', batch: null }
@@ -126,8 +131,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     }
 
     const warnings: string[] = []
-    // A Friend starter map comes from chat, not a file, so it has no pages to ground in.
-    const ingested = turn?.material ? { material: turn.material, shown: [] } : await ingest(job, warnings, signal, () => now().getTime())
+    const ingested = turn?.work ? friendMaterial(turn.work, warnings) : await ingest(job, warnings, signal, () => now().getTime())
     yield progress('ingest')
     if (request.baseVersion < board.version) warnings.push('The board changed since you asked; this proposal is based on the latest version.')
 
@@ -169,15 +173,37 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
       yield* send(piece)
     }
 
-    if (request.kind === 'expand_node') {
-      const node = board.snapshot.nodes.find((n) => n.id === request.nodeId) as GraphNode
-      const call = { task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(board.snapshot, node, request.mode, { selection: request.selection }), schema: ExpandDraftSchema, signal }
+    // A merge choice or a comparison (FR8, FR10) comes whole from the engine, with no second model call.
+    if (turn?.work?.kind === 'ops') {
+      const piece = turn.work.ops
+      check(piece)
+      for (const message of warnings) yield { type: 'warning', message }
+      // C-3: deletes arrive in their own ops event, followed by a warning, so the UI can ask before accepting them.
+      const isDelete = (o: Op) => o.op === 'delete_node' || o.op === 'delete_cluster' || o.op === 'delete_edge'
+      const deletes = piece.filter(isDelete)
+      yield* send(piece.filter((o) => !isDelete(o)))
+      if (deletes.length) {
+        ops.push(...deletes)
+        yield { type: 'ops', ops: deletes }
+        yield { type: 'warning', message: turn.work.deleteWarning ?? 'This proposal deletes things from your board. Check them before you accept.' }
+      }
+      if (spent.usage) yield usageEvent(spent.usage)
+      await finish({ status: 'done' })
+      yield { type: 'done', batch: batchOf(ops) }
+      return
+    }
+
+    // Explaining a node from chat (FR8) runs the same expand as an `expand_node` job, with no highlighted passage.
+    const expand: { nodeId: Id; mode: ExpandMode; selection?: string } | null = request.kind === 'expand_node' ? request : turn?.work?.kind === 'expand' ? turn.work : null
+    if (expand) {
+      const node = board.snapshot.nodes.find((n) => n.id === expand.nodeId) as GraphNode
+      const call = { task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(board.snapshot, node, expand.mode, { selection: expand.selection }), schema: ExpandDraftSchema, signal }
       // A draft whose every node repeats a title already here is retried like an unusable outline.
       const usable = (output: ExpandDraft): Usable<ExpandDraft> =>
         dropKnownTitles(output.nodes, board.snapshot, node.id).kept.length ? { ok: true, value: output } : { ok: false, problems: ['Every new node repeated a title the message already lists.'] }
       const res = await generateWithRetry(model, call, usable, charge)
       if (res.retried) warnings.push(RETRIED)
-      yield* sendWhole(placeExpandDraft(res.value, node, request.mode, newId, { snapshot: board.snapshot, warnings }))
+      yield* sendWhole(placeExpandDraft(res.value, node, expand.mode, newId, { snapshot: board.snapshot, warnings }))
     } else if (request.kind === 'import_markdown') {
       const imported = markdownToDraft(request.markdown)
       if (!imported.draft.nodes.length) throw new StreamError('input_unreadable', 'No bullet points to import. Headings become boxes and the bullets under them become nodes.')
@@ -323,6 +349,15 @@ async function generateWithRetry<O, T>(
 function addUsage(a: ModelUsage, b: ModelUsage): ModelUsage {
   const cost = a.costUsd === undefined && b.costUsd === undefined ? undefined : (a.costUsd ?? 0) + (b.costUsd ?? 0)
   return { model: b.model, tokensIn: a.tokensIn + b.tokensIn, tokensOut: a.tokensOut + b.tokensOut, ...(cost === undefined ? {} : { costUsd: cost }) }
+}
+
+/** The outline's material for a Friend turn that builds a map: the goal, or the attached file it read (FR10). */
+function friendMaterial(work: FriendWork, warnings: string[]): { material: OutlineMaterial; shown: number[]; timedOut?: boolean } | null {
+  // A starter map comes from a goal, not a file, so it has no pages to ground in.
+  if (work.kind === 'map') return { material: { topic: work.topic }, shown: [] }
+  if (work.kind !== 'file') return null
+  if (work.warning) warnings.push(work.warning)
+  return { material: work.material, shown: work.shown, ...(work.timedOut ? { timedOut: true } : {}) }
 }
 
 /** `shown`: the pages or slides whose text is in the material, for grounding. */
