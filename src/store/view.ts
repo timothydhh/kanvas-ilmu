@@ -52,6 +52,8 @@ export function toViewGraph(
       teamStatus: team[n.id],
       x: pos?.x ?? n.x,
       y: pos?.y ?? n.y,
+      w: n.w,
+      h: n.h,
       takeaway: n.takeaway ?? '',
       content: n.content ?? '',
       quiz: n.fields?.quiz?.[0],

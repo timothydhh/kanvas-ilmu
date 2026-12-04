@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { screenToWorld, SEMANTIC_ZOOM_THRESHOLD } from './camera'
 import { isTyping, useCanvasCamera, type Bounds } from './useCanvasCamera'
 import RadialWheel, { type WheelTarget } from './RadialWheel'
@@ -21,6 +21,7 @@ import { can } from './settings/permissions'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
 import { blockedTaskIds, blockersOf } from './canvas/blocked'
+import { clampNodeSize, resizeFromCorner } from './canvas/nodeResize'
 import { BoardKanban } from './canvas/BoardKanban'
 import { BoardList } from './canvas/BoardList'
 import { groupKanban, listRows, sortRows, type ListSortKey, type SortDir } from './canvas/boardViews'
@@ -542,6 +543,33 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   }, [store, run, showToast, fitBounds])
 
   const worldAt = (e: { clientX: number; clientY: number }) => screenToWorld(camera.camRef.current, e.clientX, e.clientY)
+  // U1: drag a node's corner to resize. Writes live size to the DOM during the drag
+  // (no per-frame React re-render), then commits one update_node { w, h } on release.
+  const startNodeResize = (e: ReactPointerEvent<HTMLSpanElement>, nodeId: string) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const el = (e.currentTarget.closest('[data-node-id]') as HTMLElement) ?? null
+    if (!el) return
+    const startRect = el.getBoundingClientRect()
+    const scale = camera.camRef.current.scale || 1
+    const startW = startRect.width / scale
+    const startH = startRect.height / scale
+    const startX = e.clientX
+    const startY = e.clientY
+    let size = { w: clampNodeSize(startW), h: clampNodeSize(startH) }
+    const move = (ev: PointerEvent) => {
+      size = resizeFromCorner(startW, startH, (ev.clientX - startX) / scale, (ev.clientY - startY) / scale)
+      el.style.width = `${size.w}px`
+      el.style.height = `${size.h}px`
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      store.commit([{ op: 'update_node', id: nodeId, patch: { w: size.w, h: size.h } }])
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
   const onNodeMenu = (id: string) => (e: React.MouseEvent) => ctx.onContextMenu({ kind: 'node', id })(e)
   const onBoxMenu = (id: string) => (e: React.MouseEvent) => ctx.onContextMenu({ kind: 'box', id, at: worldAt(e) })(e)
 
@@ -1122,7 +1150,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     cluster && !cluster.unlocked && 'fog-node',
                     bloomId === n.id && 'node-bloom',
                   ].filter(Boolean).join(' ')}
-                  style={{ left: n.x, top: n.y, width: NODE_W, '--status': STATUS_COLOR[status] } as CSSProperties}
+                  style={{ left: n.x, top: n.y, width: n.w ?? NODE_W, ...(n.h ? { height: n.h } : {}), '--status': STATUS_COLOR[status] } as CSSProperties}
                   tabIndex={0}
                   onFocus={(e) => {
                     // Tabbing onto a node selects it; a mouse press selects it in its own click handler (so Ctrl/Cmd+click can toggle).
@@ -1230,6 +1258,13 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     />
                   )}
                   {detailed && selected && <div className="node-hint">Double-click for brief · hold Shift for wheel</div>}
+                  {canEdit && selected && n.kind !== 'note' && (
+                    <span
+                      className="node-resize"
+                      title="Drag to resize"
+                      onPointerDown={(e) => startNodeResize(e, n.id)}
+                    />
+                  )}
                 </div>
               )
             })}

@@ -502,3 +502,11 @@ kbd {
   display: flex; align-items: center; justify-content: center;
   color: var(--muted); font-size: 14px;
 }
+
+/* U1: node resize handle (bottom-right corner, shown on a selected node) */
+.node-resize {
+  position: absolute; right: -4px; bottom: -4px; width: 14px; height: 14px;
+  border-radius: 3px; background: var(--status, #3b82f6); border: 2px solid var(--bg, #fff);
+  cursor: nwse-resize; z-index: 3; touch-action: none;
+}
+.node-resize:hover { transform: scale(1.15); }
