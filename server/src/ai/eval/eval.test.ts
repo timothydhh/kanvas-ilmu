@@ -63,6 +63,9 @@ describe('runEvalSet', () => {
     }
     const result = await runEvalSet(set, new FakeModelAdapter())
     expect(result.cases.map((c) => c.pass)).toEqual([false, false, false])
+    // Time to the first ops: the too-few map still streamed its box; the others sent nothing.
+    expect(result.cases.map((c) => c.firstMs === null)).toEqual([false, true, true])
+    expect(result.cases[0].firstMs).toBeLessThanOrEqual(result.cases[0].ms)
 
     const table = formatResult(result)
     expect(table).toContain('Total: 0/3 passed')

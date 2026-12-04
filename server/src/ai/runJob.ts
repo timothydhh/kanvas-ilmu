@@ -4,15 +4,16 @@ import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../../../s
 import type { GraphNode, Id } from '../../../src/shared/types'
 import { HttpError } from '../errors'
 import { dropKnownTitles } from './context'
-import { ExpandDraftSchema, MapDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft, type MapDraft, type PlaceableDraft } from './draft'
+import { ExpandDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft } from './draft'
 import { focusOnProposal, friendTurn, openConversation, usageEvent } from './friend/engine'
-import { ModelError, type ModelAdapter, type ModelUsage, type StructuredRequest } from './model'
-import type { AiBoard, AiCaller, AiConversation, AiFile, AiJobFinish, AiPorts } from './ports'
+import { ModelError, usageOfError, type ModelAdapter, type ModelUsage, type StructuredRequest } from './model'
+import type { AiBoard, AiCaller, AiConversation, AiFile, AiJobFinish, AiPorts, OutlineCachePort, OutlineKey } from './ports'
 import { EXPAND_SYSTEM, expandMessages, outlineMessages, outlineSystem, retryNote, type OutlineMaterial } from './prompts'
 import { ExtractError, fileMaterial } from './extract/material'
-import { groundDraft, type Grounding } from './ground'
 import { fileHashOf, outlineCacheKey, readCachedOutline, storeOutline } from './outline'
-import { repairDraft, type RepairedDraft } from './validate'
+import { BoxMapSchema } from './stream/boxes'
+import { placeBoxes, type PlaceBoxesOptions } from './stream/placeBoxes'
+import { capture, streamMap, type StreamedMap } from './stream/streamMap'
 
 export interface JobDeps {
   ports: AiPorts
@@ -68,7 +69,8 @@ class StreamError extends Error {
 
 /**
  * Runs a prepared job and yields its C-3 events: `job` first, `done` or `error` last.
- * Ops are only sent after the whole proposal passed `checkBatch`, so ops sent before an error stay valid.
+ * Ops are only sent once the proposal up to them has passed `checkBatch`, so ops sent before an error stay valid.
+ * A map is sent box by box as the model writes it (C1.5); expand and Markdown import are sent whole.
  */
 export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefined, deps: JobDeps): AsyncGenerator<AiStreamEvent> {
   const { caller, request, board } = job
@@ -127,9 +129,46 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     // A Friend starter map comes from chat, not a file, so it has no pages to ground in.
     const ingested = turn?.material ? { material: turn.material, shown: [] } : await ingest(job, warnings, signal, () => now().getTime())
     yield progress('ingest')
+    if (request.baseVersion < board.version) warnings.push('The board changed since you asked; this proposal is based on the latest version.')
 
     signal?.throwIfAborted()
-    let ops: Op[]
+    const createdAt = now().toISOString()
+    const batchOf = (list: Op[]): OpBatch => ({
+      batchId,
+      schemaVersion: OP_SCHEMA_VERSION,
+      boardId: board.id,
+      author: { type: 'ai', id: jobId },
+      ops: list,
+      state: 'proposed',
+      baseVersion: board.version,
+      createdAt,
+    })
+    // Every op sent so far. Each piece is checked with all of them before it goes out.
+    const ops: Op[] = []
+    const check = (piece: Op[]) => {
+      const checked = checkBatch(board.snapshot, batchOf([...ops, ...piece]))
+      if (!checked.ok) throw new StreamError('invalid_output', `The proposal failed validation: ${checked.errors[0]?.message ?? 'unknown error'}`)
+    }
+    const send = function* (piece: Op[]): Generator<AiStreamEvent> {
+      for (let i = 0; i < piece.length; i += chunkSize) {
+        signal?.throwIfAborted()
+        const chunk = piece.slice(i, i + chunkSize)
+        ops.push(...chunk)
+        yield { type: 'ops', ops: chunk }
+      }
+    }
+    // Expand and Markdown import: the whole proposal is checked, then sent.
+    const sendWhole = function* (piece: Op[]): Generator<AiStreamEvent> {
+      yield progress('outline')
+      yield progress('connect')
+      signal?.throwIfAborted()
+      check(piece)
+      yield progress('validate')
+      yield progress('layout')
+      for (const message of warnings) yield { type: 'warning', message }
+      yield* send(piece)
+    }
+
     if (request.kind === 'expand_node') {
       const node = board.snapshot.nodes.find((n) => n.id === request.nodeId) as GraphNode
       const call = { task: 'expand', system: EXPAND_SYSTEM, messages: expandMessages(board.snapshot, node, request.mode, { selection: request.selection }), schema: ExpandDraftSchema, signal }
@@ -138,93 +177,52 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
         dropKnownTitles(output.nodes, board.snapshot, node.id).kept.length ? { ok: true, value: output } : { ok: false, problems: ['Every new node repeated a title the message already lists.'] }
       const res = await generateWithRetry(model, call, usable, charge)
       if (res.retried) warnings.push(RETRIED)
-      yield progress('outline')
-      yield progress('connect')
-      ops = placeExpandDraft(res.value, node, request.mode, newId, { snapshot: board.snapshot, warnings })
+      yield* sendWhole(placeExpandDraft(res.value, node, request.mode, newId, { snapshot: board.snapshot, warnings }))
+    } else if (request.kind === 'import_markdown') {
+      const imported = markdownToDraft(request.markdown)
+      if (!imported.draft.nodes.length) throw new StreamError('input_unreadable', 'No bullet points to import. Headings become boxes and the bullets under them become nodes.')
+      // No repairDraft: two bullets with the same title under different headings are both the user's.
+      warnings.push(...imported.warnings)
+      yield* sendWhole(await placeMapDraft(imported.draft, { snapshot: board.snapshot, newId }))
     } else {
-      let draft: PlaceableDraft
-      let grounding: Grounding | undefined
-      let existing: Map<string, Id> | undefined
-      const targetClusterId = request.kind === 'generate_map' ? request.targetClusterId : undefined
-      if (request.kind === 'import_markdown') {
-        const imported = markdownToDraft(request.markdown)
-        if (!imported.draft.nodes.length) throw new StreamError('input_unreadable', 'No bullet points to import. Headings become boxes and the bullets under them become nodes.')
-        // No repairDraft: two bullets with the same title under different headings are both the user's.
-        draft = imported.draft
-        warnings.push(...imported.warnings)
-      } else {
-        const { material, shown, timedOut } = ingested!
-        // Repairs a draft for this board (C1.3), keeping the outline as the model wrote it for the cache and grounding.
-        const use = (output: MapDraft): Usable<{ outline: MapDraft; repaired: RepairedDraft }> => {
-          const repaired = repairDraft(output, { snapshot: board.snapshot, targetClusterId })
-          return repaired.draft.nodes.length ? { ok: true, value: { outline: output, repaired } } : { ok: false, problems: ['No new nodes were left after cleaning.', ...repaired.warnings] }
-        }
-        const logError = deps.logError ?? ((message: string, err: unknown) => console.error(message, err))
-        const cacheKey = fileHash ? outlineCacheKey(fileHash, model.model) : null
-        const cached = cacheKey ? await readCachedOutline(ports.outlineCache, cacheKey, logError) : null
-        const hit = cached ? use(cached) : null
-        let used: { outline: MapDraft; repaired: RepairedDraft }
-        if (hit?.ok) {
-          // No model call: zero tokens and zero cost show the regeneration was free (C1.9).
-          charge({ model: model.model, tokensIn: 0, tokensOut: 0, costUsd: 0 })
-          used = hit.value
-        } else {
-          const call = { task: 'outline', system: outlineSystem(material), messages: outlineMessages(material), schema: MapDraftSchema, signal }
-          const res = await generateWithRetry(model, call, use, charge)
-          if (res.retried) warnings.push(RETRIED)
-          used = res.value
-          // A read the time limit cut short may get further next time, so its outline isn't kept.
-          if (cacheKey && !timedOut) await storeOutline(ports.outlineCache, cacheKey, used.outline, logError)
-        }
-        // From the outline before repair, which may merge nodes; placement looks the pages up by draft key.
-        if (job.file) grounding = groundDraft(used.outline, job.file.id, shown)
-        warnings.push(...used.repaired.warnings)
-        draft = used.repaired.draft
-        existing = used.repaired.existing
-      }
+      // Warnings known now go first, so they show while the map builds; the dialog says "Outlining" meanwhile.
+      for (const message of warnings) yield { type: 'warning', message }
       yield progress('outline')
-      yield progress('connect')
-      ops = await placeMapDraft(draft, {
-        snapshot: board.snapshot,
-        newId,
-        anchor: request.kind === 'generate_map' ? request.anchor : undefined,
-        targetClusterId,
-        existing,
-        grounding,
+      const { material, shown, timedOut } = ingested!
+      const logError = deps.logError ?? ((message: string, err: unknown) => console.error(message, err))
+      const boxes = outlineOps({
+        model,
+        material,
+        place: {
+          snapshot: board.snapshot,
+          newId,
+          anchor: request.kind === 'generate_map' ? request.anchor : undefined,
+          targetClusterId: request.kind === 'generate_map' ? request.targetClusterId : undefined,
+          ...(job.file ? { grounding: { fileId: job.file.id, shown: new Set(shown) } } : {}),
+        },
+        // A read the time limit cut short may get further next time, so a new outline from it isn't kept.
+        cache: fileHash ? { port: ports.outlineCache, key: outlineCacheKey(fileHash, model.model), logError, store: !timedOut } : undefined,
+        charge,
+        signal,
       })
+      let late: string[] = []
+      for await (const piece of capture(boxes, (w) => (late = w))) {
+        check(piece)
+        yield* send(piece)
+      }
+      for (const stage of ['connect', 'validate', 'layout'] as const) yield progress(stage)
+      for (const message of late) yield { type: 'warning', message }
     }
 
-    signal?.throwIfAborted()
-    const batch: OpBatch = {
-      batchId,
-      schemaVersion: OP_SCHEMA_VERSION,
-      boardId: board.id,
-      author: { type: 'ai', id: jobId },
-      ops,
-      state: 'proposed',
-      baseVersion: board.version,
-      createdAt: now().toISOString(),
-    }
-    const checked = checkBatch(board.snapshot, batch)
-    if (!checked.ok) throw new StreamError('invalid_output', `The proposal failed validation: ${checked.errors[0]?.message ?? 'unknown error'}`)
-    yield progress('validate')
-    yield progress('layout')
-
-    if (request.baseVersion < board.version) warnings.push('The board changed since you asked; this proposal is based on the latest version.')
-    for (const message of warnings) yield { type: 'warning', message }
-
-    for (let i = 0; i < ops.length; i += chunkSize) {
-      signal?.throwIfAborted()
-      yield { type: 'ops', ops: ops.slice(i, i + chunkSize) }
-    }
     if (turn) yield* focusOnProposal(ops)
-    const { usage } = spent
-    if (usage) yield { type: 'usage', model: usage.model, tokensIn: usage.tokensIn, tokensOut: usage.tokensOut, ...(usage.costUsd !== undefined ? { costUsd: usage.costUsd } : {}) }
+    if (spent.usage) yield usageEvent(spent.usage)
     await finish({ status: 'done' })
-    yield { type: 'done', batch }
+    yield { type: 'done', batch: batchOf(ops) }
   } catch (err) {
     const event = toErrorEvent(err, signal, deps.logError)
     await finish({ status: event.code === 'cancelled' ? 'cancelled' : 'error', errorCode: event.code })
+    // What the run cost before it failed, so the client can show it.
+    if (spent.usage) yield usageEvent(spent.usage)
     yield event
   } finally {
     // The consumer stopped reading (the client went away) before a terminal event.
@@ -233,6 +231,62 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
 }
 
 const RETRIED = 'The first answer could not be used, so the model was asked once more. Usage covers both calls.'
+
+interface OutlineRun {
+  model: ModelAdapter
+  material: OutlineMaterial
+  place: PlaceBoxesOptions
+  /** Only for a file: its outline is cached by its bytes (C1.9). `store` is false when a new answer mustn't be kept. */
+  cache?: { port: OutlineCachePort; key: OutlineKey; logError: (message: string, err: unknown) => void; store: boolean }
+  charge: (usage: ModelUsage) => void
+  signal: AbortSignal | undefined
+}
+
+/**
+ * Yields a map's ops box by box (C1.5) and returns its warnings. A cached outline goes through the same placer with
+ * no model call; one that adds nothing to this board falls back to the model. The model gets one retry when its
+ * answer adds no node, with the reason in the system prompt (PRD §8.3 step 4). Nothing has been sent at that point,
+ * so a retry never repeats a box.
+ */
+async function* outlineOps(o: OutlineRun): AsyncGenerator<Op[], string[], void> {
+  const cached = o.cache ? await readCachedOutline(o.cache.port, o.cache.key, o.cache.logError) : null
+  if (cached) {
+    const placed = yield* placeBoxes(cached.boxes, o.place)
+    if (placed.nodes) {
+      // No model call: zero tokens and zero cost show the regeneration was free (C1.9).
+      o.charge({ model: o.model.model, tokensIn: 0, tokensOut: 0, costUsd: 0 })
+      return placed.warnings
+    }
+  }
+  const system = outlineSystem(o.material)
+  let problems: string[] = []
+  for (const retried of [false, true]) {
+    o.signal?.throwIfAborted()
+    const request = { task: 'outline', system: retried ? `${system}\n\n${retryNote(problems)}` : system, messages: outlineMessages(o.material), schema: BoxMapSchema, signal: o.signal }
+    let sent = false
+    let map: StreamedMap | undefined
+    try {
+      for await (const piece of capture(streamMap(o.model, request, o.place), (m) => (map = m))) {
+        sent = true
+        yield piece
+      }
+    } catch (err) {
+      // Charged whatever happens next: a run that breaks after its first box still used the model.
+      const used = usageOfError(err)
+      if (used) o.charge(used)
+      if (sent || !(err instanceof ModelError) || err.code !== 'invalid_output') throw err
+      problems = [err.message]
+      continue
+    }
+    const { usage, complete, leftOut, boxes, warnings } = map!
+    o.charge(usage)
+    // Only a whole, clean answer is worth serving again; a cut or partly broken one is asked for afresh next time.
+    if (o.cache?.store && complete && !leftOut) await storeOutline(o.cache.port, o.cache.key, { boxes }, o.cache.logError)
+    return retried ? [RETRIED, ...warnings] : warnings
+  }
+  // Retryable: another try from the student can still get a usable answer, at their choice.
+  throw new StreamError('invalid_output', `The model's answer could not be used, even after one retry: ${problems[0]}`, true)
+}
 
 type Usable<T> = { ok: true; value: T } | { ok: false; problems: string[] }
 

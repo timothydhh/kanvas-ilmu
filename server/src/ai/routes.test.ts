@@ -282,9 +282,16 @@ describe('POST /ai/jobs: errors during the stream', () => {
 
   it('breaks a prerequisite cycle and warns, instead of failing checkBatch', async () => {
     const { app, model } = failing(() => ({
-      groups: [],
-      nodes: [{ key: 'a', title: 'Limits' }, { key: 'b', title: 'Derivatives' }],
-      edges: [{ from: 'a', to: 'b', label: 'prerequisite of' }, { from: 'b', to: 'a', label: 'prerequisite of' }],
+      boxes: [
+        {
+          key: 'g',
+          name: 'Calculus',
+          nodes: [
+            { key: 'a', title: 'Limits', links: [{ to: 'b', label: 'prerequisite of' }] },
+            { key: 'b', title: 'Derivatives', links: [{ to: 'a', label: 'prerequisite of' }] },
+          ],
+        },
+      ],
     }))
     const evs = await events(await post(app, topicJob))
     const batch = doneBatch(evs)
@@ -332,7 +339,7 @@ class ScriptedModel implements ModelAdapter {
 }
 
 describe('retrying output that cannot be used', () => {
-  const good = { groups: [{ key: 'g', name: 'Optics' }], nodes: [{ key: 'k1', title: 'Refraction', group: 'g' }, { key: 'k2', title: 'Lenses', group: 'g', parent: 'k1' }], edges: [] }
+  const good = { boxes: [{ key: 'g', name: 'Optics', nodes: [{ key: 'k1', title: 'Refraction' }, { key: 'k2', title: 'Lenses', parent: 'k1' }] }] }
   const offSchema = { nodes: 'not a list' }
 
   it('asks once more with the problems listed, then streams the good answer with both calls in the usage', async () => {
@@ -363,7 +370,7 @@ describe('retrying output that cannot be used', () => {
   })
 
   it('retries a draft with nothing new left after cleaning, such as only cards already in the box', async () => {
-    const repeats = { groups: [], nodes: [{ key: 'k1', title: 'Node c' }], edges: [] }
+    const repeats = { boxes: [{ key: 'g', name: 'Again', nodes: [{ key: 'k1', title: 'Node c' }] }] }
     const model = new ScriptedModel([repeats, good])
     const { app } = setup(model)
     const ops = doneBatch(await events(await post(app, { ...topicJob, targetClusterId: 'c2' }))).ops

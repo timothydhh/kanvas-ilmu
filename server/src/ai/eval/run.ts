@@ -18,6 +18,8 @@ export interface CaseResult {
   tokensOut: number
   costUsd: number
   ms: number
+  /** Time to the first ops event, which C1.5 wants under 10 s for a file; null when no ops came. */
+  firstMs: number | null
 }
 
 export interface SetResult {
@@ -45,6 +47,7 @@ export async function runEvalSet(set: EvalSet, model: ModelAdapter): Promise<Set
     ports.addBoard(BOARD_ID, { snapshot: board, members: { [EVAL_USER.id]: 'owner' } })
     const started = performance.now()
     const events: AiStreamEvent[] = []
+    let firstMs: number | null = null
     let failure: string | null = null
 
     const request = AiJobRequestSchema.safeParse({ ...c.request, boardId: BOARD_ID, baseVersion: 0 })
@@ -52,7 +55,10 @@ export async function runEvalSet(set: EvalSet, model: ModelAdapter): Promise<Set
     else {
       try {
         const job = await prepareJob(EVAL_USER, request.data, ports)
-        for await (const e of streamJob(job, undefined, { ports, model, logError: () => {} })) events.push(e)
+        for await (const e of streamJob(job, undefined, { ports, model, logError: () => {} })) {
+          if (e.type === 'ops' && firstMs === null) firstMs = Math.round(performance.now() - started)
+          events.push(e)
+        }
       } catch (err) {
         const known = toHttpError(err)
         failure = known ? `${known.code}: ${known.message}` : String(err)
@@ -69,6 +75,7 @@ export async function runEvalSet(set: EvalSet, model: ModelAdapter): Promise<Set
       tokensOut: usage?.type === 'usage' ? usage.tokensOut : 0,
       costUsd: usage?.type === 'usage' ? (usage.costUsd ?? 0) : 0,
       ms: Math.round(performance.now() - started),
+      firstMs,
     })
   }
   return { set: set.name, model: model.model, cases }
@@ -86,10 +93,11 @@ export function formatResult(result: SetResult): string {
       dup ? `${Math.round(dup.value * 100)}%` : '-',
       String(value(c, 'dangling_edges')?.value ?? '-'),
       String(c.tokensIn + c.tokensOut),
+      c.firstMs === null ? '-' : String(c.firstMs),
       String(c.ms),
     ]
   })
-  const header = ['case', 'result', 'nodes', 'dup', 'dangling', 'tokens', 'ms']
+  const header = ['case', 'result', 'nodes', 'dup', 'dangling', 'tokens', 'first ms', 'ms']
   const widths = header.map((h, i) => Math.max(h.length, ...rows.map((r) => r[i].length)))
   const line = (cells: string[]) => cells.map((cell, i) => cell.padEnd(widths[i])).join('  ').trimEnd()
 

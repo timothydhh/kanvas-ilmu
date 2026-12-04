@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import { MapDraftSchema, type MapDraft } from './draft'
 import { EXTRACTOR_VERSION } from './extract'
 import { MATERIAL_MAX_CHARS } from './extract/material'
 import type { OutlineCachePort, OutlineKey } from './ports'
 import { OUTLINE_PROMPT_VERSION } from './prompts'
+import { BoxMapSchema, type BoxMap } from './stream/boxes'
 
 type LogError = (message: string, err: unknown) => void
 
@@ -21,12 +21,12 @@ export function outlineCacheKey(fileHash: string, model: string): OutlineKey {
 }
 
 /** Writes a usable outline. A failed write costs the next job a model call; it must not cost this job its proposal. */
-export async function storeOutline(cache: OutlineCachePort, key: OutlineKey, draft: MapDraft, logError: LogError): Promise<void> {
-  await cache.put(key, draft).catch((err: unknown) => logError('outline cache write failed', err))
+export async function storeOutline(cache: OutlineCachePort, key: OutlineKey, outline: BoxMap, logError: LogError): Promise<void> {
+  await cache.put(key, outline).catch((err: unknown) => logError('outline cache write failed', err))
 }
 
 /** A cache that is down or holds a bad entry is a miss, never a failed job. */
-export async function readCachedOutline(cache: OutlineCachePort, key: OutlineKey, logError: LogError): Promise<MapDraft | null> {
+export async function readCachedOutline(cache: OutlineCachePort, key: OutlineKey, logError: LogError): Promise<BoxMap | null> {
   let stored: Record<string, unknown> | null
   try {
     stored = await cache.get(key)
@@ -36,7 +36,7 @@ export async function readCachedOutline(cache: OutlineCachePort, key: OutlineKey
   }
   if (!stored) return null
   // Loose JSON, possibly written by older code.
-  const parsed = MapDraftSchema.safeParse(stored)
+  const parsed = BoxMapSchema.safeParse(stored)
   if (parsed.success) return parsed.data
   logError('outline cache entry does not match the schema', parsed.error)
   return null

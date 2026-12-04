@@ -1,6 +1,6 @@
 import { MAX_QUESTIONS, PROMPT_FIELDS } from './friend/prompt'
 import type { ModelAdapter, ModelMessage, ModelResult, ModelUsage, StreamEnd, StructuredRequest } from './model'
-import { ModelError } from './model'
+import { ModelError, withUsage } from './model'
 
 /** Returns the raw output for one call. Throw a ModelError to simulate a provider failure. */
 export type FakeScript = (call: { task: string; system: string; messages: ModelMessage[] }) => unknown
@@ -50,25 +50,32 @@ export class FakeModelAdapter implements ModelAdapter {
     const raw = (this.options.script ?? defaultScript)({ task, system, messages })
     const text = JSON.stringify(raw) ?? ''
     const size = this.options.chunkChars ?? 64
-    for (let at = 0; at < text.length; at += size) {
-      if (this.options.chunkDelayMs) await sleep(this.options.chunkDelayMs, signal)
-      signal?.throwIfAborted()
-      yield text.slice(at, at + size)
+    let at = 0
+    try {
+      for (; at < text.length; at += size) {
+        if (this.options.chunkDelayMs) await sleep(this.options.chunkDelayMs, signal)
+        signal?.throwIfAborted()
+        yield text.slice(at, at + size)
+      }
+    } catch (err) {
+      // Like a real provider, a stream cut part way still used what it sent.
+      throw withUsage(err, this.usageOf(request, text.slice(0, at)))
     }
     return { usage: this.usageOf(request, raw), complete: true }
   }
 
-  // Roughly 4 characters per token, so cost and eval numbers move when inputs grow.
+  // Roughly 4 characters per token, so cost and eval numbers move when inputs grow. A string is output already sent.
   private usageOf({ system, messages }: StructuredRequest<unknown>, raw: unknown): ModelUsage {
     const chars = system.length + messages.reduce((sum, m) => sum + m.content.length, 0)
-    return { model: this.model, tokensIn: Math.ceil(chars / 4), tokensOut: Math.ceil((JSON.stringify(raw) ?? '').length / 4), costUsd: 0 }
+    const out = typeof raw === 'string' ? raw : (JSON.stringify(raw) ?? '')
+    return { model: this.model, tokensIn: Math.ceil(chars / 4), tokensOut: Math.ceil(out.length / 4), costUsd: 0 }
   }
 }
 
 /**
  * Deterministic answers for the tasks the skeleton runs:
- * 'outline' gives one box of five linked concepts named after the material,
- * 'outline_boxes' gives the same five as a streamed map (C1.5) in two boxes, with links across them,
+ * 'outline' gives one box of five linked concepts named after the material, as a streamed map (C1.5),
+ * 'outline_boxes' gives the same five in two boxes, with links across them,
  * 'expand' gives two nodes for `deeper` and one otherwise, named after the highlighted passage when there is one,
  * else after the node,
  * 'friend' follows Study Friend flow A: one question for a new goal, then a starter map (see `fakeFriendTurn`).
@@ -78,29 +85,36 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
   const first = messages[0]?.content ?? ''
   const field = (name: string) => new RegExp(`^${name}:\\s*(.+)$`, 'm').exec(first)?.[1].trim()
 
+  const named = () => (field('Topic') ?? first.replace(/^Material:\s*/, '').split('\n').find((l) => l.trim()) ?? 'Your material').slice(0, 60)
+  const node = (i: number, t: string, links: { to: string; label: string }[] = []) => ({ key: `k${i}`, title: `${t}: ${named()}`, takeaway: `${t} for ${named()}.`, ...(links.length ? { links } : {}) })
+
   if (task === 'outline') {
-    const subject = (field('Topic') ?? first.replace(/^Material:\s*/, '').split('\n').find((l) => l.trim()) ?? 'Your material').slice(0, 60)
-    const titles = ['Overview', 'Key ideas', 'Worked example', 'Common pitfalls', 'Practice questions']
     return {
-      groups: [{ key: 'g1', name: subject }],
-      nodes: titles.map((t, i) => ({ key: `k${i + 1}`, title: `${t}: ${subject}`, takeaway: `${t} for ${subject}.`, group: 'g1' })),
-      edges: [
-        { from: 'k1', to: 'k2', label: 'prerequisite of' },
-        { from: 'k2', to: 'k3', label: 'prerequisite of' },
-        { from: 'k4', to: 'k3', label: 'contrasts with' },
-        { from: 'k2', to: 'k5', label: 'used in' },
+      boxes: [
+        {
+          key: 'g1',
+          name: named(),
+          nodes: [
+            node(1, 'Overview', [{ to: 'k2', label: 'prerequisite of' }]),
+            node(2, 'Key ideas', [
+              { to: 'k3', label: 'prerequisite of' },
+              { to: 'k5', label: 'used in' },
+            ]),
+            node(3, 'Worked example'),
+            node(4, 'Common pitfalls', [{ to: 'k3', label: 'contrasts with' }]),
+            node(5, 'Practice questions'),
+          ],
+        },
       ],
     }
   }
 
   if (task === 'outline_boxes') {
-    const subject = (field('Topic') ?? first.replace(/^Material:\s*/, '').split('\n').find((l) => l.trim()) ?? 'Your material').slice(0, 60)
-    const node = (i: number, t: string, links: { to: string; label: string }[] = []) => ({ key: `k${i}`, title: `${t}: ${subject}`, takeaway: `${t} for ${subject}.`, ...(links.length ? { links } : {}) })
     return {
       boxes: [
         {
           key: 'b1',
-          name: `${subject}: basics`,
+          name: `${named()}: basics`,
           nodes: [
             node(1, 'Overview', [{ to: 'k2', label: 'prerequisite of' }]),
             // k5 is in the next box, so this link waits for it.
@@ -111,7 +125,7 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
             node(3, 'Worked example'),
           ],
         },
-        { key: 'b2', name: `${subject}: practice`, nodes: [node(4, 'Common pitfalls', [{ to: 'k3', label: 'contrasts with' }]), node(5, 'Practice questions')] },
+        { key: 'b2', name: `${named()}: practice`, nodes: [node(4, 'Common pitfalls', [{ to: 'k3', label: 'contrasts with' }]), node(5, 'Practice questions')] },
       ],
     }
   }
