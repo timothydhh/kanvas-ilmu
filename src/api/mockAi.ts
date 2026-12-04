@@ -142,6 +142,36 @@ async function* mockChat(req: Extract<AiJobRequest, { kind: 'chat' }>, jobId: Id
   yield { type: 'done', batch: null }
 }
 
+/**
+ * A canned term-menu answer (LX10): a short message, then the term as one proposed card under the node,
+ * or for `related` a highlight on the node's links and no proposal.
+ */
+async function* mockTerm(req: Extract<AiJobRequest, { kind: 'explain_term' }>, board: { snapshot: BoardSnapshot; version: number }, jobId: Id, batchId: Id, signal: AbortSignal | undefined, d: MockAiDeps): AsyncGenerator<AiStreamEvent> {
+  yield { type: 'job', jobId, batchId, kind: 'explain_term' }
+  await d.sleep(40)
+  if (signal?.aborted) return yield { type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false }
+  const messageId = d.newId('msg')
+  yield { type: 'message_start', messageId }
+  yield { type: 'message_delta', messageId, text: `Mock ${req.action} for “${clip(req.term, 40)}”.` }
+  yield { type: 'message_end', messageId }
+  const n = board.snapshot.nodes.find((k) => k.id === req.nodeId)
+  if (req.action === 'related' || !n) {
+    const linked = board.snapshot.edges.flatMap((e) => (e.from === req.nodeId ? [e.to] : e.to === req.nodeId ? [e.from] : []))
+    if (linked.length) yield { type: 'action', action: { kind: 'highlight', nodeIds: linked } }
+    return yield { type: 'done', batch: null }
+  }
+  const id = d.newId('n')
+  const ops: Op[] = [
+    { op: 'add_node', id, clusterId: n.clusterId, kind: 'concept', title: clip(req.term), x: n.x, y: n.y + CELL_H },
+    { op: 'add_edge', id: d.newId('e'), from: id, to: n.id, label: 'part of' },
+  ]
+  yield { type: 'ops', ops }
+  yield {
+    type: 'done',
+    batch: { batchId, schemaVersion: OP_SCHEMA_VERSION, boardId: req.boardId, author: { type: 'ai', id: jobId }, ops, state: 'proposed', baseVersion: board.version, createdAt: d.now() },
+  }
+}
+
 export async function* runMockAi(req: AiJobRequest, signal: AbortSignal | undefined, d: MockAiDeps): AsyncGenerator<AiStreamEvent> {
   const { snapshot, version } = d.board(req.boardId)
   const jobId = d.newId('job')
@@ -149,6 +179,7 @@ export async function* runMockAi(req: AiJobRequest, signal: AbortSignal | undefi
   const cancelled = (): AiStreamEvent => ({ type: 'error', code: 'cancelled', message: 'Cancelled', retryable: false })
 
   if (req.kind === 'chat') return yield* mockChat(req, jobId, batchId, signal, d)
+  if (req.kind === 'explain_term') return yield* mockTerm(req, { snapshot, version }, jobId, batchId, signal, d)
   yield { type: 'job', jobId, batchId, kind: req.kind }
   const stages = ['ingest', 'outline', 'connect', 'validate', 'layout'] as const
   const ops: Op[] = []

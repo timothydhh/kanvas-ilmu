@@ -37,12 +37,30 @@ export type MasteryStatus = 'new' | 'learning' | 'mastered' | 'review'
 export type TaskStatus = 'todo' | 'in_progress' | 'blocked' | 'done'
 export type TaskPriority = 'low' | 'medium' | 'high'
 
+/**
+ * What a source is (LX26): an uploaded file, a student note, an AI addition, or an external reference.
+ * Only 'file' is written so far; the others need a ref without a `fileId` (and a `url`), which is a follow-up.
+ */
+export type SourceKind = 'file' | 'note' | 'ai' | 'external'
+
 /** Where a node's content came from (PRD §8.3 step 7). */
 export interface SourceRef {
   fileId: Id
   /** 1-based page or slide number. */
   page?: number
   quote?: string
+  /** Absent on refs written before LX26; read those as 'file'. */
+  kind?: SourceKind
+}
+
+/** Who proposed a node and whether it rests on the student's material (Friend FR12, LX25). */
+export interface NodeOrigin {
+  /** 'friend' for a Friend chat proposal, 'ai' for any other AI job. */
+  by: 'friend' | 'ai'
+  /** The Friend message that proposed the node, for find-by-conversation. */
+  messageId?: Id
+  /** False for general knowledge, such as a map from a topic: the UI shows "Suggested by Friend" until a source is attached. */
+  grounded: boolean
 }
 
 export interface QuizItem {
@@ -97,6 +115,8 @@ export interface GraphNode {
   x: number
   y: number
   sources?: SourceRef[]
+  /** Set on nodes an AI job proposed. Absent on nodes people made. */
+  origin?: NodeOrigin
   fields?: NodeFields
 }
 

@@ -9,6 +9,7 @@ import type { ModelAdapter } from './model'
 import { AiKeyTestRequestSchema, unsupportedProvider, withoutKey, type KeyChecker } from './keyCheck'
 import type { AiPorts, Provider } from './ports'
 import { prepareJob, streamJob, type JobDeps, type PreparedJob } from './runJob'
+import { registerEmbeddingRoutes, type EmbeddingRouteDeps } from './embed/routes'
 
 /** Needs a signed-in `user`, which Track B's auth middleware sets (`AppEnv` fits this). */
 export type AiEnv = { Variables: { user: { id: string } } }
@@ -18,17 +19,21 @@ export type AiRouteDeps = Omit<JobDeps, 'ports' | 'model'> & {
   model: ModelAdapter | ModelRouter
   /** BYOK key checks per provider. Defaults to the real ones; tests pass stubs. */
   keyCheckers?: Partial<Record<Provider, KeyChecker>>
-}
+} & EmbeddingRouteDeps
 
 /**
  * The AI module's HTTP routes (C-3). Track B mounts them under `/ai` behind auth and the quota hook (B1.6):
  *   POST /jobs  body: AiJobRequest  →  NDJSON stream of AiStreamEvent, one per line
  *   POST /jobs/:jobId/outcome  body: AiJobOutcome  →  204 (C-2 `ai.reportOutcome`)
  *   POST /keys/test  body: AiKeyTestRequest  →  AiKeyTestResult (C-2 `ai.testKey`)
+ *   GET /boards/:boardId/nodes/:nodeId/related  →  RelatedNodesResponse (C2.2, embed/routes.ts)
  * Problems found before the stream starts are plain C-2 ApiError responses; after that they are `error` events.
  */
 export function createAiRoutes(ports: AiPorts, deps: AiRouteDeps) {
   const app = new Hono<AiEnv>()
+
+  // Related nodes by meaning (C2.2). Embeddings are off unless AI_EMBEDDING_MODEL is set.
+  registerEmbeddingRoutes(app, ports, deps)
 
   app.post('/jobs', async (c) => {
     let job: PreparedJob

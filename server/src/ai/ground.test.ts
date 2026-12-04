@@ -21,18 +21,18 @@ const shown = (...pages: number[]) => ({ fileId: 'f1', shown: new Set(pages) })
 describe('sourcesOf', () => {
   it('keeps pages the model was shown, once each, in its order', () => {
     expect(sourcesOf(shown(1, 2, 3), [3, 1, 3])).toEqual([
-      { fileId: 'f1', page: 3 },
-      { fileId: 'f1', page: 1 },
+      { fileId: 'f1', page: 3, kind: 'file' },
+      { fileId: 'f1', page: 1, kind: 'file' },
     ])
   })
 
   it('drops pages that are out of range, empty or past the cut', () => {
     // Page 2 had no text and page 9 was cut off, so neither was in the material.
-    expect(sourcesOf(shown(1, 3, 4), [0, -1, 2, 9, 4])).toEqual([{ fileId: 'f1', page: 4 }])
+    expect(sourcesOf(shown(1, 3, 4), [0, -1, 2, 9, 4])).toEqual([{ fileId: 'f1', page: 4, kind: 'file' }])
   })
 
   it('falls back to the whole file when no page is valid, so no node is left without a source', () => {
-    for (const pages of [[7], undefined, []]) expect(sourcesOf(shown(1), pages)).toEqual([{ fileId: 'f1' }])
+    for (const pages of [[7], undefined, []]) expect(sourcesOf(shown(1), pages)).toEqual([{ fileId: 'f1', kind: 'file' }])
   })
 
   it(`keeps at most ${MAX_SOURCES_PER_NODE} pages per node`, () => {
@@ -48,7 +48,7 @@ describe('asking for pages', () => {
 
   it('asks for page numbers only when the material has markers', () => {
     expect(outlineSystem({ topic: 'Cells' })).toBe(OUTLINE_SYSTEM)
-    expect(outlineSystem({ text: 'Plain notes' })).toBe(OUTLINE_SYSTEM)
+    expect(outlineSystem({ text: 'Plain notes' })).not.toMatch(/page numbers|\[page N\]/)
     expect(outlineSystem({ text: '[page 1]\nCells', pages: 'page' })).toMatch(/page numbers .*`pages`.*\[page N\]/)
     expect(outlineSystem({ text: '[slide 1]\nCells', pages: 'slide' })).toMatch(/slide numbers .*`pages`.*\[slide N\]/)
   })
@@ -116,10 +116,10 @@ describe('POST /ai/jobs: generate_map grounds file-derived nodes', () => {
     const nodes = addedNodes(batch)
     // k5 repeats k1's title and is merged into it by cleaning.
     expect(nodes.map((n) => [n.title, n.data?.sources])).toEqual([
-      ['Cells', [{ fileId: 'f-pdf', page: 1 }]],
-      ['Mitochondria', [{ fileId: 'f-pdf', page: 3 }]],
-      ['Energy', [{ fileId: 'f-pdf' }]],
-      ['Enzymes', [{ fileId: 'f-pdf' }]],
+      ['Cells', [{ fileId: 'f-pdf', page: 1, kind: 'file' }]],
+      ['Mitochondria', [{ fileId: 'f-pdf', page: 3, kind: 'file' }]],
+      ['Energy', [{ fileId: 'f-pdf', kind: 'file' }]],
+      ['Enzymes', [{ fileId: 'f-pdf', kind: 'file' }]],
     ])
     expect(model.calls[0].messages[0].content).toContain('[page 3]')
   })
@@ -129,8 +129,8 @@ describe('POST /ai/jobs: generate_map grounds file-derived nodes', () => {
     ports.addFile({ id: 'f-deck', name: 'deck.pptx', mimeType: MIME.pptx, bytes: makePptx([{ paragraphs: ['Cells'] }, { paragraphs: ['Organelles'] }, { paragraphs: ['Mitochondria'] }]), readers: [OWNER] })
     const nodes = addedNodes(await run(app, { kind: 'file', fileId: 'f-deck' }))
     expect(nodes.find((n) => n.title === 'Mitochondria')?.data?.sources).toEqual([
-      { fileId: 'f-deck', page: 3 },
-      { fileId: 'f-deck', page: 2 },
+      { fileId: 'f-deck', page: 3, kind: 'file' },
+      { fileId: 'f-deck', page: 2, kind: 'file' },
     ])
   })
 
@@ -144,7 +144,7 @@ describe('POST /ai/jobs: generate_map grounds file-derived nodes', () => {
     expect(checkBatch(sampleBoard, batch).ok).toBe(true)
     const nodes = addedNodes(batch)
     expect(nodes.length).toBeGreaterThan(0)
-    for (const n of nodes) expect(n.data?.sources).toEqual([{ fileId: 'f-doc' }])
+    for (const n of nodes) expect(n.data?.sources).toEqual([{ fileId: 'f-doc', kind: 'file' }])
   })
 
   it('gives every node a source even when the model cites no pages at all', async () => {
@@ -152,7 +152,7 @@ describe('POST /ai/jobs: generate_map grounds file-derived nodes', () => {
     ports.addFile({ id: 'f-pdf', name: 'cells.pdf', mimeType: MIME.pdf, bytes: makePdf([['Cells make energy.']]), readers: [OWNER] })
     const nodes = addedNodes(await run(app, { kind: 'file', fileId: 'f-pdf' }))
     expect(nodes).toHaveLength(5)
-    for (const n of nodes) expect(n.data?.sources).toEqual([{ fileId: 'f-pdf' }])
+    for (const n of nodes) expect(n.data?.sources).toEqual([{ fileId: 'f-pdf', kind: 'file' }])
   })
 
   it('adds no sources to maps from a topic or pasted text, even if the model names pages', async () => {

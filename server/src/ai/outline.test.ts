@@ -109,7 +109,7 @@ describe('POST /ai/jobs: outline cache for file inputs', () => {
     await run(app)
     const nodes = nodesOf(doneBatch(await run(app, { kind: 'file', fileId: 'f-copy' })))
     expect(fake.calls).toHaveLength(1)
-    for (const n of nodes) expect(n.sources).toEqual([{ fileId: 'f-copy' }])
+    for (const n of nodes) expect(n.sources).toEqual([{ fileId: 'f-copy', kind: 'file' }])
   })
 
   it('misses for another model', async () => {

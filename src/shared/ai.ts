@@ -43,6 +43,12 @@ export interface ModelChoice {
 
 export type ExpandMode = 'deeper' | 'example' | 'analogy'
 
+/**
+ * The technical-term menu (LX10). `explain` is the default; `more` is a longer, deeper explanation;
+ * `compare` needs `compareWith`; `ask` needs `question`; `related` points at related nodes on the board.
+ */
+export type TermAction = 'explain' | 'more' | 'compare' | 'related' | 'ask'
+
 interface AiJobBase {
   boardId: Id
   /** Board version the client is looking at. */
@@ -83,6 +89,26 @@ export type AiJobRequest =
       message: string
       selection?: { nodeIds: Id[]; clusterIds: Id[] }
       attachments?: { fileId: Id }[]
+    })
+  /**
+   * The technical-term menu (LX10): the student selected `term` in the brief of `nodeId` and picked `action`.
+   * The answer streams as one message (`message_start`, `message_delta`, `message_end`) for the brief to show.
+   * Anything worth keeping comes as a small proposal: at most one new node for the term, linked to `nodeId`
+   * (up to three for `related`), and for `compare` a `contrasts with` link when the other term is on the board.
+   * `related` points at related nodes already on the board with a `highlight` action after the message, when
+   * search finds any; it only asks the model for new concepts when search finds fewer than two.
+   * `done` carries `null` when nothing is proposed.
+   */
+  | (AiJobBase & {
+      kind: 'explain_term'
+      nodeId: Id
+      /** The selected text, at most `LIMITS.maxContentLength` characters. Must not be blank. */
+      term: string
+      action: TermAction
+      /** What to compare the term with, at most `LIMITS.maxTitleLength` characters. Required for `compare` and only for it; blank counts as not given. */
+      compareWith?: string
+      /** The student's question about the term, at most 2,000 characters. Required for `ask` and only for it; blank counts as not given. */
+      question?: string
     })
 
 export type AiJobKind = AiJobRequest['kind']
@@ -132,7 +158,8 @@ export type AiStreamEvent =
   | { type: 'action'; action: FriendAction }
   /**
    * Terminal. The complete proposal (state 'proposed'), equal to all `ops` events combined.
-   * `null` only for a chat turn that proposed no changes: a batch with no ops fails `validateBatch`.
+   * `null` only for a chat turn or a term answer (`explain_term`) that proposed no changes:
+   * a batch with no ops fails `validateBatch`.
    */
   | { type: 'done'; batch: OpBatch | null }
   /** Terminal. */
@@ -175,3 +202,22 @@ export type AiKeyTestCode =
 
 /** Always HTTP 200: a key that fails the check is an answer, not an ApiError. */
 export type AiKeyTestResult = { ok: true } | { ok: false; code: AiKeyTestCode; message: string; retryable: boolean }
+
+// ---------------------------------------------------------------- related nodes
+
+/**
+ * `GET /ai/boards/:boardId/nodes/:nodeId/related` (C2.2, PRD D7): other nodes on the same board about
+ * something close to this one, e.g. for a "Related" list in the brief. Optional query `limit`, 1 to 20,
+ * default 8. Needs read access to the board; a node not on it is a 404. Starts no job and changes nothing.
+ */
+export interface RelatedNodesResponse {
+  nodeId: Id
+  /** Best first. Never the node itself, nor a node an edge already joins to it. */
+  related: { nodeId: Id; score: number }[]
+  /**
+   * `embeddings`: matched by meaning, so synonyms and other languages count; `score` is cosine similarity.
+   * `keywords`: matched by shared words, when the server has embeddings off or the provider failed this
+   * time; `score` is 0 to 1. Scores of the two aren't comparable.
+   */
+  method: 'embeddings' | 'keywords'
+}
