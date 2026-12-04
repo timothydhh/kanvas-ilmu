@@ -114,6 +114,9 @@ export interface GraphNode {
   content?: string
   x: number
   y: number
+  /** Optional explicit size in px (K1). Absent = the canvas default size. 40–4000 each. */
+  w?: number
+  h?: number
   sources?: SourceRef[]
   /** Set on nodes an AI job proposed. Absent on nodes people made. */
   origin?: NodeOrigin

@@ -1,0 +1,55 @@
+{
+  "name": "Planted errors (U14)",
+  "kind": "factcheck",
+  "description": "Statements about short course pages, some planted wrong, in English and Indonesian, one on messy extracted text. Every planted statement must be flagged unsupported, and no backed one.",
+  "cases": [
+    {
+      "id": "cells-en",
+      "pages": [
+        { "page": 1, "text": "The nucleus contains the cell's DNA and controls which genes are expressed." },
+        { "page": 2, "text": "Mitochondria produce most of the cell's ATP through oxidative phosphorylation." },
+        { "page": 3, "text": "Ribosomes read messenger RNA and build proteins from amino acids." }
+      ],
+      "statements": [
+        { "title": "Nucleus", "takeaway": "Holds the DNA and controls gene expression.", "pages": [1], "expect": "supported" },
+        { "title": "Mitochondria", "takeaway": "Make most of the cell's ATP.", "pages": [2], "expect": "supported" },
+        { "title": "Ribosomes", "takeaway": "Store the cell's DNA.", "pages": [3], "expect": "unsupported" }
+      ]
+    },
+    {
+      "id": "fotolistrik-id",
+      "note": "Electron energy depends on the light's frequency, not its intensity",
+      "pages": [
+        { "page": 4, "text": "Efek fotolistrik adalah terlepasnya elektron dari permukaan logam ketika disinari cahaya. Energi kinetik maksimum elektron bergantung pada frekuensi cahaya, bukan pada intensitasnya. Intensitas hanya menentukan jumlah elektron yang terlepas." }
+      ],
+      "statements": [
+        { "title": "Efek fotolistrik", "takeaway": "Elektron terlepas dari logam saat disinari cahaya.", "pages": [4], "expect": "supported" },
+        { "title": "Energi elektron", "takeaway": "Energi kinetik elektron bergantung pada intensitas cahaya.", "pages": [4], "expect": "unsupported" },
+        { "title": "Jumlah elektron", "takeaway": "Intensitas cahaya menentukan berapa banyak elektron yang terlepas.", "pages": [4], "expect": "supported" }
+      ]
+    },
+    {
+      "id": "dates-en",
+      "note": "A wrong year",
+      "pages": [{ "page": 7, "text": "The Peace of Westphalia, signed in 1648, ended the Thirty Years' War and is often seen as the start of the modern state system." }],
+      "statements": [
+        { "title": "Peace of Westphalia", "takeaway": "Signed in 1748, ending the Thirty Years' War.", "pages": [7], "expect": "unsupported" },
+        { "title": "Modern state system", "takeaway": "Often traced back to the Peace of Westphalia.", "pages": [7], "expect": "supported" }
+      ]
+    },
+    {
+      "id": "messy-slides",
+      "note": "Text as a slide deck extracts: broken lines, bullets and a footer. Price ceilings are true in general but not on these slides, and the check judges only the slides",
+      "pages": [
+        { "page": 2, "text": "SUPPLY &\nDEMAND\n• price ↑ → quantity\ndemanded ↓\n• price ↑ → quantity\nsupplied ↑\nECON 101 · Week 2 · slide 2" },
+        { "page": 3, "text": "Equilibrium\n• where supply\ncurve meets demand\ncurve\n• no shortage, no surplus\nECON 101 · Week 2 · slide 3" }
+      ],
+      "statements": [
+        { "title": "Law of demand", "takeaway": "When the price rises, the quantity demanded falls.", "pages": [2], "expect": "supported" },
+        { "title": "Law of supply", "takeaway": "When the price rises, the quantity supplied falls.", "pages": [2], "expect": "unsupported" },
+        { "title": "Equilibrium", "takeaway": "Where the supply and demand curves meet, with no shortage or surplus.", "pages": [3], "expect": "supported" },
+        { "title": "Price ceilings", "takeaway": "A price ceiling below equilibrium causes a shortage.", "pages": [3], "expect": "unsupported" }
+      ]
+    }
+  ]
+}

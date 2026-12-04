@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { AiJobOutcome, AiJobRequest } from '../../../src/shared/ai'
+import { MAX_ASSISTANT_MESSAGE, type AiJobOutcome, type AiJobRequest, type AssistantRequest } from '../../../src/shared/ai'
 import { LIMITS } from '../../../src/shared/ops'
 
 const id = z.string().min(1).max(LIMITS.maxIdLength)
@@ -73,6 +73,15 @@ export const AiJobRequestSchema = z.discriminatedUnion('kind', [
     }),
 ])
 
+/** C-3 `AssistantRequest` (U11), checked at the edge like a job request. */
+export const AssistantRequestSchema = z.strictObject({
+  ...base,
+  message: noNul(z.string().trim().min(1).max(MAX_ASSISTANT_MESSAGE)),
+  fileIds: z.array(id).max(20).optional(),
+  selection: z.strictObject({ nodeIds: z.array(id).max(500), clusterIds: z.array(id).max(500) }).optional(),
+  conversationId: id.nullable().optional(),
+})
+
 const count = z.number().int().min(0).max(LIMITS.maxNodesPerBoard)
 
 /** C-3 `AiJobOutcome`. Same rules as the mock API: whole counts, and no more accepted than proposed. */
@@ -91,6 +100,7 @@ type Same<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
 type Assert<T extends true> = T
 export type SchemaMatchesC3 = Assert<Same<z.infer<typeof AiJobRequestSchema>, AiJobRequest>>
 export type OutcomeMatchesC3 = Assert<Same<z.infer<typeof AiJobOutcomeSchema>, AiJobOutcome>>
+export type AssistantMatchesC3 = Assert<Same<z.infer<typeof AssistantRequestSchema>, AssistantRequest>>
 
 /** One line per problem, e.g. "input.topic: Too small". */
 export function describeIssues(error: z.ZodError): string {
