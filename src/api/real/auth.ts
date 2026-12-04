@@ -41,7 +41,24 @@ export function toSession(s: SbSession | null): Session | null {
 /** Where sign-in links and the Google redirect come back to: the page the user is on. */
 const here = () => (typeof location !== 'undefined' ? location.href : undefined)
 
-const asApiError = (message: string) => ({ kind: 'api_error' as const, code: 'invalid_input' as const, message, retryable: false })
+/**
+ * A Supabase Auth error as a C-2 ApiError. Only a rejected address is `invalid_input` (the login screen shows
+ * "Enter a valid email address" for that code); Supabase's email rate limit (429, `over_email_send_rate_limit`)
+ * is `rate_limited` and a network failure is `offline`, so neither is reported as a bad address.
+ */
+export function asApiError(error: { message: string; status?: number; code?: string }): ApiError {
+  const { message, status, code } = error
+  if (status === 429 || code === 'over_email_send_rate_limit' || code === 'over_request_rate_limit') {
+    return { kind: 'api_error', code: 'rate_limited', message: 'Too many sign-in emails were sent. Wait a few minutes, then try again.', retryable: true }
+  }
+  if (isAuthRetryableFetchError(error)) {
+    return { kind: 'api_error', code: 'offline', message: "Can't reach the server. Check your connection.", retryable: true }
+  }
+  if (code === 'validation_failed' || code === 'email_address_invalid' || (status === 400 && /email/i.test(message))) {
+    return { kind: 'api_error', code: 'invalid_input', message, retryable: false }
+  }
+  return { kind: 'api_error', code: 'internal', message, retryable: status === undefined || status >= 500 }
+}
 
 export function supabaseAuth(opts: { url: string; anonKey: string; client?: SupabaseClient }): AuthAdapter {
   const sb = opts.client ?? createClient(opts.url, opts.anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
@@ -61,11 +78,11 @@ export function supabaseAuth(opts: { url: string; anonKey: string; client?: Supa
     },
     async signInWithEmail(email) {
       const { error } = await sb.auth.signInWithOtp({ email, options: { emailRedirectTo: here() } })
-      if (error) throw asApiError(error.message)
+      if (error) throw asApiError(error)
     },
     async signInWithGoogle() {
       const { error } = await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: here() } })
-      if (error) throw asApiError(error.message)
+      if (error) throw asApiError(error)
     },
     async signOut() {
       // Signing out everywhere needs the network. If it fails, Supabase keeps the local session, so
