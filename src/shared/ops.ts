@@ -30,7 +30,7 @@ import type {
 export const OP_SCHEMA_VERSION = 1
 
 /** Optional node keys. In a patch, `null` removes them (JSON-safe, unlike `undefined`). */
-type OptionalNodeKey = 'type' | 'takeaway' | 'content' | 'sources' | 'origin' | 'fields'
+type OptionalNodeKey = 'type' | 'takeaway' | 'content' | 'w' | 'h' | 'sources' | 'origin' | 'fields'
 
 /**
  * What `update_node` may change. `id` is fixed and position goes through
@@ -126,6 +126,9 @@ export const LIMITS = {
   maxUrlLength: 2000,
   world: { minX: -10000, minY: -10000, maxX: 20000, maxY: 20000 },
   minClusterSize: 40,
+  /** Explicit node size bounds (K1). Each of w/h is clamped to this range. */
+  minNodeSize: 40,
+  maxNodeSize: 4000,
 } as const
 
 export class OpError extends Error {
@@ -547,10 +550,10 @@ const { world } = LIMITS
 const inWorld = (x: number, y: number) => x >= world.minX && x <= world.maxX && y >= world.minY && y <= world.maxY
 const unknownKey = (o: Rec, allowed: Set<string>) => Object.keys(o).find((k) => !allowed.has(k))
 
-const NODE_KEYS = new Set(['id', 'clusterId', 'kind', 'title', 'type', 'takeaway', 'content', 'x', 'y', 'sources', 'origin', 'fields'])
-const NODE_PATCH_KEYS = ['clusterId', 'kind', 'title', 'type', 'takeaway', 'content', 'sources', 'origin', 'fields']
-const NODE_OPTIONAL = ['type', 'takeaway', 'content', 'sources', 'origin', 'fields']
-const ADD_NODE_DATA_KEYS = new Set(['type', 'takeaway', 'content', 'sources', 'origin'])
+const NODE_KEYS = new Set(['id', 'clusterId', 'kind', 'title', 'type', 'takeaway', 'content', 'x', 'y', 'w', 'h', 'sources', 'origin', 'fields'])
+const NODE_PATCH_KEYS = ['clusterId', 'kind', 'title', 'type', 'takeaway', 'content', 'w', 'h', 'sources', 'origin', 'fields']
+const NODE_OPTIONAL = ['type', 'takeaway', 'content', 'w', 'h', 'sources', 'origin', 'fields']
+const ADD_NODE_DATA_KEYS = new Set(['type', 'takeaway', 'content', 'w', 'h', 'sources', 'origin'])
 const SOURCE_KEYS = new Set(['fileId', 'page', 'quote', 'kind'])
 const ORIGIN_KEYS = new Set(['by', 'messageId', 'grounded'])
 const FIELD_KEYS = new Set(['quiz', 'assignees', 'taskStatus', 'startDate', 'dueDate', 'priority', 'checklist', 'fileId', 'url'])
@@ -609,6 +612,11 @@ function nodeProblem(n: Rec): Problem {
   if (n.content !== undefined && !isStr(n.content, LIMITS.maxContentLength)) return bad(`content must be up to ${LIMITS.maxContentLength} characters`)
   if (!isNum(n.x) || !isNum(n.y)) return bad('position must be finite numbers')
   if (!inWorld(n.x, n.y)) return bad('node is outside the world bounds')
+  for (const k of ['w', 'h'] as const) {
+    if (n[k] !== undefined && !(isNum(n[k]) && (n[k] as number) >= LIMITS.minNodeSize && (n[k] as number) <= LIMITS.maxNodeSize)) {
+      return bad(`${k} must be a number between ${LIMITS.minNodeSize} and ${LIMITS.maxNodeSize}`)
+    }
+  }
   if (n.sources !== undefined && !isList(n.sources, isSource)) return bad(`sources must be a list of { fileId, page?, quote?, kind? }, with kind one of ${SOURCE_KINDS.join(', ')}`)
   if (n.origin !== undefined && !isOrigin(n.origin)) return bad(`origin must be { by, messageId?, grounded }, with by one of ${ORIGIN_BY.join(', ')}`)
   if (n.fields !== undefined) return fieldsProblem(n.fields)
