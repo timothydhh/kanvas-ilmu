@@ -44,9 +44,12 @@ export interface PreparedJob {
 
 const STAGES: AiStage[] = ['ingest', 'outline', 'connect', 'validate', 'layout']
 
-/** Everything that can fail with a plain HTTP error happens here, before the 200 and the first event. */
-export async function prepareJob(caller: AiCaller, request: AiJobRequest, ports: AiPorts): Promise<PreparedJob> {
-  const board = await ports.boards.get(caller, request.boardId)
+/**
+ * Everything that can fail with a plain HTTP error happens here, before the 200 and the first event.
+ * `loaded` is the request's board when the caller has already read it, as the assistant does to route.
+ */
+export async function prepareJob(caller: AiCaller, request: AiJobRequest, ports: AiPorts, loaded?: AiBoard): Promise<PreparedJob> {
+  const board = loaded ?? (await ports.boards.get(caller, request.boardId))
   if (request.baseVersion > board.version) {
     throw new HttpError('invalid_input', `baseVersion ${request.baseVersion} is ahead of the board (version ${board.version})`)
   }
