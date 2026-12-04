@@ -4,6 +4,9 @@ import { LIMITS } from '../../../src/shared/ops'
 
 const id = z.string().min(1).max(LIMITS.maxIdLength)
 
+/** Longest question the term menu's "Ask a question" takes (LX10). */
+export const MAX_TERM_QUESTION = 2_000
+
 // Postgres rejects NUL in text and jsonb, and text copied out of a PDF can carry one, so it is dropped here.
 const noNul = <T extends z.ZodType>(schema: T) => z.preprocess((v) => (typeof v === 'string' ? v.replaceAll('\0', '') : v), schema)
 
@@ -49,6 +52,25 @@ export const AiJobRequestSchema = z.discriminatedUnion('kind', [
     selection: z.strictObject({ nodeIds: z.array(id).max(500), clusterIds: z.array(id).max(500) }).optional(),
     attachments: z.array(z.strictObject({ fileId: id })).max(20).optional(),
   }),
+  z
+    .strictObject({
+      ...base,
+      kind: z.literal('explain_term'),
+      nodeId: id,
+      // Selected in the node's brief, like expand's `selection`, but here the selection is the whole point.
+      term: noNul(z.string().trim().min(1).max(LIMITS.maxContentLength)),
+      action: z.enum(['explain', 'more', 'compare', 'related', 'ask']),
+      // Blank counts as not given, so a client that always sends both fields still works.
+      compareWith: noNul(z.string().trim().max(LIMITS.maxTitleLength)).optional(),
+      question: noNul(z.string().trim().max(MAX_TERM_QUESTION)).optional(),
+    })
+    .superRefine((r, ctx) => {
+      for (const [field, action] of [['compareWith', 'compare'], ['question', 'ask']] as const) {
+        const given = !!r[field]
+        if (r.action === action && !given) ctx.addIssue({ code: 'custom', path: [field], message: `Required for ${action}` })
+        if (r.action !== action && given) ctx.addIssue({ code: 'custom', path: [field], message: `Only for ${action}` })
+      }
+    }),
 ])
 
 const count = z.number().int().min(0).max(LIMITS.maxNodesPerBoard)

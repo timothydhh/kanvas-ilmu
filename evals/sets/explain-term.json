@@ -1,0 +1,57 @@
+{
+  "name": "explain-term",
+  "description": "The technical-term menu (LX10): one case per action, plus the cases where the board decides the answer. Every case must stream an answer; node ranges allow a model to keep nothing, except where the code decides.",
+  "cases": [
+    {
+      "id": "explain-new-term",
+      "board": "sample",
+      "request": { "kind": "explain_term", "nodeId": "a", "term": "Gradient descent", "action": "explain" },
+      "expect": { "nodes": [0, 1] }
+    },
+    {
+      "id": "explain-more",
+      "board": "sample",
+      "request": { "kind": "explain_term", "nodeId": "b", "term": "Learning rate", "action": "more" },
+      "expect": { "nodes": [0, 1] }
+    },
+    {
+      "id": "compare-with-a-node-on-the-board",
+      "note": "Node c is on the board, so the proposal may add a contrasts with link to it.",
+      "board": "sample",
+      "request": { "kind": "explain_term", "nodeId": "a", "term": "Momentum", "action": "compare", "compareWith": "Node c" },
+      "expect": { "nodes": [0, 1] }
+    },
+    {
+      "id": "compare-with-a-term-not-on-the-board",
+      "board": "sample",
+      "request": { "kind": "explain_term", "nodeId": "c", "term": "Dropout", "action": "compare", "compareWith": "Batch normalization" },
+      "expect": { "nodes": [0, 1] }
+    },
+    {
+      "id": "ask-a-question",
+      "board": "sample",
+      "request": { "kind": "explain_term", "nodeId": "c", "term": "Overfitting", "action": "ask", "question": "Why does it hurt test accuracy?" },
+      "expect": { "nodes": [0, 1] }
+    },
+    {
+      "id": "related-found-on-the-board",
+      "note": "Search finds Node b and Node c, so the answer comes from the board with no model call and no proposal.",
+      "board": "sample",
+      "request": { "kind": "explain_term", "nodeId": "a", "term": "node", "action": "related" },
+      "expect": { "nodes": [0, 0] }
+    },
+    {
+      "id": "related-suggested-by-the-model",
+      "board": "sample",
+      "request": { "kind": "explain_term", "nodeId": "c", "term": "Regularization", "action": "related" },
+      "expect": { "nodes": [0, 3] }
+    },
+    {
+      "id": "explain-a-term-already-next-to-the-node",
+      "note": "Node b is linked to Node a, so a card for it is dropped and nothing new is proposed.",
+      "board": "sample",
+      "request": { "kind": "explain_term", "nodeId": "a", "term": "Node b", "action": "explain" },
+      "expect": { "nodes": [0, 0] }
+    }
+  ]
+}

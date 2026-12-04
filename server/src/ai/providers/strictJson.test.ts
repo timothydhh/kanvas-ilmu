@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { ExpandDraftSchema } from '../draft'
 import { FriendTurnNoClarifySchema, FriendTurnSchema } from '../friend/prompt'
 import { BoxMapSchema } from '../stream/boxes'
+import { TermAnswerSchema } from '../term/prompt'
 import { DropNullMembers, strictJsonSchema } from './strictJson'
 
 /** Object members whose value is null, removed at every depth. The reference for DropNullMembers. */
@@ -34,7 +35,7 @@ describe('strictJsonSchema', () => {
   })
 
   it('converts every schema we send a model, past the SDK\'s strict check', () => {
-    for (const schema of [BoxMapSchema, ExpandDraftSchema, FriendTurnSchema, FriendTurnNoClarifySchema]) {
+    for (const schema of [BoxMapSchema, ExpandDraftSchema, FriendTurnSchema, FriendTurnNoClarifySchema, TermAnswerSchema]) {
       expect(() => strictJsonSchema(schema)).not.toThrow()
     }
   })

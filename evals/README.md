@@ -58,10 +58,11 @@ npm run eval -- --files ~/kanvas-eval-files --model anthropic:claude-opus-5-5 --
 
 | Check | Fails the case when |
 | --- | --- |
-| `valid` | The stream doesn't end in `done`, or the proposal fails `checkBatch` |
+| `valid` | The stream doesn't end in `done`, or the proposal fails `checkBatch`. Only a chat turn or a term answer (`explain_term`) may end with no proposal |
 | `nodes` | The node count is outside `expect.nodes` |
 | `dup` | Repeated titles are above `expect.maxDuplicateRate` |
 | `dangling` | A link points at a node that is neither on the board nor in the proposal |
+| `answer` | A term answer (`explain_term`, LX10) streams no message text. It has no column; a failure shows under "Failed checks" |
 | `checks` | The number of Check notes is outside `expect.checks` |
 | `kept` | A new node says `expect.notReplacedBy`, so it replaced the material instead of flagging it |
 
