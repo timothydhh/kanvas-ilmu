@@ -116,3 +116,13 @@ Then point the web app at it: `VITE_API_URL=https://kanvas-ilmu-staging.fly.dev`
 - **Deploys don't wait for CI on `main`.** `main` only takes PRs with green CI, so the commit was already tested. A failed deploy leaves the previous release running (Fly health-checks the new machines before switching).
 - **One machine stays up** (`min_machines_running = 1`) so background jobs keep running. Staging costs roughly the price of one `shared-cpu-1x` / 512 MB machine.
 - **Production** will be a second Fly app (e.g. `fly.production.toml`) deployed on tags or manually. Not part of B0.9.
+
+## Free demo hosting: Render (API) + Vercel (web)
+
+For the hackathon demo we host for free instead of Fly:
+
+1. **Render** (API): New → **Blueprint** → this repo. `render.yaml` creates `kanvas-ilmu-api` on the free plan in Singapore. Type the four secrets when asked: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `DATABASE_URL` (Session pooler), `ANTHROPIC_API_KEY`. Check `https://<service>.onrender.com/health`.
+   - The free plan sleeps after ~15 min idle; the first request after that takes ~30 s, and queued jobs (thumbnails, file extraction) wait until it wakes. Open the site a minute before demoing.
+   - `AI_MODEL` is Haiku 5.5 with low effort for maps, and `AI_QUOTA_MONTHLY_JOBS=30` caps what each user can spend on the platform key, since the link is public.
+2. **Vercel** (web): Project → Settings → Environment Variables: `VITE_API=real`, `VITE_API_URL=https://<service>.onrender.com`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (the publishable key). Redeploy. `vercel.json` sends every path to `index.html`, so refreshing on `/projects/...` works.
+3. **Supabase** → Authentication → URL Configuration: Site URL `https://kanvas-ilmu-main.vercel.app`, and add `https://kanvas-ilmu-main.vercel.app/**` to Redirect URLs.

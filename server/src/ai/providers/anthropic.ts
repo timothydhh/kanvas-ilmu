@@ -1,7 +1,8 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
 import { failedCheck, KEY_CHECK_TIMEOUT_MS, MODEL_UNAVAILABLE, TIMED_OUT, type KeyChecker } from '../keyCheck'
-import { ModelError, withUsage, type ModelAdapter, type ModelResult, type ModelUsage, type StreamEnd, type StructuredRequest } from '../model'
+import { ModelError, withUsage, type ModelAdapter, type ModelMessage, type ModelResult, type ModelUsage, type StreamEnd, type StructuredRequest } from '../model'
+import { checkImages } from '../vision/image'
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
@@ -25,6 +26,8 @@ const FALLBACK_BETA = 'server-side-fallback-2026-07-01'
 export class AnthropicAdapter implements ModelAdapter {
   readonly provider = 'anthropic' as const
   readonly model: string
+  /** Every Claude model we route to reads images (the vision guide lists them all). */
+  readonly vision = true
   private readonly client: Anthropic
   private readonly effort: Effort
   private readonly maxTokens: number
@@ -43,6 +46,7 @@ export class AnthropicAdapter implements ModelAdapter {
 
   async generate<T>(request: StructuredRequest<T>): Promise<ModelResult<T>> {
     const fallback = FALLBACK_MODELS.has(this.model)
+    const messages = toParams(request.messages)
     let response
     try {
       response = await this.client.beta.messages.parse(
@@ -50,7 +54,7 @@ export class AnthropicAdapter implements ModelAdapter {
           model: this.model,
           max_tokens: this.maxTokens,
           system: request.system,
-          messages: request.messages,
+          messages,
           output_config: { effort: this.effort, format: betaZodOutputFormat(request.schema) },
           ...(fallback ? { betas: [FALLBACK_BETA], fallbacks: 'default' as const } : {}),
         },
@@ -69,6 +73,7 @@ export class AnthropicAdapter implements ModelAdapter {
 
   async *streamJson(request: StructuredRequest<unknown>): AsyncGenerator<string, StreamEnd, void> {
     const fallback = FALLBACK_MODELS.has(this.model)
+    const messages = toParams(request.messages)
     // The schema without the SDK's parser, which would fail the whole answer for one bad field at the end.
     const { schema } = betaZodOutputFormat(request.schema)
     let final
@@ -80,7 +85,7 @@ export class AnthropicAdapter implements ModelAdapter {
           model: this.model,
           max_tokens: this.maxTokens,
           system: request.system,
-          messages: request.messages,
+          messages,
           output_config: { effort: this.effort, format: { type: 'json_schema', schema } },
           ...(fallback ? { betas: [FALLBACK_BETA], fallbacks: 'default' as const } : {}),
         },
@@ -98,6 +103,24 @@ export class AnthropicAdapter implements ModelAdapter {
     if (final.stop_reason === 'refusal') throw new ModelError('provider_error', 'The model declined this request.', false)
     return { usage: usageOf(final.model, final.usage), complete: final.stop_reason !== 'max_tokens' }
   }
+}
+
+/**
+ * Our turns as the API's. Images go before the turn's text, as base64 image blocks, after a check against the
+ * provider's limits: a refused image fails here, before the upload, with nothing spent.
+ */
+function toParams(messages: ModelMessage[]): Anthropic.Beta.Messages.BetaMessageParam[] {
+  checkImages(messages)
+  return messages.map(({ role, content, images }) => {
+    if (!images?.length) return { role, content }
+    const blocks: Anthropic.Beta.Messages.BetaContentBlockParam[] = images.map((image) => ({
+      type: 'image',
+      source: { type: 'base64', media_type: image.mediaType, data: image.data },
+    }))
+    // The API refuses an empty text block, and an image alone is a valid turn.
+    if (content) blocks.push({ type: 'text', text: content })
+    return { role, content: blocks }
+  })
 }
 
 /**

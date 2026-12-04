@@ -167,6 +167,8 @@ function withTaskEffort(
   return {
     provider: main.provider,
     model: main.model,
+    // Lost here, an image job would be refused as if the model were blind (C2.4).
+    ...(main.vision ? { vision: true } : {}),
     generate: <T>(request: StructuredRequest<T>) => pick(request.task).generate(request),
     // Only when the adapter streams: jsonText checks for streamJson to decide how to call.
     ...(main.streamJson

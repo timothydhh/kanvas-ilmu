@@ -1,6 +1,7 @@
 import { MAX_QUESTIONS, PROMPT_FIELDS } from './friend/prompt'
 import type { ModelAdapter, ModelMessage, ModelResult, ModelUsage, StreamEnd, StructuredRequest } from './model'
 import { ModelError, withUsage } from './model'
+import { checkImages } from './vision/image'
 
 /** Returns the raw output for one call. Throw a ModelError to simulate a provider failure. */
 export type FakeScript = (call: { task: string; system: string; messages: ModelMessage[] }) => unknown
@@ -14,21 +15,29 @@ export interface FakeModelOptions {
   chunkChars?: number
   /** And waits this long before each piece, so tests can see work done before the output ends. */
   chunkDelayMs?: number
+  /** Whether it reads images. Default true; false stands in for a provider without vision. */
+  vision?: boolean
 }
+
+// What one image adds to a call's input, about a full-size image on a standard-resolution model.
+const IMAGE_TOKENS = 1_600
 
 /** A model that needs no network and no key: scripted outputs, checked against the request's schema like a real one. */
 export class FakeModelAdapter implements ModelAdapter {
   readonly provider = null
   readonly model: string
+  readonly vision: boolean
   /** Every call so far, for assertions. */
   readonly calls: { task: string; messages: ModelMessage[] }[] = []
 
   constructor(private readonly options: FakeModelOptions = {}) {
     this.model = options.model ?? 'fake'
+    this.vision = options.vision ?? true
   }
 
   async generate<T>(request: StructuredRequest<T>): Promise<ModelResult<T>> {
     const { task, system, messages, schema, signal } = request
+    this.checkImages(messages)
     this.calls.push({ task, messages: structuredClone(messages) })
     if (this.options.delayMs) await sleep(this.options.delayMs, signal)
     signal?.throwIfAborted()
@@ -43,6 +52,7 @@ export class FakeModelAdapter implements ModelAdapter {
   /** Like a real stream, the pieces are not checked against the schema: the caller checks each one. */
   async *streamJson(request: StructuredRequest<unknown>): AsyncGenerator<string, StreamEnd, void> {
     const { task, system, messages, signal } = request
+    this.checkImages(messages)
     this.calls.push({ task, messages: structuredClone(messages) })
     if (this.options.delayMs) await sleep(this.options.delayMs, signal)
     signal?.throwIfAborted()
@@ -64,11 +74,19 @@ export class FakeModelAdapter implements ModelAdapter {
     return { usage: this.usageOf(request, raw), complete: true }
   }
 
+  // The same limits as a real adapter. A model without vision refuses images loudly, where a real one might drop
+  // them, so a caller that forgot to check `vision` fails its tests.
+  private checkImages(messages: ModelMessage[]): void {
+    if (!this.vision && messages.some((m) => m.images?.length)) throw new ModelError('input_unreadable', `${this.model} cannot read images`)
+    checkImages(messages)
+  }
+
   // Roughly 4 characters per token, so cost and eval numbers move when inputs grow. A string is output already sent.
   private usageOf({ system, messages }: StructuredRequest<unknown>, raw: unknown): ModelUsage {
     const chars = system.length + messages.reduce((sum, m) => sum + m.content.length, 0)
+    const images = messages.reduce((sum, m) => sum + (m.images?.length ?? 0), 0)
     const out = typeof raw === 'string' ? raw : (JSON.stringify(raw) ?? '')
-    return { model: this.model, tokensIn: Math.ceil(chars / 4), tokensOut: Math.ceil(out.length / 4), costUsd: 0 }
+    return { model: this.model, tokensIn: Math.ceil(chars / 4) + images * IMAGE_TOKENS, tokensOut: Math.ceil(out.length / 4), costUsd: 0 }
   }
 }
 
@@ -78,7 +96,8 @@ export class FakeModelAdapter implements ModelAdapter {
  * 'outline_boxes' gives the same five in two boxes, with links across them,
  * 'expand' gives two nodes for `deeper` and one otherwise, named after the highlighted passage when there is one,
  * else after the node,
- * 'friend' follows Study Friend flow A: one question for a new goal, then a starter map (see `fakeFriendTurn`).
+ * 'friend' follows Study Friend flow A: one question for a new goal, then a starter map (see `fakeFriendTurn`),
+ * 'read_image' writes out a short quiz that names the images it was sent, and empty text for a turn without any.
  */
 export const defaultScript: FakeScript = ({ task, messages }) => {
   // The material is in the first turn; later turns are follow-ups such as a retry.
@@ -135,6 +154,13 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
     const mode = field('Mode')
     if (mode === 'deeper') return { nodes: [{ key: 'x1', title: `Detail: ${subject}` }, { key: 'x2', title: `Why ${subject} matters` }] }
     return { nodes: [{ key: 'x1', title: mode === 'example' ? `Example of ${subject}` : `${subject} is like…` }] }
+  }
+
+  if (task === 'read_image') {
+    // Says what it was shown, so a test can tell the image reached the model.
+    const types = messages.flatMap((m) => m.images ?? []).map((i) => i.mediaType)
+    if (!types.length) return { text: '' }
+    return { text: [`Quiz read from ${types.length === 1 ? 'an image' : `${types.length} images`} (${types.join(', ')})`, '1. What do mitochondria make?', 'A. Energy', 'B. Proteins'].join('\n') }
   }
 
   if (task === 'friend') {

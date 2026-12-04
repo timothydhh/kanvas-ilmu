@@ -1,0 +1,44 @@
+# Render Blueprint for the API server (free plan). Render → New → Blueprint → pick this repo.
+# Secrets (sync: false) are typed into the Render dashboard on first setup and never committed.
+# The free plan sleeps after ~15 min idle; the first request after that takes ~30 s.
+services:
+  - type: web
+    name: kanvas-ilmu-api
+    runtime: node
+    plan: free
+    region: singapore
+    # Repo root, because the server bundles src/shared/ from outside server/.
+    buildCommand: cd server && npm ci --include=dev --no-audit --no-fund && npm run build
+    startCommand: cd server && node --enable-source-maps dist/index.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production
+      - key: STORAGE_BUCKET
+        value: files
+      - key: CORS_ORIGINS
+        value: https://kanvas-ilmu-main.vercel.app
+      - key: APP_ORIGIN
+        value: https://kanvas-ilmu-main.vercel.app
+      # Haiku 5.5: Nick's C1.10 runs (#123) found valid maps at ~0.1 cent each; the default is Opus (~40x the cost).
+      - key: AI_MODEL
+        value: anthropic:claude-haiku-5-5
+      # Fast first map (C1.5): map generation runs the outline tasks at low effort (first box ~2.8 s vs ~12 s).
+      - key: AI_EFFORT_OUTLINE
+        value: low
+      - key: AI_EFFORT_OUTLINE_BOXES
+        value: low
+      # A public demo link: cap what strangers can spend on the platform AI key.
+      - key: AI_QUOTA_MONTHLY_JOBS
+        value: "30"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
