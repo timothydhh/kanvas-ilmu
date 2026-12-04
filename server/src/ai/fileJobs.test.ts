@@ -87,7 +87,7 @@ describe('POST /ai/jobs: generate_map from a file', () => {
   })
 
   it.each([
-    ['an image', 'photo.png', MIME.png, new Uint8Array([137, 80, 78, 71]), "photo.png is an image. Reading text from images isn't available yet."],
+    ['a damaged image', 'photo.png', MIME.png, new Uint8Array([137, 80, 78, 71]), "photo.png isn't a PNG, JPEG, WebP or GIF image, so it can't be read. Save it as one of those and upload it again."],
     ['an old .ppt deck', 'old.ppt', MIME.ppt, new Uint8Array([208, 207, 17, 224]), 'old.ppt is an old PowerPoint file. Save it as .pptx and upload it again.'],
     ['a scan without a text layer', 'scan.pdf', MIME.pdf, makePdf([[], []]), "No text found in scan.pdf. Scanned pages need text recognition, which isn't available yet."],
   ])('explains why it cannot read %s, without calling the model', async (_label, name, mimeType, bytes, message) => {
