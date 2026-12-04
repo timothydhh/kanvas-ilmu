@@ -502,3 +502,19 @@ kbd {
   display: flex; align-items: center; justify-content: center;
   color: var(--muted); font-size: 14px;
 }
+
+/* ---------- popup spring (U6) ---------- */
+/* Apple-style spring entrance shared by modal dialogs, the command palette and context menus.
+   The overshoot curve matches the radial wheel. Honours prefers-reduced-motion. */
+@keyframes popup-spring {
+  from { transform: scale(0.94) translateY(6px); opacity: 0; }
+  to   { transform: scale(1) translateY(0); opacity: 1; }
+}
+@keyframes popup-backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+
+.popup-spring { animation: popup-spring 0.26s cubic-bezier(0.2, 1.4, 0.4, 1); }
+.popup-backdrop-in { animation: popup-backdrop-in 0.16s ease; }
+
+@media (prefers-reduced-motion: reduce) {
+  .popup-spring, .popup-backdrop-in { animation: none; }
+}

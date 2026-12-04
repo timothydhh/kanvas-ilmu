@@ -2,7 +2,9 @@
   position: fixed; z-index: 100; min-width: 190px; margin: 0; padding: 5px; list-style: none; outline: none;
   border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
   box-shadow: var(--shadow);
+  animation: popup-spring 0.2s cubic-bezier(0.2, 1.4, 0.4, 1); transform-origin: top left;
 }
+@media (prefers-reduced-motion: reduce) { .ctx-menu { animation: none; } }
 .ctx-menu li.sep { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--border); }
 .ctx-menu button {
   display: flex; align-items: center; justify-content: space-between; gap: 18px; width: 100%;

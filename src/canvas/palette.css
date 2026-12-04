@@ -1,5 +1,8 @@
-.palette-backdrop { position: fixed; inset: 0; z-index: 70; background: var(--backdrop); display: flex; justify-content: center; align-items: flex-start; padding-top: 14vh; }
-.palette { width: min(560px, calc(100vw - 32px)); max-height: 60vh; display: flex; flex-direction: column; overflow: hidden; }
+.palette-backdrop { position: fixed; inset: 0; z-index: 70; background: var(--backdrop); display: flex; justify-content: center; align-items: flex-start; padding-top: 14vh; animation: popup-backdrop-in 0.16s ease; }
+.palette { width: min(560px, calc(100vw - 32px)); max-height: 60vh; display: flex; flex-direction: column; overflow: hidden; animation: popup-spring 0.26s cubic-bezier(0.2, 1.4, 0.4, 1); transform-origin: top center; }
+@media (prefers-reduced-motion: reduce) {
+  .palette-backdrop, .palette { animation: none; }
+}
 .palette input { padding: 14px 16px; font: inherit; font-size: 16px; color: var(--text); background: none; border: 0; border-bottom: 1px solid var(--border); outline: none; }
 .palette ul { list-style: none; margin: 0; padding: 6px; overflow-y: auto; }
 .palette li { display: flex; align-items: center; gap: 12px; padding: 9px 12px; border-radius: 10px; cursor: pointer; font-size: 14px; }
