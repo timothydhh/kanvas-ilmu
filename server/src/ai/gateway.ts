@@ -3,6 +3,7 @@ import { HttpError } from '../errors'
 import type { ModelAdapter, StreamEnd, StructuredRequest } from './model'
 import type { AiCaller, KeysPort, Provider } from './ports'
 import { AnthropicAdapter, type Effort } from './providers/anthropic'
+import { OpenAiAdapter } from './providers/openai'
 
 export interface ModelRef {
   provider: Provider
@@ -32,6 +33,7 @@ export const DEFAULT_MODEL: ModelRef = { provider: 'anthropic', model: 'claude-o
 
 export const DEFAULT_ADAPTERS: Partial<Record<Provider, AdapterFactory>> = {
   anthropic: (o) => new AnthropicAdapter(o),
+  openai: (o) => new OpenAiAdapter(o),
 }
 
 /** "anthropic:claude-opus-5-5". Splits on the first colon, since some model ids contain one. */
