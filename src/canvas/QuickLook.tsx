@@ -3,6 +3,7 @@ import type { Connection } from '../NodeBrief'
 import { Sources } from './Sources'
 import type { KanvasApi } from '../shared/api'
 import type { ViewNode } from '../types'
+import { NodeFieldsEditor } from './NodeFieldsEditor'
 import './quick-look.css'
 
 /**
@@ -25,6 +26,7 @@ export function QuickLook({ node, boxName, connections, onJump, onOpenBrief, fil
         {boxName && <div className="ql-box">{boxName}</div>}
         <h2>{node.title}</h2>
         <div className="ql-meta">
+          <span className="chip chip-kind">{node.kind}</span>
           {node.type && <span className="chip">{node.type}</span>}
           <span className="ql-status"><i style={{ background: STATUS_COLOR[status] }} />{STATUS_LABEL[status]}</span>
         </div>
@@ -35,6 +37,7 @@ export function QuickLook({ node, boxName, connections, onJump, onOpenBrief, fil
       ) : (
         <p className="ql-empty">No content yet. Open the brief to add some.</p>
       )}
+      <NodeFieldsEditor kind={node.kind} fields={node.fields} canEdit={false} onPatch={() => {}} />
       {node.quiz && (
         <section>
           <h3>Quick check</h3>

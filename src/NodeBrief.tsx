@@ -3,6 +3,8 @@ import { STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
 import { Sources } from './canvas/Sources'
 import type { KanvasApi } from './shared/api'
 import type { MasteryStatus, ViewCluster, ViewNode } from './types'
+import type { FieldsPatch } from './shared/ops'
+import { NodeFieldsEditor } from './canvas/NodeFieldsEditor'
 
 export type SpawnKind = 'explain' | 'example' | 'analogy'
 
@@ -27,6 +29,10 @@ interface Props {
   busy?: boolean
   onAddComment: (text: string) => void
   onFocusNode: (id: string) => void
+  /** The viewer may edit the board (false for viewers/commenters). */
+  canEdit?: boolean
+  /** Apply a shallow fields patch as one update_node op. */
+  onPatchFields?: (patch: FieldsPatch) => void
 }
 
 export default function NodeBrief(props: Props) {
@@ -67,7 +73,8 @@ export default function NodeBrief(props: Props) {
         <div>
           <div className="brief-cluster" style={{ color: THEME_COLOR[cluster.theme] }}>{cluster.name}</div>
           <h2>{node.title}</h2>
-          <span className="chip">{node.type}</span>
+          <span className="chip chip-kind">{node.kind}</span>
+          {node.type && <span className="chip">{node.type}</span>}
         </div>
         <button className="icon-btn" onClick={props.onClose} aria-label="Close brief">✕</button>
       </header>
@@ -79,6 +86,13 @@ export default function NodeBrief(props: Props) {
         </p>
         <p className="muted small">Highlight any phrase above to spawn a targeted node.</p>
         {node.sources && node.sources.length > 0 && <Sources api={props.fileApi} sources={node.sources} />}
+
+        <NodeFieldsEditor
+          kind={node.kind}
+          fields={node.fields}
+          canEdit={props.canEdit ?? false}
+          onPatch={(patch) => props.onPatchFields?.(patch)}
+        />
 
         <section>
           <h4>Status <span className="muted">· {props.layerLabel}</span></h4>

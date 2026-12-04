@@ -1279,6 +1279,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
               focusOn(n.x + NODE_W / 2, n.y + NODE_H / 2)
               openBrief(id)
             }}
+            canEdit={canEdit}
+            onPatchFields={(patch) =>
+              run([{ op: 'update_node', id: briefNode.id, patch: { fields: patch } }])
+            }
           />
         )}
       </div>

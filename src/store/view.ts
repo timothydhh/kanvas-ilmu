@@ -56,6 +56,7 @@ export function toViewGraph(
       content: n.content ?? '',
       quiz: n.fields?.quiz?.[0],
       comments: comments[n.id] ?? [],
+      fields: n.fields,
       sources: n.sources,
     }
   })
