@@ -56,6 +56,8 @@ export interface ModelAdapter {
   readonly model: string
   /** Whether the model reads `images`. Absent means it doesn't, so image input is refused before any call. */
   readonly vision?: boolean
+  /** A cheaper model on the same key for the fact-check (U14). Absent: the job skips the fact-check. */
+  readonly checker?: ModelAdapter
   generate<T>(request: StructuredRequest<T>): Promise<ModelResult<T>>
   /**
    * The output's JSON text as the model writes it (C1.5). The schema shapes the output but the adapter does not

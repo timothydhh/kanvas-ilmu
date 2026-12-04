@@ -71,12 +71,14 @@ describe('Friend engine: intents', () => {
   it('answer: replies, stores both messages, and ends with no batch', async () => {
     const { turn, messages, ports } = setup({ script: friendScript(answer('ATP stores energy for the cell.')) })
     const evs = await turn('What is ATP?')
-    expect(types(evs)).toEqual(['job', 'message_start', 'message_delta', 'message_end', 'usage', 'done'])
+    expect(types(evs)).toEqual(['job', 'message_start', 'message_delta', 'message_end', 'sources', 'usage', 'done'])
     expect(last(evs)).toEqual({ type: 'done', batch: null })
     expect(replyOf(evs)).toBe('ATP stores energy for the cell.')
 
     const start = evs[1]
     if (start.type !== 'message_start') throw new Error('expected message_start')
+    // Nothing on the board backs it, so it is general knowledge (U14).
+    expect(evs[4]).toEqual({ type: 'sources', messageId: start.messageId, sources: [] })
     expect(start.messageId).toMatch(UUID)
     const stored = await messages(conversationOf(evs))
     expect(stored.map((m) => [m.role, m.text, m.batchId])).toEqual([

@@ -4,7 +4,7 @@ Each file in `sets/` is one eval set: a list of AI job requests and what to chec
 
 ```bash
 cd server
-npm run eval                          # every set in evals/sets/
+npm run eval                          # every set in evals/sets/ and evals/assistant/
 npm run eval -- ../evals/sets/smoke.json
 ```
 
@@ -68,6 +68,19 @@ npm run eval -- --files ~/kanvas-eval-files --model anthropic:claude-opus-5-5 --
 
 `sets/sources.json` plants a wrong fact in pasted material. The fake model flags any material that states `PLANTED_ERROR` in `server/src/ai/fakeModel.ts`, so the set passes with no real model; on a real model it shows whether the prompt keeps the material and flags it, and whether correct material stays free of checks.
 
+## Search sets
+
+A set with `"kind": "search"` scores U13's `ai.search` (`server/src/ai/search/`) on messy queries: no diacritics, caps, stray punctuation, split or reordered words, English on an Indonesian board. It needs no model and no network (the web is a stand-in). Run it on its own: `npm run eval -- ../evals/search/messy.json`.
+
+```json
+{ "id": "file-messy", "board": "fisika", "query": "KAWAT-NANO elektron??", "expect": { "file": "fis-bab2", "page": 4 } }
+```
+
+- `board`: as for find sets. `scope`: `{ "clusterId": id }` or `{ "nodeId": id }`, as U3's scope chip sends it.
+- `expect`: `{ "node": id }`, `{ "file": id, "page": n }`, or `{ "web": true }` when nothing in the course covers the query, so the web must be asked.
+- `files` holds the pages of course files by id, and `cites` adds citations to the boards' nodes, so file pages are searched as on a real board.
+- Top-1 counts a case when its expected hit comes first, top-3 when it's among the first three. The set passes at its `target`.
+
 ## Find sets
 
 A set with `"kind": "find"` scores Friend's find and point (C1.12) instead of a job. It needs no model: each query goes through `findAndPoint` (`server/src/ai/friend/`) on a fixed board. `npm run eval` runs both kinds and exits with 1 when a find set is below its `target`.
@@ -80,6 +93,18 @@ A set with `"kind": "find"` scores Friend's find and point (C1.12) instead of a 
 - `expect`: `{ "node": id }` or `{ "cluster": id }` for where the query should land, or `null` when it should find nothing.
 - `path`: instead of `expect`, for "from X to Y" requests: the highlighted node ids, in order.
 - Top-1 counts a case when the best match is the expected one (or nothing was found, for `null`). Top-3 counts it when the expected one is among the first three, the chips Friend would offer. The Friend PRD targets 90% and 98%.
+
+## Routing sets
+
+A set with `"kind": "route"`, in `evals/assistant/`, scores which job the chat window's assistant starts for a message (U11). It needs no model: routing is rules only (`server/src/ai/assistant/route.ts`), and anything the rules don't catch goes to Friend. `npm run eval` exits with 1 when a routing set is below its `target`; the PRD asks for 9 in 10.
+
+```json
+{ "id": "expand-selected-id", "board": "fisika", "selected": ["f10"], "message": "jabarkan lebih detail", "expect": "expand_node", "node": "f10" }
+```
+
+- `board`: `empty`, or a find set board (`sample`, `demo`, `fisika`).
+- `selected`: node ids selected when the message was sent. `files`: how many files were attached.
+- `expect`: the job kind. `node`: for `expand_node` and `explain_term`, the node it should be about.
 
 ## Flow C sets
 
@@ -117,3 +142,18 @@ A set with `"kind": "friend"` runs whole Friend conversations (C1.11). A simulat
 - `board`: `empty` or `sample`, as for job sets.
 
 On the fake model this checks the engine, its memory and the map pipeline, not how good the questions are. Run it with `--model` for that.
+
+## Fact-check sets
+
+A set with `"kind": "factcheck"` runs U14's fact-check alone (`server/src/ai/check/factCheck.ts`): each case gives pages of course material and statements that cite them, and the model labels each statement. It isn't in `evals/sets/`, so a plain `npm run eval` skips it; run it on the cheap model the server uses, for well under a cent:
+
+```
+npm run eval -- ../evals/factcheck/planted.json --model anthropic:claude-haiku-5-5
+```
+
+```json
+{ "title": "Ribosomes", "takeaway": "Store the cell's DNA.", "pages": [3], "expect": "unsupported" }
+```
+
+- `expect`: `unsupported` must be flagged (a planted error, or a claim the pages don't make); `supported` must not be (`partly` counts as not flagged); `partly` takes any verdict.
+- A case passes when every statement in it is right. The table ends with how many planted statements were flagged and how many backed ones were flagged by mistake.
