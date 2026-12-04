@@ -219,6 +219,41 @@ describe('validateBatch on untrusted input', () => {
   })
 })
 
+describe('node size (K1)', () => {
+  it('accepts w/h within bounds on add_node and keeps them', () => {
+    const r = checkBatch(sampleBoard, batch([addNode('d', 'c1', { data: { w: 320, h: 200 } })]))
+    expect(r.errors).toEqual([])
+    if (r.ok) {
+      const n = r.result.nodes.find((x) => x.id === 'd')
+      expect(n?.w).toBe(320)
+      expect(n?.h).toBe(200)
+    }
+  })
+  it('accepts resize through update_node and removes with null', () => {
+    const resized = applyOps(sampleBoard, [{ op: 'update_node', id: 'a', patch: { w: 500, h: 400 } }])
+    expect(resized.nodes.find((n) => n.id === 'a')?.w).toBe(500)
+    const cleared = applyOps(resized, [{ op: 'update_node', id: 'a', patch: { w: null, h: null } }])
+    expect(cleared.nodes.find((n) => n.id === 'a')?.w).toBeUndefined()
+    expect(cleared.nodes.find((n) => n.id === 'a')?.h).toBeUndefined()
+  })
+  it('accepts the exact bounds', () => {
+    expect(validateBatch(sampleBoard, batch([addNode('d', 'c1', { data: { w: LIMITS.minNodeSize, h: LIMITS.maxNodeSize } })]))).toEqual([])
+  })
+  it('round-trips a resize', () => {
+    roundTrip(sampleBoard, [{ op: 'update_node', id: 'b', patch: { w: 280, h: 160 } }])
+  })
+  it.each([
+    ['too small', { w: LIMITS.minNodeSize - 1 }],
+    ['too large', { h: LIMITS.maxNodeSize + 1 }],
+    ['not a number', { w: 'big' as never }],
+  ])('rejects a %s size on add_node', (_n, data) => {
+    expect(validateBatch(sampleBoard, batch([addNode('d', 'c1', { data })])).length).toBeGreaterThan(0)
+  })
+  it('rejects an out-of-range size on update_node', () => {
+    expect(validateBatch(sampleBoard, batch([{ op: 'update_node', id: 'a', patch: { w: 5 } }])).length).toBeGreaterThan(0)
+  })
+})
+
 describe('cycle helpers', () => {
   it('findOrderingCycle finds blocks cycles and ignores other labels', () => {
     expect(findOrderingCycle([{ id: '1', from: 'x', to: 'y', label: 'blocks' }, { id: '2', from: 'y', to: 'x', label: 'blocks' }])).toEqual(['x', 'y', 'x'])
