@@ -220,6 +220,7 @@ kbd {
 }
 .node-type { font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .node-comments { margin-left: auto; font-size: 11px; color: var(--muted); }
+.node-blocked { font-size: 10px; font-weight: 700; letter-spacing: 0.02em; color: #fff; background: #dc2626; border-radius: 999px; padding: 1px 7px; line-height: 1.5; }
 .node-title { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; line-height: 1.25; }
 .is-overview .node-title { font-size: 25px; }
 .is-overview .node-type { font-size: 13px; }
