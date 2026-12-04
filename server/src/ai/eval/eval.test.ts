@@ -1,11 +1,15 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { AiStreamEvent } from '../../../../src/shared/ai'
 import { sampleBoard } from '../../../../src/shared/fixtures/sampleBoard'
 import type { Op, OpBatch } from '../../../../src/shared/ops'
+import { makeDocx, makePdf } from '../extract/testFiles'
 import { FakeModelAdapter } from '../fakeModel'
 import type { EvalSet } from './evalSet'
-import { formatResult, loadEvalSet, runEvalSet } from './run'
+import { filesSet, formatComparison, formatResult, loadEvalSet, runEvalSet } from './run'
 import { scoreDanglingEdges, scoreDuplicates, scoreNodeCount, scoreValid } from './scorers'
 
 const node = (id: string, title: string): Op => ({ op: 'add_node', id, clusterId: null, kind: 'concept', title, x: 0, y: 0 })
@@ -76,5 +80,64 @@ describe('runEvalSet', () => {
 
   it('rejects a set file that does not match the format', () => {
     expect(() => loadEvalSet(fileURLToPath(new URL('../../../package.json', import.meta.url)))).toThrow(/not a valid eval set/)
+  })
+})
+
+describe('file cases', () => {
+  const dirs: string[] = []
+  const folder = (files: Record<string, Uint8Array | string>) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'kanvas-eval-'))
+    dirs.push(dir)
+    for (const [name, bytes] of Object.entries(files)) writeFileSync(path.join(dir, name), bytes)
+    return dir
+  }
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('makes one map case per file in a folder, skipping hidden files, and runs them', async () => {
+    const dir = folder({
+      'week 1.pdf': makePdf([['Cells are the unit of life.', 'The membrane controls what enters.'], ['Mitochondria make ATP.']]),
+      'syllabus.docx': makeDocx(['Week 1: cells', 'Week 2: energy']),
+      '.DS_Store': 'junk',
+    })
+    const set = filesSet(dir)
+    expect(set.cases.map((c) => c.id)).toEqual(['syllabus.docx', 'week 1.pdf'])
+
+    const result = await runEvalSet(set, new FakeModelAdapter())
+    expect(result.cases.filter((c) => !c.pass)).toEqual([])
+    expect(result.cases.every((c) => c.firstMs !== null)).toBe(true)
+    expect(formatResult(result)).toMatch(/Total: 2\/2 passed, \d+ tokens, \$0\.0000, first ops median \d+ ms, slowest \d+ ms/)
+  })
+
+  it('fails a file that cannot be read, and says why', async () => {
+    const result = await runEvalSet(filesSet(folder({ 'scan.pdf': 'not a pdf' })), new FakeModelAdapter())
+    expect(result.cases[0].pass).toBe(false)
+    expect(formatResult(result)).toContain('scan.pdf: valid: input_unreadable')
+  })
+
+  it('reads a set file\'s `file` relative to the set', async () => {
+    const dir = folder({ 'notes.md': '# Optics\n- Lenses\n- Mirrors' })
+    const setFile = path.join(dir, 'set.json')
+    writeFileSync(setFile, JSON.stringify({ name: 'one file', cases: [{ id: 'notes', file: 'notes.md', request: { kind: 'generate_map', input: { kind: 'file', fileId: 'eval-file' } } }] }))
+    const set = loadEvalSet(setFile)
+    expect(set.cases[0].file).toBe(path.join(dir, 'notes.md'))
+    expect((await runEvalSet(set, new FakeModelAdapter())).cases[0].pass).toBe(true)
+  })
+
+  it('refuses an empty folder', () => {
+    expect(() => filesSet(folder({ '.hidden': 'x' }))).toThrow(/has no files to run/)
+  })
+})
+
+describe('formatComparison', () => {
+  it('prints one row per model', () => {
+    const job = (firstMs: number | null) => ({ id: 'x', pass: true, scores: [], tokensIn: 0, tokensOut: 0, costUsd: 0, ms: 0, firstMs })
+    const table = formatComparison([
+      { model: 'claude-opus-5-5', passed: 14, ran: 15, costUsd: 2.5, jobCases: [job(4000), job(9000), job(null)] },
+      { model: 'claude-haiku-5-5', passed: 12, ran: 15, costUsd: 0.05, jobCases: [] },
+    ])
+    expect(table).toMatch(/claude-opus-5-5 +14\/15 +\$2\.5000 +6500 +9000/)
+    expect(table).toMatch(/claude-haiku-5-5 +12\/15 +\$0\.0500 +- +-/)
   })
 })
