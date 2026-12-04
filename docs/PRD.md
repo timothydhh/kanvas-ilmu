@@ -1,4 +1,4 @@
-# Kanvas Ilmu: Product Requirements (v0.2 draft)
+# KNOT: Product Requirements (v0.2 draft)
 
 Status: draft for discussion between the two maintainers. Comment on the PR, line by line.
 Owner: timothydhh + co-founder
@@ -8,14 +8,14 @@ Last updated: see git history
 
 ## 1. Summary
 
-Kanvas Ilmu is a 2D canvas where knowledge and work are laid out as boxes (clusters), nodes, and typed connections instead of a linear chat or a flat list. Today it is a single-user, in-browser prototype for studying a syllabus.
+KNOT is a 2D canvas where knowledge and work are laid out as boxes (clusters), nodes, and typed connections instead of a linear chat or a flat list. Today it is a single-user, in-browser prototype for studying a syllabus.
 
 This PRD expands it in four directions:
 
 1. **Workspace and dashboard**: projects, folders, a timeline, and a home screen.
 2. **Project management**: tasks, owners, due dates, and dependencies live on the same canvas.
 3. **Canvas editing toolbar**: create and edit boxes, nodes, and connectors directly.
-4. **AI**: our own assistant ("Kanvas AI") built on external model APIs, whose main job is generating and editing maps. Users can also connect Claude, ChatGPT, Gemini, or a local model.
+4. **AI**: our own assistant ("KNOT AI") built on external model APIs, whose main job is generating and editing maps. Users can also connect Claude, ChatGPT, Gemini, or a local model.
 
 The guiding goal for every feature is **usability and efficiency**: fewer clicks from "I have material or a project" to "I have a useful map I can act on."
 
@@ -182,7 +182,7 @@ Grouped by what they improve. These aren't committed. Mark the ones you like in 
 - **Import**: Markdown outlines (headings become boxes, bullets become nodes), PDFs and slide decks, Notion export, Anki decks, CSV of tasks.
 - **Syllabus scanner**: photo of a printed syllabus, then OCR, then AI map.
 - **Onboarding sample board** that teaches the controls by doing (a short guided tour).
-- **Browser extension "Send to Kanvas"**: highlight text on any page and send it to a chosen node or the inbox.
+- **Browser extension "Send to KNOT"**: highlight text on any page and send it to a chosen node or the inbox.
 - **Inbox**: a per-project tray for quick captures that haven't been placed on the map yet.
 
 ### Faster to work
@@ -277,7 +277,7 @@ provider_connections(user_id, provider, encrypted_key, created_at)
 
 The board content (clusters, nodes, edges) lives in the Yjs document, with a periodic snapshot to Postgres for search, the dashboard, and the timeline.
 
-## 8. Kanvas AI
+## 8. KNOT AI
 
 ### 8.1 What "our own chat model" means
 
@@ -397,7 +397,7 @@ Two directions: **we call their models** (BYOK), and **their apps call us** (MCP
 
 ### 9.2 MCP server (their apps call us)
 
-Publish a **Kanvas MCP server** so Claude Desktop, Claude.ai, ChatGPT (via its connectors/apps support for MCP), Cursor, and other MCP clients can read and edit boards from inside those apps:
+Publish a **KNOT MCP server** so Claude Desktop, Claude.ai, ChatGPT (via its connectors/apps support for MCP), Cursor, and other MCP clients can read and edit boards from inside those apps:
 
 | MCP tool | Purpose |
 | --- | --- |
@@ -405,10 +405,10 @@ Publish a **Kanvas MCP server** so Claude Desktop, Claude.ai, ChatGPT (via its c
 | `get_board_outline` | Clusters and nodes as a compact outline (token-friendly) |
 | `get_node` | Full node with neighbors |
 | `search_nodes` | Semantic search |
-| `propose_changes` | Submit an op batch. It appears in Kanvas as a proposal to accept |
+| `propose_changes` | Submit an op batch. It appears in KNOT as a proposal to accept |
 | `add_comment` | Comment on a node |
 
-This lets someone say in Claude or ChatGPT "turn our conversation into a Kanvas map", and it shows up as a proposal on their board. Auth via OAuth with per-board scopes. All writes go through `propose_changes`, so external agents follow the same review rule as our own AI.
+This lets someone say in Claude or ChatGPT "turn our conversation into a KNOT map", and it shows up as a proposal on their board. Auth via OAuth with per-board scopes. All writes go through `propose_changes`, so external agents follow the same review rule as our own AI.
 
 Note: MCP support in each client changes quickly. Verify each client's current requirements before building.
 
@@ -471,7 +471,7 @@ Process (fits the GitHub setup that already exists):
 
 1. Is the primary audience students first, or do we want project teams equally from day one?
 2. Pricing: free tier limits, and is there a paid plan with our AI included vs. BYOK-only?
-3. Which provider do we start with for Kanvas AI? (Pick by output quality on our evaluation set and price, not by brand.)
+3. Which provider do we start with for KNOT AI? (Pick by output quality on our evaluation set and price, not by brand.)
 4. Server-side vs. browser-only key storage as the default?
 5. Do we keep the app UI in English only, or support Indonesian too (i18n from the start is cheaper than adding it later)?
 6. Supabase or self-hosted backend?

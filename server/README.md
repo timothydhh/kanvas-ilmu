@@ -1,6 +1,6 @@
-# Kanvas server (Track B)
+# KNOT server (Track B)
 
-Backend API for Kanvas Ilmu: auth, persistence, sharing, and the AI gateway.
+Backend API for KNOT: auth, persistence, sharing, and the AI gateway.
 Scope and roadmap: [`docs/work-split/PRD-track-b-backend-ai.md`](../docs/work-split/PRD-track-b-backend-ai.md).
 
 Stack: Node 22 · [Hono](https://hono.dev) · [Zod](https://zod.dev) · TypeScript · Vitest.

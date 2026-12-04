@@ -8,7 +8,7 @@ import ZoomControls from './ZoomControls'
 import { buildSubItems, demoComments, demoProgress, demoTeamProgress, WORLD } from './data'
 import { demoBoard } from './shared/fixtures/demoBoard'
 import { LIMITS, type Op, type OpBatch } from './shared/ops'
-import type { EdgeLabel, MasteryStatus as SharedMastery } from './shared/types'
+import type { EdgeLabel, MasteryStatus as SharedMastery, TaskStatus } from './shared/types'
 import { loadBoardStore, type BoardApi, type BoardStore } from './store/boardStore'
 import { createProgressStore, type ProgressStore } from './store/progressStore'
 import { createLocalBoardApi } from './store/localBoardApi'
@@ -21,6 +21,9 @@ import { can } from './settings/permissions'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
 import { blockedTaskIds, blockersOf } from './canvas/blocked'
+import { BoardKanban } from './canvas/BoardKanban'
+import { BoardList } from './canvas/BoardList'
+import { groupKanban, listRows, sortRows, type ListSortKey, type SortDir } from './canvas/boardViews'
 import { ProposalLayer } from './canvas/ProposalLayer'
 import { canSplitByBox, ghostBounds, opsForBoxes, previewProposal, translateProposal } from './canvas/proposal'
 import type { AiJobOutcome } from './shared/ai'
@@ -797,6 +800,19 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
 
   const blockedIds = useMemo(() => blockedTaskIds(graph), [graph])
 
+  const [boardView, setBoardView] = useState<'canvas' | 'board' | 'list'>('canvas')
+  const [listSort, setListSort] = useState<{ key: ListSortKey; dir: SortDir }>({ key: 'title', dir: 'asc' })
+  const kanbanColumns = useMemo(() => groupKanban(graph), [graph])
+  const listViewRows = useMemo(() => sortRows(listRows(graph, blockedIds), listSort.key, listSort.dir), [graph, blockedIds, listSort])
+  const onSetTaskStatus = useCallback(
+    (id: string, status: TaskStatus) => run([{ op: 'update_node', id, patch: { fields: { taskStatus: status } } }]),
+    [run],
+  )
+  const onSortList = useCallback(
+    (key: ListSortKey) => setListSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' })),
+    [],
+  )
+
   // Cmd/Ctrl+K opens the command palette from anywhere on the board.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -904,6 +920,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   return (
     <div className="app">
       <div className={`main-view ${sub ? 'is-hidden' : ''}`}>
+        {boardView === 'canvas' && (
         <div
           ref={camera.viewportRef}
           className={`viewport tool-${tool} ${camera.dragging ? 'is-grabbing' : ''} ${camera.spacePan ? 'is-space-pan' : ''}`}
@@ -1182,11 +1199,31 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             })}
           </div>
         </div>
+        )}
+
+        {boardView === 'board' && (
+          <BoardKanban
+            columns={kanbanColumns}
+            canEdit={canEdit}
+            blockedIds={blockedIds}
+            onOpen={openBrief}
+            onSetStatus={onSetTaskStatus}
+          />
+        )}
+        {boardView === 'list' && (
+          <BoardList
+            rows={listViewRows}
+            sortKey={listSort.key}
+            sortDir={listSort.dir}
+            onSort={onSortList}
+            onOpen={openBrief}
+          />
+        )}
 
         <header className="hud-top">
           <div className="brand panel">
             <span className="brand-mark" />
-            Kanvas Ilmu
+            KNOT
           </div>
           <button className="coverage panel" onClick={() => setShowCoverage((v) => !v)}>
             <svg width="34" height="34" viewBox="0 0 36 36" className="ring">
@@ -1202,6 +1239,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             </span>
           </button>
           <div className="hud-actions">
+            <div className="segmented panel" role="group" aria-label="Board view">
+              <button className={boardView === 'canvas' ? 'is-active' : ''} onClick={() => setBoardView('canvas')}>Canvas</button>
+              <button className={boardView === 'board' ? 'is-active' : ''} onClick={() => setBoardView('board')}>Board</button>
+              <button className={boardView === 'list' ? 'is-active' : ''} onClick={() => setBoardView('list')}>List</button>
+            </div>
             <button className="btn btn-primary panel" onClick={continueLearning}>🧭 Continue learning</button>
             <div className="segmented panel">
               <button className={layer === 'personal' ? 'is-active' : ''} onClick={() => setLayer('personal')}>Personal</button>

@@ -278,7 +278,7 @@ Phase 1 exit criterion becomes: *a student with only a goal sentence, or with sl
 
 ## 13. Open questions
 
-1. Name: "Friend", "Study Buddy", "Kawan", or something tied to Kanvas?
+1. Name: "Friend", "Study Buddy", "Kawan", or something tied to KNOT?
 2. Does Friend have a light persona (name, avatar) or stay neutral?
 3. Should the first-run Friend screen be mandatory for new projects, or one option next to "blank board" and "from material"?
 4. For project teams (non-study), is Friend the same assistant with a different tone, or hidden until Phase 3?
