@@ -67,4 +67,13 @@ describe('runFriendSet', () => {
     expect(table).toContain('Total: 0/1 reached a valid starter map within 3 turns; median over 3 turns')
     expect(table).toContain('nlp: no starter map after 3 turns')
   })
+
+  it('leaves out the cases after it is told to stop, and says how many', async () => {
+    const goals = loadFriendSet(GOAL_SET)
+    let ran = 0
+    const result = await runFriendSet(goals, new FakeModelAdapter(), { stop: () => ran++ >= 2 })
+    expect(result.cases).toHaveLength(2)
+    expect(result.skipped).toBe(goals.cases.length - 2)
+    expect(formatFriendResult(result)).toContain(`Total: 2/2 reached a valid starter map within 3 turns (${goals.cases.length - 2} not run);`)
+  })
 })

@@ -20,6 +20,7 @@ import { ContextMenu, useContextMenu, type MenuItem } from './ui/ContextMenu'
 import { can } from './settings/permissions'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
+import { blockedTaskIds, blockersOf } from './canvas/blocked'
 import { ProposalLayer } from './canvas/ProposalLayer'
 import { canSplitByBox, ghostBounds, opsForBoxes, previewProposal, translateProposal } from './canvas/proposal'
 import type { AiJobOutcome } from './shared/ai'
@@ -794,6 +795,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     }
   }, [graph, effectiveStatus])
 
+  const blockedIds = useMemo(() => blockedTaskIds(graph), [graph])
+
   // Cmd/Ctrl+K opens the command palette from anywhere on the board.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -866,10 +869,13 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       .sort((a, b) => (boxIndex.get(a.clusterId) ?? 99) - (boxIndex.get(b.clusterId) ?? 99) || a.y - b.y || a.x - b.x)
       .map((n) => n.id)
   }, [graph.clusters, graph.nodes])
+  /** Display label for a connection, making `blocks` read as a dependency with a clear direction. */
+  const connLabel = (label: string, direction: 'in' | 'out') =>
+    label === 'blocks' ? (direction === 'out' ? 'blocks' : 'blocked by') : label
   const connectionsOf = (id: string): Connection[] =>
     graph.edges.flatMap((e): Connection[] => {
-      if (e.to === id && nodeById.get(e.from)) return [{ node: nodeById.get(e.from)!, label: e.label, direction: 'in' }]
-      if (e.from === id && nodeById.get(e.to)) return [{ node: nodeById.get(e.to)!, label: e.label, direction: 'out' }]
+      if (e.to === id && nodeById.get(e.from)) return [{ node: nodeById.get(e.from)!, label: connLabel(e.label, 'in'), direction: 'in' }]
+      if (e.from === id && nodeById.get(e.to)) return [{ node: nodeById.get(e.to)!, label: connLabel(e.label, 'out'), direction: 'out' }]
       return []
     })
   /** The node as the current layer sees it (personal or team status). */
@@ -887,8 +893,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const briefNode = briefNodeId ? nodeById.get(briefNodeId) : undefined
   const briefConnections: Connection[] = briefNode
     ? graph.edges.flatMap((e): Connection[] => {
-        if (e.to === briefNode.id && nodeById.get(e.from)) return [{ node: nodeById.get(e.from)!, label: e.label, direction: 'in' }]
-        if (e.from === briefNode.id && nodeById.get(e.to)) return [{ node: nodeById.get(e.to)!, label: e.label, direction: 'out' }]
+        if (e.to === briefNode.id && nodeById.get(e.from)) return [{ node: nodeById.get(e.from)!, label: connLabel(e.label, 'in'), direction: 'in' }]
+        if (e.from === briefNode.id && nodeById.get(e.to)) return [{ node: nodeById.get(e.to)!, label: connLabel(e.label, 'out'), direction: 'out' }]
         return []
       })
     : []
@@ -1125,6 +1131,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   <div className="node-head">
                     {n.kind !== 'note' && <span className="node-status" title={STATUS_LABEL[status]} />}
                     {n.kind !== 'note' && <span className="node-type">{n.type}</span>}
+                    {blockedIds.has(n.id) && <span className="node-blocked" title="Blocked by an unfinished dependency">⛔ Blocked</span>}
                     {detailed && n.comments.length > 0 && <span className="node-comments">💬 {n.comments.length}</span>}
                   </div>
                   {editing?.kind === 'node' && editing.id === n.id ? (
@@ -1283,6 +1290,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             onPatchFields={(patch) =>
               run([{ op: 'update_node', id: briefNode.id, patch: { fields: patch } }])
             }
+            blocked={blockedIds.has(briefNode.id)}
+            blockers={blockersOf(graph, briefNode.id)}
           />
         )}
       </div>
@@ -1319,6 +1328,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
               node={effectiveNode(n)}
               boxName={graph.clusters.find((c) => c.id === n.clusterId)?.name}
               connections={connectionsOf(n.id)}
+              blocked={blockedIds.has(n.id)}
               onJump={go}
               fileApi={files}
               onOpenBrief={() => { setLook(null); openBrief(n.id) }}
