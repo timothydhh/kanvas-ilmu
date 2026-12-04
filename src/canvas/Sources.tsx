@@ -35,7 +35,7 @@ export function Sources({ api, sources, label = 'Sources' }: { api?: FileApi; so
   }
   return (
     <section className="sources">
-      <h4>{label}</h4>
+      {label && <h4>{label}</h4>}
       <ul>
         {sources.map((s, i) => {
           const key = `${s.fileId}-${s.page ?? 0}-${i}`
