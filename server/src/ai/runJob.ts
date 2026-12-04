@@ -229,6 +229,8 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
           anchor: request.kind === 'generate_map' ? request.anchor : undefined,
           targetClusterId: request.kind === 'generate_map' ? request.targetClusterId : undefined,
           ...(job.file ? { grounding: { fileId: job.file.id, shown: new Set(shown) } } : {}),
+          // A Friend starter map comes from a goal, never material, so its nodes are "Suggested by Friend" (FR12).
+          origin: { by: turn ? 'friend' : 'ai', material: 'text' in material },
         },
         // A read the time limit cut short may get further next time, so a new outline from it isn't kept.
         cache: fileHash && !fromImage ? { port: ports.outlineCache, key: outlineCacheKey(fileHash, model.model), logError, store: !timedOut } : undefined,

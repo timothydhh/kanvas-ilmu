@@ -15,6 +15,10 @@ export const EvalCaseSchema = z.strictObject({
       nodes: z.tuple([z.number().int().min(0), z.number().int().min(0)]).optional(),
       /** Highest share of new nodes whose title repeats another node, 0 to 1. Default 0. */
       maxDuplicateRate: z.number().min(0).max(1).default(0),
+      /** Inclusive range for the number of discrepancy check notes (LX27). */
+      checks: z.tuple([z.number().int().min(0), z.number().int().min(0)]).optional(),
+      /** Text from the alternative to a planted error: no new concept node may say it, because the map keeps the material's version (LX27). */
+      notReplacedBy: z.string().trim().min(1).optional(),
     })
     .default({ maxDuplicateRate: 0 }),
 })

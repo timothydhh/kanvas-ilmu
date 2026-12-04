@@ -175,3 +175,22 @@ export interface AiJobOutcome {
   /** Nodes the user edited before accepting. */
   editedNodes?: number
 }
+
+// ---------------------------------------------------------------- related nodes
+
+/**
+ * `GET /ai/boards/:boardId/nodes/:nodeId/related` (C2.2, PRD D7): other nodes on the same board about
+ * something close to this one, e.g. for a "Related" list in the brief. Optional query `limit`, 1 to 20,
+ * default 8. Needs read access to the board; a node not on it is a 404. Starts no job and changes nothing.
+ */
+export interface RelatedNodesResponse {
+  nodeId: Id
+  /** Best first. Never the node itself, nor a node an edge already joins to it. */
+  related: { nodeId: Id; score: number }[]
+  /**
+   * `embeddings`: matched by meaning, so synonyms and other languages count; `score` is cosine similarity.
+   * `keywords`: matched by shared words, when the server has embeddings off or the provider failed this
+   * time; `score` is 0 to 1. Scores of the two aren't comparable.
+   */
+  method: 'embeddings' | 'keywords'
+}

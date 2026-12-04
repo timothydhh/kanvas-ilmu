@@ -20,6 +20,8 @@ import type {
   Id,
   NodeFields,
   NodeKind,
+  NodeOrigin,
+  SourceKind,
   TaskPriority,
   TaskStatus,
 } from './types'
@@ -28,7 +30,7 @@ import type {
 export const OP_SCHEMA_VERSION = 1
 
 /** Optional node keys. In a patch, `null` removes them (JSON-safe, unlike `undefined`). */
-type OptionalNodeKey = 'type' | 'takeaway' | 'content' | 'sources' | 'fields'
+type OptionalNodeKey = 'type' | 'takeaway' | 'content' | 'sources' | 'origin' | 'fields'
 
 /**
  * What `update_node` may change. `id` is fixed and position goes through
@@ -146,6 +148,8 @@ const EDGE_LABELS = keysOf<EdgeLabel>({
 })
 const TASK_STATUSES = keysOf<TaskStatus>({ todo: true, in_progress: true, blocked: true, done: true })
 const PRIORITIES = keysOf<TaskPriority>({ low: true, medium: true, high: true })
+const SOURCE_KINDS = keysOf<SourceKind>({ file: true, note: true, ai: true, external: true })
+const ORIGIN_BY = keysOf<NodeOrigin['by']>({ friend: true, ai: true })
 const isAcyclicLabel = (l: string) => (ACYCLIC_EDGE_LABELS as readonly string[]).includes(l)
 
 // ---------------------------------------------------------------------------
@@ -543,10 +547,12 @@ const { world } = LIMITS
 const inWorld = (x: number, y: number) => x >= world.minX && x <= world.maxX && y >= world.minY && y <= world.maxY
 const unknownKey = (o: Rec, allowed: Set<string>) => Object.keys(o).find((k) => !allowed.has(k))
 
-const NODE_KEYS = new Set(['id', 'clusterId', 'kind', 'title', 'type', 'takeaway', 'content', 'x', 'y', 'sources', 'fields'])
-const NODE_PATCH_KEYS = ['clusterId', 'kind', 'title', 'type', 'takeaway', 'content', 'sources', 'fields']
-const NODE_OPTIONAL = ['type', 'takeaway', 'content', 'sources', 'fields']
-const ADD_NODE_DATA_KEYS = new Set(['type', 'takeaway', 'content', 'sources'])
+const NODE_KEYS = new Set(['id', 'clusterId', 'kind', 'title', 'type', 'takeaway', 'content', 'x', 'y', 'sources', 'origin', 'fields'])
+const NODE_PATCH_KEYS = ['clusterId', 'kind', 'title', 'type', 'takeaway', 'content', 'sources', 'origin', 'fields']
+const NODE_OPTIONAL = ['type', 'takeaway', 'content', 'sources', 'origin', 'fields']
+const ADD_NODE_DATA_KEYS = new Set(['type', 'takeaway', 'content', 'sources', 'origin'])
+const SOURCE_KEYS = new Set(['fileId', 'page', 'quote', 'kind'])
+const ORIGIN_KEYS = new Set(['by', 'messageId', 'grounded'])
 const FIELD_KEYS = new Set(['quiz', 'assignees', 'taskStatus', 'startDate', 'dueDate', 'priority', 'checklist', 'fileId', 'url'])
 const CLUSTER_KEYS = new Set(['id', 'name', 'theme', 'x', 'y', 'w', 'h'])
 const CLUSTER_PATCH_KEYS = ['name', 'theme', 'x', 'y', 'w', 'h']
@@ -561,6 +567,16 @@ const isQuiz = (q: unknown) =>
   Number.isInteger(q.answer) &&
   (q.answer as number) >= 0 &&
   (q.answer as number) < q.options.length
+
+const isSource = (s: unknown) =>
+  isObj(s) &&
+  !unknownKey(s, SOURCE_KEYS) &&
+  isId(s.fileId) &&
+  (s.page === undefined || (Number.isInteger(s.page) && (s.page as number) >= 1)) &&
+  (s.quote === undefined || isStr(s.quote, 2000)) &&
+  (s.kind === undefined || oneOf(s.kind, SOURCE_KINDS))
+
+const isOrigin = (o: unknown) => isObj(o) && !unknownKey(o, ORIGIN_KEYS) && oneOf(o.by, ORIGIN_BY) && typeof o.grounded === 'boolean' && (o.messageId === undefined || isId(o.messageId))
 
 function fieldsProblem(f: unknown): Problem {
   if (!isObj(f)) return bad('fields must be an object')
@@ -593,9 +609,8 @@ function nodeProblem(n: Rec): Problem {
   if (n.content !== undefined && !isStr(n.content, LIMITS.maxContentLength)) return bad(`content must be up to ${LIMITS.maxContentLength} characters`)
   if (!isNum(n.x) || !isNum(n.y)) return bad('position must be finite numbers')
   if (!inWorld(n.x, n.y)) return bad('node is outside the world bounds')
-  if (n.sources !== undefined && !isList(n.sources, (s) => isObj(s) && isId(s.fileId) && (s.page === undefined || (Number.isInteger(s.page) && (s.page as number) >= 1)) && (s.quote === undefined || isStr(s.quote, 2000)))) {
-    return bad('sources must be a list of { fileId, page?, quote? }')
-  }
+  if (n.sources !== undefined && !isList(n.sources, isSource)) return bad(`sources must be a list of { fileId, page?, quote?, kind? }, with kind one of ${SOURCE_KINDS.join(', ')}`)
+  if (n.origin !== undefined && !isOrigin(n.origin)) return bad(`origin must be { by, messageId?, grounded }, with by one of ${ORIGIN_BY.join(', ')}`)
   if (n.fields !== undefined) return fieldsProblem(n.fields)
   return null
 }
