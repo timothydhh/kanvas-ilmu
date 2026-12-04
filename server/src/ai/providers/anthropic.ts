@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
+import { failedCheck, KEY_CHECK_TIMEOUT_MS, MODEL_UNAVAILABLE, TIMED_OUT, type KeyChecker } from '../keyCheck'
 import { ModelError, withUsage, type ModelAdapter, type ModelResult, type ModelUsage, type StreamEnd, type StructuredRequest } from '../model'
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
@@ -123,6 +124,30 @@ export function toModelError(err: unknown, signal?: AbortSignal): unknown {
   // Raised by the SDK when the output fails the schema it was given.
   if (err instanceof Anthropic.AnthropicError) return new ModelError('invalid_output', 'The model output does not match the schema.')
   return err
+}
+
+/**
+ * Checks a BYOK key (C2.1) with one models call, which costs no tokens: the model's own entry when one is
+ * given, else the first entry of the list.
+ */
+export const checkAnthropicKey: KeyChecker = async (apiKey, options = {}) => {
+  const { model, signal } = options
+  const client = new Anthropic({
+    apiKey,
+    maxRetries: 0,
+    timeout: options.timeoutMs ?? KEY_CHECK_TIMEOUT_MS,
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+  })
+  try {
+    if (model === undefined) await client.models.list({ limit: 1 }, { signal })
+    // A retired model keeps its entry, but requests naming it fail.
+    else if ((await client.models.retrieve(model, {}, { signal })).lifecycle === 'retired') return MODEL_UNAVAILABLE
+    return { ok: true }
+  } catch (err) {
+    if (model !== undefined && err instanceof Anthropic.NotFoundError) return MODEL_UNAVAILABLE
+    if (err instanceof Anthropic.APIConnectionTimeoutError) return TIMED_OUT
+    return failedCheck(toModelError(err, signal))
+  }
 }
 
 interface Price {

@@ -16,7 +16,7 @@ import type { AiJobOutcome, AiJobRequest, AiStreamEvent } from '../shared/ai'
 import { checkBatch, type OpBatch } from '../shared/ops'
 import { sampleBoard } from '../shared/fixtures/sampleBoard'
 import type { BoardSnapshot, Id, IsoDate, MasteryStatus } from '../shared/types'
-import { runMockAi } from './mockAi'
+import { mockTestKey, runMockAi } from './mockAi'
 import { memoryStorage, type KeyValueStorage } from './storage'
 
 const STORAGE_KEY = 'kanvas.mock.v1'
@@ -627,6 +627,10 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
         const ok = ['accepted_all', 'accepted_partial', 'rejected'].includes(outcome?.decision) && Number.isInteger(outcome.proposedNodes) && Number.isInteger(outcome.acceptedNodes) && outcome.proposedNodes >= 0 && outcome.acceptedNodes >= 0 && outcome.acceptedNodes <= outcome.proposedNodes
         if (!ok) throw apiError('invalid_input', 'Invalid outcome')
         db.outcomes = [...db.outcomes.slice(-199), { jobId, userId: user.id, outcome: clone(outcome) }]
+      }),
+      testKey: (request) => run('read', () => {
+        currentUser()
+        return mockTestKey(request)
       }),
     },
 

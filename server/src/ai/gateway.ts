@@ -2,8 +2,9 @@ import type { AiJobKind, AiJobRequest } from '../../../src/shared/ai'
 import { HttpError } from '../errors'
 import type { ModelAdapter, StreamEnd, StructuredRequest } from './model'
 import type { AiCaller, KeysPort, Provider } from './ports'
-import { AnthropicAdapter, type Effort } from './providers/anthropic'
-import { OpenAiAdapter } from './providers/openai'
+import { AnthropicAdapter, checkAnthropicKey, type Effort } from './providers/anthropic'
+import { checkOpenAiKey, OpenAiAdapter } from './providers/openai'
+import type { KeyChecker } from './keyCheck'
 
 export interface ModelRef {
   provider: Provider
@@ -34,6 +35,12 @@ export const DEFAULT_MODEL: ModelRef = { provider: 'anthropic', model: 'claude-o
 export const DEFAULT_ADAPTERS: Partial<Record<Provider, AdapterFactory>> = {
   anthropic: (o) => new AnthropicAdapter(o),
   openai: (o) => new OpenAiAdapter(o),
+}
+
+/** BYOK key checks for POST /ai/keys/test: a provider with an adapter has one. */
+export const DEFAULT_KEY_CHECKERS: Partial<Record<Provider, KeyChecker>> = {
+  anthropic: checkAnthropicKey,
+  openai: checkOpenAiKey,
 }
 
 /** "anthropic:claude-opus-5-5". Splits on the first colon, since some model ids contain one. */

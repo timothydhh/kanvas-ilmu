@@ -3,7 +3,8 @@
  * request without calling any model, and streams it the way the real server will.
  * The real server computes layout; the mock lays out a simple grid so ghost cards have positions.
  */
-import type { AiJobRequest, AiStreamEvent } from '../shared/ai'
+import { MAX_API_KEY_LENGTH, type AiJobRequest, type AiKeyTestRequest, type AiKeyTestResult, type AiStreamEvent } from '../shared/ai'
+import type { ApiError } from '../shared/api'
 import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../shared/ops'
 import type { BoardSnapshot, ClusterTheme, EdgeLabel, Id } from '../shared/types'
 
@@ -185,4 +186,29 @@ export async function* runMockAi(req: AiJobRequest, signal: AbortSignal | undefi
   }
   yield { type: 'usage', model: 'mock', tokensIn: 0, tokensOut: ops.length * 12, costUsd: 0 }
   yield { type: 'done', batch }
+}
+
+const KEY_PREFIX: Partial<Record<AiKeyTestRequest['provider'], string>> = { anthropic: 'sk-ant-', openai: 'sk-' }
+const MODEL_PREFIX: Partial<Record<AiKeyTestRequest['provider'], string>> = { anthropic: 'claude-', openai: 'gpt-' }
+const PRINTABLE = /^[\x21-\x7e]+$/
+
+/**
+ * `ai.testKey` without a provider. Same input rules as the server; throws an ApiError for bad input.
+ * Only Anthropic and OpenAI keys can be checked. A key passes when it starts like that provider's keys
+ * ("sk-ant-", "sk-") and a model when it starts like their model ids ("claude-", "gpt-"), so every answer can be tried.
+ */
+export function mockTestKey(req: AiKeyTestRequest): AiKeyTestResult {
+  const invalid = (message: string): ApiError => ({ kind: 'api_error', code: 'invalid_input', message, retryable: false })
+  const apiKey = typeof req?.apiKey === 'string' ? req.apiKey.trim() : ''
+  const model = typeof req?.model === 'string' ? req.model.trim() : req?.model
+  if (!['anthropic', 'openai', 'gemini', 'openrouter', 'ollama'].includes(req?.provider)) throw invalid('Unknown provider')
+  if (!apiKey || apiKey.length > MAX_API_KEY_LENGTH || !PRINTABLE.test(apiKey)) throw invalid('Invalid API key')
+  if (model !== undefined && (typeof model !== 'string' || !model || model.length > 100 || !PRINTABLE.test(model))) throw invalid('Invalid model')
+
+  const keyPrefix = KEY_PREFIX[req.provider]
+  const modelPrefix = MODEL_PREFIX[req.provider]
+  if (!keyPrefix || !modelPrefix) return { ok: false, code: 'unsupported', message: 'Testing keys for this provider is not supported yet.', retryable: false }
+  if (!apiKey.startsWith(keyPrefix)) return { ok: false, code: 'provider_auth', message: 'The AI provider rejected the API key.', retryable: false }
+  if (model !== undefined && !model.startsWith(modelPrefix)) return { ok: false, code: 'model_unavailable', message: 'The key works, but this model is not available to it.', retryable: false }
+  return { ok: true }
 }
