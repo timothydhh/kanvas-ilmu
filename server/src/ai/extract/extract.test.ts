@@ -204,7 +204,7 @@ describe('extractText: other formats', () => {
   })
 
   it.each([
-    ['photo.png', MIME.png, "photo.png is an image. Reading text from images isn't available yet."],
+    ['photo.png', MIME.png, 'photo.png is an image. Its text is read by the AI when you make a map from it, not ahead of time.'],
     ['old.ppt', MIME.ppt, 'old.ppt is an old PowerPoint file. Save it as .pptx and upload it again.'],
     ['data.bin', 'application/octet-stream', "Can't read data.bin: this file type isn't supported."],
   ])('says %s is unsupported', async (name, mime, message) => {

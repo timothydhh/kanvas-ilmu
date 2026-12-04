@@ -53,6 +53,7 @@ export async function handleExtractFile(task: ExtractFileTask, deps: ExtractFile
   let result: ExtractFileResult
   try {
     const file = await deps.files.get(task.caller, fileId)
+    // An image fails here as unsupported: reading one needs a model call, which a background task never makes.
     const extraction = await extractText(file, { signal: task.signal })
     result = {
       status: 'done',
