@@ -50,6 +50,8 @@ function BoardRoute({ api, boardId, nodeId, renderBoard }: { api: KanvasApi; boa
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'j') { e.preventDefault(); setAiOpen(true) }
+      // U5: Alt+Left goes back to the previous page (the dashboard from a board).
+      if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); navigate('/') }
     }
     // The canvas toolbar (and its `/` key) asks for the dialog with this event.
     const onAsk = () => setAiOpen(true)
