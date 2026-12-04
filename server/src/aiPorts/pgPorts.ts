@@ -63,6 +63,12 @@ function checkLength(value: string, max: number, what: string) {
   if (chars(value) > max) throw new HttpError('invalid_input', `${what} is longer than ${max} characters`, undefined, undefined, false)
 }
 
+/**
+ * U19 starter limit: within it, a user's first AI job in a project costs nothing from the monthly
+ * allowance. 30 pages is about 20–25k input tokens, roughly one normal map call.
+ */
+export const STARTER = { maxFiles: 3, maxBytes: 10 * 1024 * 1024, maxPages: 30 } as const
+
 export function createPgAiPorts(deps: PgPortsDeps): AiPorts {
   const { sql, storage, queue } = deps
 
@@ -161,9 +167,22 @@ export function createPgAiPorts(deps: PgPortsDeps): AiPorts {
     jobs: {
       async start(caller, job: AiJobStart) {
         const boardId = job.boardId !== null && isUuid(job.boardId) ? job.boardId : null
+        // U19 starter discount: the caller's first job in this board's project is free when its input is
+        // small (STARTER limits below). Decided here, in the same statement as the insert.
+        const fileId = typeof job.inputRef?.fileId === 'string' && isUuid(job.inputRef.fileId) ? job.inputRef.fileId : null
         const { rows } = await sql.query<{ id: string }>(
-          `insert into ai_jobs (user_id, board_id, kind, input_ref, provider, model) values ($1, $2, $3, $4::jsonb, $5, $6) returning id`,
-          [caller.id, boardId, job.kind, job.inputRef ? JSON.stringify(job.inputRef) : null, job.provider ?? null, job.model ?? null],
+          `insert into ai_jobs (user_id, board_id, kind, input_ref, provider, model, discounted)
+           select $1, $2, $3, $4::jsonb, $5, $6,
+             $2::uuid is not null
+             and not exists (
+               select 1 from ai_jobs j join boards jb on jb.id = j.board_id
+                where j.user_id = $1 and jb.project_id = (select project_id from boards where id = $2))
+             and (select count(*) from files f where f.project_id = (select project_id from boards where id = $2)) <= $8
+             and ($7::uuid is null or exists (
+               select 1 from files f where f.id = $7 and f.size_bytes <= $9 and coalesce(f.page_count, 0) <= $10))
+           returning id`,
+          [caller.id, boardId, job.kind, job.inputRef ? JSON.stringify(job.inputRef) : null, job.provider ?? null, job.model ?? null, fileId,
+            STARTER.maxFiles, STARTER.maxBytes, STARTER.maxPages],
         )
         return { id: rows[0].id }
       },

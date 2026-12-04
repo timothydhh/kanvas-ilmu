@@ -100,6 +100,19 @@ async function seed() {
 describePortsContract('Postgres (B0.10)', seed)
 
 describe('Postgres ports: Track B rules beyond the contract', () => {
+  it("makes a user's first small job in a project free, and only the first (U19)", async () => {
+    const h = await seed()
+    await t.sql.query(`delete from files where id = any($1::uuid[])`, [[h.failedId, h.hugeId, h.processingFileId]])
+    const discounted = async (id: string) => (await t.sql.query<{ d: boolean }>(`select discounted as d from ai_jobs where id = $1`, [id])).rows[0].d
+    const first = await h.ports.jobs.start(h.owner, { kind: 'generate_map', boardId: h.board.id, inputRef: { input: 'file', fileId: h.readyFile.id } })
+    const second = await h.ports.jobs.start(h.owner, { kind: 'expand_node', boardId: h.board.id, inputRef: { nodeId: 'n1' } })
+    expect([await discounted(first.id), await discounted(second.id)]).toEqual([true, false])
+    // Another member's first job is theirs to have free, but not over the starter limit.
+    await t.sql.query(`update files set page_count = 31 where id = $1`, [h.readyFile.id])
+    const big = await h.ports.jobs.start(h.viewer, { kind: 'generate_map', boardId: h.board.id, inputRef: { input: 'file', fileId: h.readyFile.id } })
+    expect(await discounted(big.id)).toBe(false)
+  })
+
   it("refuses a failed file without a retry, and a file over the cap before reading its bytes", async () => {
     const h = await seed()
     await expect(h.ports.files.get(h.owner, h.failedId)).rejects.toMatchObject({ code: 'invalid_input', retryable: false })
