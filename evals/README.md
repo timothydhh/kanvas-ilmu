@@ -4,7 +4,7 @@ Each file in `sets/` is one eval set: a list of AI job requests and what to chec
 
 ```bash
 cd server
-npm run eval                          # every set in evals/sets/
+npm run eval                          # every set in evals/sets/ and evals/assistant/
 npm run eval -- ../evals/sets/smoke.json
 ```
 
@@ -80,6 +80,18 @@ A set with `"kind": "find"` scores Friend's find and point (C1.12) instead of a 
 - `expect`: `{ "node": id }` or `{ "cluster": id }` for where the query should land, or `null` when it should find nothing.
 - `path`: instead of `expect`, for "from X to Y" requests: the highlighted node ids, in order.
 - Top-1 counts a case when the best match is the expected one (or nothing was found, for `null`). Top-3 counts it when the expected one is among the first three, the chips Friend would offer. The Friend PRD targets 90% and 98%.
+
+## Routing sets
+
+A set with `"kind": "route"`, in `evals/assistant/`, scores which job the chat window's assistant starts for a message (U11). It needs no model: routing is rules only (`server/src/ai/assistant/route.ts`), and anything the rules don't catch goes to Friend. `npm run eval` exits with 1 when a routing set is below its `target`; the PRD asks for 9 in 10.
+
+```json
+{ "id": "expand-selected-id", "board": "fisika", "selected": ["f10"], "message": "jabarkan lebih detail", "expect": "expand_node", "node": "f10" }
+```
+
+- `board`: `empty`, or a find set board (`sample`, `demo`, `fisika`).
+- `selected`: node ids selected when the message was sent. `files`: how many files were attached.
+- `expect`: the job kind. `node`: for `expand_node` and `explain_term`, the node it should be about.
 
 ## Flow C sets
 

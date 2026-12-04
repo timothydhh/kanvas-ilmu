@@ -1,0 +1,23 @@
+{
+  "name": "Assistant routing (U11)",
+  "kind": "route",
+  "description": "Chat window messages, in English and Indonesian, and the job each should start. The PRD asks for at least 9 in 10 right.",
+  "target": 0.9,
+  "cases": [
+    { "id": "demo-map-from-pdf", "board": "empty", "files": 1, "message": "make me a map", "expect": "generate_map" },
+    { "id": "map-from-slides-id", "board": "empty", "files": 1, "message": "buatkan peta konsep dari slide ini", "expect": "generate_map" },
+    { "id": "upload-on-full-board", "note": "Friend asks whether to merge or replace", "board": "fisika", "files": 1, "message": "add this to my map", "expect": "chat" },
+    { "id": "explain-selected", "board": "fisika", "selected": ["f2"], "message": "what is this?", "expect": "explain_term", "node": "f2" },
+    { "id": "explain-by-title-id", "board": "fisika", "message": "apa itu efek fotolistrik?", "expect": "explain_term", "node": "f2" },
+    { "id": "explain-by-title-polite-id", "board": "fisika", "message": "tolong jelaskan prinsip ketidakpastian heisenberg", "expect": "explain_term", "node": "f7" },
+    { "id": "question-not-on-board", "board": "sample", "message": "What is the Calvin cycle?", "expect": "chat" },
+    { "id": "compare-question", "board": "fisika", "message": "explain the difference between Bohr and Schrödinger", "expect": "chat" },
+    { "id": "expand-selected", "board": "fisika", "selected": ["f5"], "message": "expand this", "expect": "expand_node", "node": "f5" },
+    { "id": "expand-selected-id", "board": "fisika", "selected": ["f10"], "message": "jabarkan lebih detail", "expect": "expand_node", "node": "f10" },
+    { "id": "example-selected", "board": "fisika", "selected": ["f6"], "message": "give me an example", "expect": "expand_node", "node": "f6" },
+    { "id": "pasted-outline", "board": "sample", "message": "# Week 3\n- Osmosis\n- Diffusion\n- Active transport", "expect": "import_markdown" },
+    { "id": "quiz-me", "board": "sample", "selected": ["a"], "message": "quiz me on this", "expect": "chat" },
+    { "id": "what-next", "board": "fisika", "message": "what should I study next?", "expect": "chat" },
+    { "id": "what-next-selected", "board": "fisika", "selected": ["f1"], "message": "what's next?", "expect": "chat" }
+  ]
+}
