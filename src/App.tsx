@@ -21,6 +21,7 @@ import { can } from './settings/permissions'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
 import { blockedTaskIds, blockersOf } from './canvas/blocked'
+import { CANVAS_FILTERS, matchingNodeIds, type CanvasFilterId } from './canvas/filters'
 import { BoardKanban } from './canvas/BoardKanban'
 import { BoardList } from './canvas/BoardList'
 import { groupKanban, listRows, sortRows, type ListSortKey, type SortDir } from './canvas/boardViews'
@@ -149,6 +150,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   /** Live positions while a node is dragged. Committed as one move_nodes batch on release. */
   const [dragPos, setDragPos] = useState<ReadonlyMap<string, { x: number; y: number }>>(new Map())
   const graph = useMemo(() => toViewGraph(snapshot, progress, team, comments, dragPos), [snapshot, progress, team, comments, dragPos])
+  // A3.4 (PM7): canvas filters. The active filter marks matching nodes; the rest fade (stay in place).
+  const [activeFilter, setActiveFilter] = useState<CanvasFilterId | null>(null)
+  const matchingIds = useMemo(() => matchingNodeIds(graph, activeFilter, { meUserId: 'me' }), [graph, activeFilter])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [briefNodeId, setBriefNodeId] = useState<string | null>(null)
   const [layer, setLayer] = useState<CollabLayer>('personal')
@@ -1121,6 +1125,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     n.kind === 'note' && (n.type === 'Text' ? 'is-text' : 'is-sticky'),
                     cluster && !cluster.unlocked && 'fog-node',
                     bloomId === n.id && 'node-bloom',
+                    activeFilter && !matchingIds.has(n.id) && 'is-faded',
                   ].filter(Boolean).join(' ')}
                   style={{ left: n.x, top: n.y, width: NODE_W, '--status': STATUS_COLOR[status] } as CSSProperties}
                   tabIndex={0}
@@ -1287,6 +1292,27 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             </div>
           </div>
         </header>
+
+        {boardView === 'canvas' && (
+          <div className="filter-bar panel" role="group" aria-label="Filter nodes">
+            {CANVAS_FILTERS.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={activeFilter === f.id ? 'is-active' : ''}
+                aria-pressed={activeFilter === f.id}
+                onClick={() => setActiveFilter((cur) => (cur === f.id ? null : f.id))}
+              >
+                {f.label}
+              </button>
+            ))}
+            {activeFilter && (
+              <button type="button" className="filter-clear" onClick={() => setActiveFilter(null)}>
+                Clear
+              </button>
+            )}
+          </div>
+        )}
 
         {showCoverage && (
           <div className="coverage-pop panel">
