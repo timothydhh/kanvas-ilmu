@@ -82,6 +82,7 @@ describe('invertOps', () => {
     ['update_node adding optional fields', [{ op: 'update_node', id: 'b', patch: { takeaway: 'T', fields: { priority: 'high' } } }]],
     ['update_node removing optional fields', [{ op: 'update_node', id: 'a', patch: { takeaway: null, fields: null } }]],
     ['update_node making a node loose', [{ op: 'update_node', id: 'a', patch: { clusterId: null } }]],
+    ['update_node grounding an AI node', [{ op: 'update_node', id: 'c', patch: { origin: { by: 'friend', messageId: 'm1', grounded: true }, sources: [{ fileId: 'f2', kind: 'file' }] } }]],
     ['move_nodes', [{ op: 'move_nodes', moves: [{ id: 'a', x: 5, y: 6 }, { id: 'c', x: 7, y: 8 }] }]],
     ['delete_node with edges and data', [{ op: 'delete_node', id: 'a' }]],
     ['add_edge custom', [{ op: 'add_edge', id: 'e3', from: 'a', to: 'c', label: 'custom', customLabel: 'inspired' }]],
@@ -200,6 +201,13 @@ describe('validateBatch on untrusted input', () => {
     ['numeric content', batch([addNode('d', 'c1', { data: { content: 123 as never } })])],
     ['an oversized takeaway', batch([addNode('d', 'c1', { data: { takeaway: 'x'.repeat(LIMITS.maxTakeawayLength + 1) } })])],
     ['a bad source page', batch([addNode('d', 'c1', { data: { sources: [{ fileId: 'f', page: 0 }] } })])],
+    ['a source kind outside the list', batch([addNode('d', 'c1', { data: { sources: [{ fileId: 'f', kind: 'web' as never }] } })])],
+    ['a source with an unknown key', batch([addNode('d', 'c1', { data: { sources: [{ fileId: 'f', evil: 1 } as never] } })])],
+    ['an origin by someone else', batch([addNode('d', 'c1', { data: { origin: { by: 'user' as never, grounded: true } } })])],
+    ['an origin without grounded', batch([addNode('d', 'c1', { data: { origin: { by: 'ai' } as never } })])],
+    ['an origin with an unknown key', batch([addNode('d', 'c1', { data: { origin: { by: 'ai', grounded: false, evil: 1 } as never } })])],
+    ['an origin with an empty message id', batch([addNode('d', 'c1', { data: { origin: { by: 'friend', messageId: '', grounded: false } } })])],
+    ['update_node with an origin that is not an object', batch([{ op: 'update_node', id: 'a', patch: { origin: 'ai' as never } }])],
   ]
   it.each(malformed)('returns errors instead of throwing for %s', (_n, input) => {
     let errs: unknown
@@ -336,5 +344,28 @@ describe('__proto__ in a fields patch (#38 review)', () => {
       const a = r.result.nodes.find((n) => n.id === 'a')!
       expect(JSON.parse(JSON.stringify(a))).toStrictEqual(a)
     }
+  })
+})
+
+describe('node origin and source kinds (C2.5)', () => {
+  it('accepts an origin and source kinds on a new node, and keeps them on the board', () => {
+    const data = { sources: [{ fileId: 'f1', page: 2, kind: 'file' as const }], origin: { by: 'ai' as const, grounded: true } }
+    const r = checkBatch(sampleBoard, batch([addNode('d', 'c1', { data })]))
+    expect(r.errors).toEqual([])
+    if (r.ok) expect(r.result.nodes.find((n) => n.id === 'd')).toMatchObject(data)
+  })
+  it('accepts every source kind and both origins', () => {
+    for (const kind of ['file', 'note', 'ai', 'external'] as const) {
+      expect(validateBatch(sampleBoard, batch([addNode('d', 'c1', { data: { sources: [{ fileId: 'f1', kind }] } })]))).toEqual([])
+    }
+    for (const origin of [{ by: 'friend', messageId: 'm1', grounded: false }, { by: 'ai', grounded: true }] as const) {
+      expect(validateBatch(sampleBoard, batch([addNode('d', 'c1', { data: { origin } })]))).toEqual([])
+    }
+  })
+  it('removes an origin with null, and the undo puts it back', () => {
+    const board: BoardSnapshot = { ...sampleBoard, nodes: [...sampleBoard.nodes, node('d', 'c1', { origin: { by: 'friend', grounded: false } })] }
+    const ops: Op[] = [{ op: 'update_node', id: 'd', patch: { origin: null } }]
+    expect(applyOps(board, ops).nodes.find((n) => n.id === 'd')).not.toHaveProperty('origin')
+    roundTrip(board, ops)
   })
 })

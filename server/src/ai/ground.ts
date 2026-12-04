@@ -13,8 +13,9 @@ export interface Grounding {
 /**
  * Every node from a file gets a source (C1.6): the pages it names that the model was shown, in its order,
  * or the whole file when none are left. A made-up or out-of-range page never reaches the batch.
+ * Each says it is an uploaded file (LX26), so the brief can show course material apart from AI additions.
  */
 export function sourcesOf(g: Grounding, pages: readonly number[] | undefined): SourceRef[] {
   const kept = [...new Set(pages ?? [])].filter((p) => g.shown.has(p)).slice(0, MAX_SOURCES_PER_NODE)
-  return kept.length ? kept.map((page) => ({ fileId: g.fileId, page })) : [{ fileId: g.fileId }]
+  return kept.length ? kept.map((page) => ({ fileId: g.fileId, page, kind: 'file' })) : [{ fileId: g.fileId, kind: 'file' }]
 }

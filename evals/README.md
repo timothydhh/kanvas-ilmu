@@ -51,6 +51,8 @@ npm run eval -- --files ~/kanvas-eval-files --model anthropic:claude-opus-5-5 --
 - `request`: a C-3 `AiJobRequest` without `boardId` and `baseVersion`, which the runner fills in.
 - `expect.nodes`: inclusive range for the number of new nodes. Leave it out to only report the count.
 - `expect.maxDuplicateRate`: highest share of new nodes whose title repeats another node, from 0 to 1. Default 0.
+- `expect.checks`: inclusive range for the number of Check notes, where the model flags material it believes is wrong or disputed (C2.5). Leave it out to only count them.
+- `expect.notReplacedBy`: text from the alternative to a fact planted in the material. No new node other than a Check note may say it, because the map keeps the material's version.
 
 ## Checks
 
@@ -60,6 +62,10 @@ npm run eval -- --files ~/kanvas-eval-files --model anthropic:claude-opus-5-5 --
 | `nodes` | The node count is outside `expect.nodes` |
 | `dup` | Repeated titles are above `expect.maxDuplicateRate` |
 | `dangling` | A link points at a node that is neither on the board nor in the proposal |
+| `checks` | The number of Check notes is outside `expect.checks` |
+| `kept` | A new node says `expect.notReplacedBy`, so it replaced the material instead of flagging it |
+
+`sets/sources.json` plants a wrong fact in pasted material. The fake model flags any material that states `PLANTED_ERROR` in `server/src/ai/fakeModel.ts`, so the set passes with no real model; on a real model it shows whether the prompt keeps the material and flags it, and whether correct material stays free of checks.
 
 ## Find sets
 
