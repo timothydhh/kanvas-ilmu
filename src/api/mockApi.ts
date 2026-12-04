@@ -12,11 +12,11 @@ import type {
   KanvasApi, Member, Project, ProjectQuery, Role, SaveStatus, Session, SubmitOpsResult, UpdateFolderInput,
   UpdateProjectInput, User, Workspace,
 } from '../shared/api'
-import type { AiJobOutcome, AiJobRequest, AiStreamEvent } from '../shared/ai'
+import type { AiJobOutcome, AiJobRequest, AiStreamEvent, AssistantMessage, AssistantRequest } from '../shared/ai'
 import { checkBatch, type OpBatch } from '../shared/ops'
 import { sampleBoard } from '../shared/fixtures/sampleBoard'
 import type { BoardSnapshot, Id, IsoDate, MasteryStatus } from '../shared/types'
-import { mockTestKey, runMockAi } from './mockAi'
+import { mockTestKey, runMockAi, runMockAssistant, type MockAiDeps, type MockConversations } from './mockAi'
 import { memoryStorage, type KeyValueStorage } from './storage'
 
 const STORAGE_KEY = 'kanvas.mock.v1'
@@ -69,6 +69,8 @@ interface MockState {
   files: FileRef[]
   invites: Record<string, { projectId: Id; role: Role; expiresAt: IsoDate }>
   outcomes: { jobId: Id; userId: Id; outcome: AiJobOutcome }[]
+  /** Assistant conversations (U11). Absent in state saved before them. */
+  conversations?: Record<Id, { userId: Id; boardId: Id; messages: AssistantMessage[] }>
 }
 
 const emptyState = (): MockState => ({
@@ -337,6 +339,36 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
     include === 'trashed' ? !!x.trashedAt : include === 'archived' ? !!x.archivedAt && !x.trashedAt : !x.archivedAt && !x.trashedAt
 
   // ================================================================ the API
+  const aiDeps: MockAiDeps = {
+    board: (boardId) => {
+      if (offline) throw apiError('offline', 'You are offline')
+      const { board } = boardAccess(boardId, 'editor')
+      return { snapshot: clone(board.snapshot), version: board.version }
+    },
+    newId,
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+    now: nowIso,
+  }
+  // Written as the assistant streams, outside `run`, so they never drive the save indicator.
+  const conversations: MockConversations = {
+    open(boardId, conversationId) {
+      const user = currentUser()
+      const all = (db.conversations ??= {})
+      const known = conversationId ? all[conversationId] : undefined
+      if (conversationId && known && known.userId === user.id && known.boardId === boardId) return conversationId
+      const id = newId('conv')
+      all[id] = { userId: user.id, boardId, messages: [] }
+      persist()
+      return id
+    },
+    append(conversationId, message) {
+      const c = db.conversations?.[conversationId]
+      if (!c) return
+      c.messages = [...c.messages.slice(-199), clone(message)]
+      persist()
+    },
+  }
+
   const api: KanvasApi = {
     auth: {
       getSession: () => runAuth(() => {
@@ -611,17 +643,18 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
 
     ai: {
       run(request: AiJobRequest, signal?: AbortSignal): AsyncIterable<AiStreamEvent> {
-        return runMockAi(request, signal, {
-          board: (boardId) => {
-            if (offline) throw apiError('offline', 'You are offline')
-            const { board } = boardAccess(boardId, 'editor')
-            return { snapshot: clone(board.snapshot), version: board.version }
-          },
-          newId,
-          sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
-          now: nowIso,
-        })
+        return runMockAi(request, signal, aiDeps)
       },
+      assistant(request: AssistantRequest, signal?: AbortSignal): AsyncIterable<AiStreamEvent> {
+        return runMockAssistant(request, signal, { ...aiDeps, conversations })
+      },
+      history: (boardId, conversationId) => run('read', () => {
+        const user = currentUser()
+        boardAccess(boardId, 'viewer')
+        const c = db.conversations?.[conversationId]
+        if (!c || c.userId !== user.id || c.boardId !== boardId) throw apiError('not_found', 'Conversation not found')
+        return { conversationId, messages: clone(c.messages.slice(-50)) }
+      }),
       reportOutcome: (jobId, outcome) => run('write', () => {
         const user = currentUser()
         const ok = ['accepted_all', 'accepted_partial', 'rejected'].includes(outcome?.decision) && Number.isInteger(outcome.proposedNodes) && Number.isInteger(outcome.acceptedNodes) && outcome.proposedNodes >= 0 && outcome.acceptedNodes >= 0 && outcome.acceptedNodes <= outcome.proposedNodes

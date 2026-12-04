@@ -94,6 +94,8 @@ export function reduceRun(state: AiRunState, a: AiRunAction): AiRunState {
     case 'message_end':
     case 'choices':
     case 'action':
+    case 'sources':
+    case 'fact_check':
       return state
     // A `done` with no batch is a chat turn that only talks, so keep the streamed ops.
     case 'done': return a.batch ? { ...state, phase: 'done', fraction: 1, batch: a.batch, ops: a.batch.ops } : { ...state, phase: 'done', fraction: 1 }

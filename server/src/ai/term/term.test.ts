@@ -175,8 +175,9 @@ describe('explain_term: prompt', () => {
 describe('POST /ai/jobs: explain_term', () => {
   it('explain: streams the answer, then the term as a card linked to the node, and records the job without the text', async () => {
     const { evs, model, ports } = await run(term({ nodeId: 'n1', term: 'Byte-Pair Encoding (BPE)', action: 'explain' }))
-    expect(types(evs)).toEqual(['job', 'message_start', 'message_delta', 'message_end', 'ops', 'usage', 'done'])
+    expect(types(evs)).toEqual(['job', 'message_start', 'message_delta', 'message_end', 'sources', 'ops', 'usage', 'done'])
     expect(evs[0]).toMatchObject({ type: 'job', kind: 'explain_term' })
+    expect(evs.find((e) => e.type === 'sources')).toMatchObject({ sources: [{ kind: 'node', nodeId: 'n1' }] })
     expect(model.calls.map((c) => c.task)).toEqual(['term'])
     expect(textOf(evs)).toBe('Byte-Pair Encoding (BPE) is a key idea in Tokenization. It names one part of how Tokenization works.')
     const ops = proposal(evs)
@@ -226,15 +227,17 @@ describe('POST /ai/jobs: explain_term', () => {
     const { evs, model } = await run(term({ nodeId: 'n1', term: 'BPE', action: 'ask', question: 'Why merge pairs?' }))
     expect(model.calls[0].messages[0].content).toContain('Question: "Why merge pairs?"')
     expect(textOf(evs)).toBe('About BPE in Tokenization: Why merge pairs? Here is the short answer.')
-    expect(types(evs)).toEqual(['job', 'message_start', 'message_delta', 'message_end', 'usage', 'done'])
+    expect(types(evs)).toEqual(['job', 'message_start', 'message_delta', 'message_end', 'sources', 'usage', 'done'])
     expect(batchOf(evs)).toBeNull()
   })
 
   it('related: answers from the board with no model call when search finds enough, and highlights them', async () => {
     const { evs, model, ports } = await run(term({ nodeId: 'n1', term: 'tokens', action: 'related' }))
     expect(model.calls).toHaveLength(0)
-    expect(types(evs)).toEqual(['job', 'message_start', 'message_delta', 'message_end', 'action', 'done'])
+    expect(types(evs)).toEqual(['job', 'message_start', 'message_delta', 'message_end', 'sources', 'action', 'done'])
     expect(textOf(evs)).toBe('Related on your board: Attention, Transformer, Recurrent Networks, Word Embeddings.')
+    // The node asked about, then the related ones the answer names, up to four.
+    expect(evs.find((e) => e.type === 'sources')).toMatchObject({ sources: ['n1', 'n8', 'n9', 'n7'].map((nodeId) => ({ kind: 'node', nodeId })) })
     expect(evs.find((e) => e.type === 'action')).toEqual({ type: 'action', action: { kind: 'highlight', nodeIds: ['n8', 'n9', 'n7', 'n6'] } })
     expect(batchOf(evs)).toBeNull()
     expect(ports.job(jobIdOf(evs))).toMatchObject({ status: 'done', inputRef: { nodeId: 'n1', action: 'related' } })
@@ -393,7 +396,8 @@ describe('explain_term: recorded fixtures', () => {
     const { request, events: recorded } = recording
     if (request.kind !== 'explain_term') throw new Error('the fixture must be an explain_term job')
     const { evs, model } = await run({ ...request, boardId: 'b1', baseVersion: 2 }, { script: answering(textOf(recorded), cards), newId: (prefix) => ids[prefix].shift()! })
-    expect(types(evs)).toEqual(types(recorded))
+    // The recordings predate the sources event (U14).
+    expect(types(evs).filter((t) => t !== 'sources')).toEqual(types(recorded))
     expect(textOf(evs)).toBe(textOf(recorded))
     expect(opsOf(evs)).toEqual(opsOf(recorded))
     expect(evs.filter((e) => e.type === 'action')).toEqual(recorded.filter((e) => e.type === 'action'))
