@@ -323,3 +323,52 @@ export interface AssistantHistory {
   conversationId: Id
   messages: AssistantMessage[]
 }
+
+// ---------------------------------------------------------------- search (U13)
+
+/** The longest `SearchRequest.query`, in characters. */
+export const MAX_SEARCH_QUERY = 500
+
+/**
+ * POST /ai/search (C-2 `ai.search`, U13, K4): what the course material says about a query, and the web when it
+ * doesn't say enough. Starts no job and changes nothing.
+ * Order: the board's nodes, then pages of the files its nodes cite (both "course material"), best first. Only
+ * when neither covers the query well does it look on the web (Wikipedia), and web hits always come after.
+ */
+export interface SearchRequest {
+  /** Kept for a search across all of the project's files, which needs a way to list them. Not checked yet. */
+  projectId: Id
+  /** The board to search, and whose cited files to search. Needs read access. Without it, only the web is searched. */
+  boardId?: Id
+  /** 1 to MAX_SEARCH_QUERY characters. */
+  query: string
+  /** Only this box, or this node and the nodes linked to it (the Spotlight scope chip, U3). An id not on the board finds nothing. */
+  scope?: { clusterId: Id } | { nodeId: Id }
+}
+
+export interface SearchHit {
+  /** Set on a board hit. */
+  nodeId?: Id
+  /** The node's title, the title of the page on the web, or for a file hit the node that cites that page ("Page 4" when none does). */
+  title: string
+  /** Plain text, at most about 240 characters. */
+  snippet: string
+  source: 'board' | 'file' | 'web'
+  /** Set on a web hit. */
+  url?: string
+  /** Set on a file hit, with `page` when the file has pages. */
+  fileId?: Id
+  page?: number
+  /**
+   * 0 to 1: how well the hit matches the query, not whether it is true. Board and file hits are scored by
+   * their words (and meaning, when the server has embeddings on); a web hit only by its rank, so it stays below 0.5.
+   */
+  confidence: number
+  /** A note when this hit disagrees with the course material. Not set yet. */
+  conflict?: string
+}
+
+export interface SearchResponse {
+  /** Course material first, then the web. At most 12. */
+  results: SearchHit[]
+}

@@ -1,0 +1,38 @@
+{
+  "name": "Messy search (U13)",
+  "kind": "search",
+  "description": "Queries as students type them into U3's search row: no diacritics, caps, stray punctuation, reordered or split words, English on an Indonesian board. File cases search the pages the board's nodes cite. Web cases have nothing in the course, so the web must be asked.",
+  "target": 0.8,
+  "files": {
+    "fis-bab2": [
+      { "page": 4, "text": "Contoh soal: elektron dalam kawat nano berperilaku seperti partikel dalam kotak satu dimensi, sehingga energinya diskret." },
+      { "page": 5, "text": "Efek terowongan dipakai pada mikroskop STM dan pada dioda terowongan. Peluang menembus turun secara eksponensial." }
+    ],
+    "fis-bab4": [
+      { "page": 2, "text": "Dilatasi waktu: jam yang bergerak berdetak lebih lambat. Muon dari sinar kosmik sampai ke permukaan Bumi karena efek ini." }
+    ]
+  },
+  "cites": {
+    "f8": [{ "file": "fis-bab2", "page": 4 }],
+    "f9": [{ "file": "fis-bab2", "page": 5 }],
+    "f16": [{ "file": "fis-bab4", "page": 2 }]
+  },
+  "cases": [
+    { "id": "no-diacritic", "board": "fisika", "query": "persamaan schrodinger", "expect": { "node": "f5" } },
+    { "id": "caps-punctuation", "board": "fisika", "query": "PERSAMAAN SCHRÖDINGER!!", "expect": { "node": "f5" } },
+    { "id": "extra-spaces", "board": "fisika", "query": "  efek   fotolistrik ", "expect": { "node": "f2" } },
+    { "id": "split-word", "board": "fisika", "query": "efek foto listrik", "note": "fotolistrik typed as two words", "expect": { "node": "f2" } },
+    { "id": "reordered", "board": "fisika", "query": "hitam benda radiasi", "expect": { "node": "f1" } },
+    { "id": "surname-only", "board": "fisika", "query": "heisenberg", "expect": { "node": "f7" } },
+    { "id": "lowercase-name", "board": "fisika", "query": "de broglie", "expect": { "node": "f4" } },
+    { "id": "english-query", "board": "fisika", "query": "uncertainty principle heisenberg", "expect": { "node": "f7" } },
+    { "id": "partial-title", "board": "fisika", "query": "terowongan", "expect": { "node": "f9" } },
+    { "id": "question-form", "board": "fisika", "query": "apa itu fungsi gelombang?", "expect": { "node": "f6" } },
+    { "id": "scoped-box", "board": "fisika", "query": "energi diskret", "scope": { "clusterId": "k2" }, "expect": { "node": "f8" } },
+    { "id": "file-only-phrase", "board": "fisika", "query": "kawat nano", "expect": { "file": "fis-bab2", "page": 4 } },
+    { "id": "page-over-passing-mention", "board": "fisika", "query": "Muon sinar-kosmik", "note": "Dilatasi Waktu mentions muons in passing; the page it cites is about them, so the page comes first", "expect": { "file": "fis-bab4", "page": 2 } },
+    { "id": "file-messy", "board": "fisika", "query": "KAWAT-NANO elektron??", "note": "Only the page has all three words; nodes that mention electrons match one", "expect": { "file": "fis-bab2", "page": 4 } },
+    { "id": "web-other-subject", "board": "fisika", "query": "fotosintesis tumbuhan", "expect": { "web": true } },
+    { "id": "web-english", "board": "fisika", "query": "photosynthesis light reactions", "expect": { "web": true } }
+  ]
+}
