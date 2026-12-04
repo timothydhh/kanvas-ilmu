@@ -1,6 +1,7 @@
 import type { AiStreamEvent } from '../../../../src/shared/ai'
 import { checkBatch, LIMITS, type Op, type OpBatch } from '../../../../src/shared/ops'
 import type { BoardSnapshot, GraphNode, Id } from '../../../../src/shared/types'
+import { answerSources } from '../check/sources'
 import { dropKnownTitles, titleKey } from '../context'
 import { belowNode } from '../draft'
 import { FIND_LIMITS } from '../friend/actions'
@@ -55,6 +56,8 @@ export async function* explainTerm(request: TermRequest, board: AiBoard, deps: T
   yield { type: 'message_start', messageId }
   yield { type: 'message_delta', messageId, text }
   yield { type: 'message_end', messageId }
+  // The node asked about and the related ones named, each with the pages it cites (U14).
+  yield { type: 'sources', messageId, sources: answerSources({ snapshot, message: request.term, reply: text, about: [node.id, ...found.map((m) => m.id)] }) }
   if (found.length) yield { type: 'action', action: { kind: 'highlight', nodeIds: found.map((m) => m.id) } }
 
   const ops = termProposal(snapshot, node, request, cards, deps)

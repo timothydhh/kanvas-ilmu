@@ -1,20 +1,24 @@
 // npm run eval [set.json ...] [--files <dir>] [--model provider:model ...] [--effort level] [--max-cost usd]
-// Runs the given sets, or every set in evals/sets/, and prints a table per set. The fake model runs unless --model names
+// Runs the given sets, or every set in evals/sets/ and evals/assistant/, and prints a table per set. The fake model runs unless --model names
 // real ones. Exits 1 when any case fails a hard check, so CI can run it.
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { EvalSet } from './evalSet'
+import { formatFactCheckResult, isFactCheckSetFile, loadFactCheckSet, runFactCheckSet, type FactCheckSet } from './factCheckSet'
 import { formatFindResult, isFindSetFile, loadFindSet, runFindSet } from './findSet'
 import { formatFlowResult, isFlowSetFile, loadFlowSet, runFlowSet, type FlowSet } from './flowSet'
 import { formatFriendResult, isFriendSetFile, loadFriendSet, runFriendSet, type FriendSet } from './friendSet'
+import { formatRouteResult, isRouteSetFile, loadRouteSet, runRouteSet } from './routeSet'
 import { parseEvalArgs } from './options'
 import { filesSet, formatComparison, formatResult, loadEvalSet, runEvalSet, type ModelTally } from './run'
 
 const SETS_DIR = fileURLToPath(new URL('../../../../evals/sets/', import.meta.url))
+/** The chat window's routing sets (U11). */
+const ASSISTANT_DIR = fileURLToPath(new URL('../../../../evals/assistant/', import.meta.url))
 const ENV_FILE = fileURLToPath(new URL('../../../.env', import.meta.url))
 
-type Loaded = { kind: 'jobs'; set: EvalSet } | { kind: 'friend'; set: FriendSet } | { kind: 'flow'; set: FlowSet }
+type Loaded = { kind: 'jobs'; set: EvalSet } | { kind: 'friend'; set: FriendSet } | { kind: 'flow'; set: FlowSet } | { kind: 'factcheck'; set: FactCheckSet }
 
 async function main(args: string[]) {
   // A real model's key lives in server/.env.
@@ -27,10 +31,12 @@ async function main(args: string[]) {
   const files =
     options.sets.length || options.filesDir
       ? options.sets
-      : readdirSync(SETS_DIR)
-          .filter((f) => f.endsWith('.json'))
-          .sort()
-          .map((f) => path.join(SETS_DIR, f))
+      : [SETS_DIR, ASSISTANT_DIR].flatMap((dir) =>
+          readdirSync(dir)
+            .filter((f) => f.endsWith('.json'))
+            .sort()
+            .map((f) => path.join(dir, f)),
+        )
 
   let failed = 0
   // Find sets need no model: they score search and pointing against fixed boards, so they run once.
@@ -39,12 +45,24 @@ async function main(args: string[]) {
     console.log(`${formatFindResult(result)}\n`)
     if (!result.pass) failed++
   }
+  // So do routing sets: the assistant routes by rules (U11).
+  for (const file of files.filter(isRouteSetFile)) {
+    const result = runRouteSet(loadRouteSet(file))
+    console.log(`${formatRouteResult(result)}\n`)
+    if (!result.pass) failed++
+  }
 
   // Everything is loaded before the first model call, so a bad set file costs nothing.
   const loaded: Loaded[] = files
-    .filter((f) => !isFindSetFile(f))
+    .filter((f) => !isFindSetFile(f) && !isRouteSetFile(f))
     .map((f): Loaded =>
-      isFriendSetFile(f) ? { kind: 'friend', set: loadFriendSet(f) } : isFlowSetFile(f) ? { kind: 'flow', set: loadFlowSet(f) } : { kind: 'jobs', set: loadEvalSet(f) },
+      isFriendSetFile(f)
+        ? { kind: 'friend', set: loadFriendSet(f) }
+        : isFlowSetFile(f)
+          ? { kind: 'flow', set: loadFlowSet(f) }
+          : isFactCheckSetFile(f)
+            ? { kind: 'factcheck', set: loadFactCheckSet(f) }
+            : { kind: 'jobs', set: loadEvalSet(f) },
     )
   if (options.filesDir) loaded.push({ kind: 'jobs', set: filesSet(options.filesDir) })
 
@@ -73,6 +91,11 @@ async function main(args: string[]) {
         // Flow C sets run scripted conversations and check each turn's actions and proposal.
         const result = await runFlowSet(entry.set, model, { stop })
         console.log(`${formatFlowResult(result)}\n`)
+        record(result.cases)
+      } else if (entry.kind === 'factcheck') {
+        // Fact-check sets (U14) run the check alone, on the model named: the cheap one the server uses for it.
+        const result = await runFactCheckSet(entry.set, model, { stop })
+        console.log(`${formatFactCheckResult(result)}\n`)
         record(result.cases)
       } else {
         const result = await runEvalSet(entry.set, model, { stop })
