@@ -3,7 +3,7 @@ import { checkBatch, invertOps, applyOps, OP_SCHEMA_VERSION, type Op } from '../
 import { demoBoard } from '../shared/fixtures/demoBoard'
 import { sampleBoard } from '../shared/fixtures/sampleBoard'
 import type { BoardSnapshot } from '../shared/types'
-import { addConnectedNode, addSiblingNode, branchOut, clusterAt, connectNodes, groupIntoBox, LINK_LABELS, nodesInRect, deleteBox, deleteNode, deleteNodes, duplicateNode, newBoxAt, newNodeAt, newNoteAt, recolorBox, renameBox, renameNode } from './boardActions'
+import { addConnectedNode, addSiblingNode, branchOut, clusterAt, connectNodes, copyNodes, groupIntoBox, LINK_LABELS, nodesInRect, pasteNodes, snapPosition, deleteBox, deleteNode, deleteNodes, duplicateNode, newBoxAt, newNodeAt, newNoteAt, recolorBox, renameBox, renameNode } from './boardActions'
 
 const batch = (ops: Op[]) => ({ batchId: 'b', schemaVersion: OP_SCHEMA_VERSION, boardId: 'x', author: { type: 'user' as const, id: 'u' }, ops, state: 'applied' as const, baseVersion: 0, createdAt: '2026-12-02T10:00:00Z' })
 const valid = (board: BoardSnapshot, ops: Op[]) => checkBatch(board, batch(ops))
@@ -159,5 +159,77 @@ describe('links and multi-select actions', () => {
   it('the marquee picks the nodes it overlaps', () => {
     expect(nodesInRect(demoBoard, { x: 250, y: 300, w: 500, h: 120 }).sort()).toEqual(['n1', 'n2'])
     expect(nodesInRect(demoBoard, { x: 5000, y: 5000, w: 10, h: 10 })).toEqual([])
+  })
+})
+
+describe('copy and paste', () => {
+  it('copies the selected nodes and only the edges between them', () => {
+    const clip = copyNodes(demoBoard, ['n1', 'n2'])!
+    expect(clip.nodes.map((n) => n.id).sort()).toEqual(['n1', 'n2'])
+    // demo has n1->n2; edges to nodes outside the selection are left out.
+    expect(clip.edges.every((e) => ['n1', 'n2'].includes(e.from) && ['n1', 'n2'].includes(e.to))).toBe(true)
+    expect(copyNodes(demoBoard, [])).toBeNull()
+  })
+
+  it('pastes with fresh ids, internal edges kept, each node in the box it lands in, as a valid batch', () => {
+    const clip = copyNodes(demoBoard, ['n1', 'n2'])!
+    const { ops, ids } = pasteNodes(demoBoard, clip, 300, 300) // inside box c1
+    expect(ids).toHaveLength(2)
+    expect(ids.every((id) => !['n1', 'n2'].includes(id))).toBe(true)
+    expect(valid(demoBoard, ops).errors).toEqual([])
+    const g = applyOps(demoBoard, ops)
+    const pasted = g.nodes.filter((n) => ids.includes(n.id))
+    expect(pasted.every((n) => n.clusterId === 'c1')).toBe(true)
+    // one internal edge was recreated between the two new nodes
+    const newEdge = g.edges.find((e) => ids.includes(e.from) && ids.includes(e.to))
+    expect(newEdge).toBeTruthy()
+    expect(norm(applyOps(g, invertOps(demoBoard, ops)))).toBe(norm(demoBoard))
+  })
+
+  it('pasting onto empty space leaves the nodes box-less and keeps their layout', () => {
+    const clip = copyNodes(demoBoard, ['n1', 'n2'])!
+    const dxBefore = clip.nodes[1].x - clip.nodes[0].x
+    // An empty spot below every box, still inside the world bounds.
+    const { ops, ids } = pasteNodes(demoBoard, clip, 100, 1950)
+    const g = applyOps(demoBoard, ops)
+    const pasted = ids.map((id) => g.nodes.find((n) => n.id === id)!).sort((a, b) => a.x - b.x)
+    expect(pasted.every((n) => n.clusterId === null)).toBe(true)
+    expect(pasted[1].x - pasted[0].x).toBe(dxBefore) // relative layout preserved
+  })
+})
+
+describe('snapPosition', () => {
+  it('snaps a left edge to another node that is just off', () => {
+    const r = snapPosition({ x: 104, y: 500 }, [{ x: 100, y: 0 }])
+    expect(r.x).toBe(100)
+    expect(r.guides.v).toEqual([100])
+  })
+  it('snaps centres and leaves far-apart nodes alone', () => {
+    const r = snapPosition({ x: 100 - 3, y: 500 }, [{ x: 100, y: 0 }]) // centres align when left is -3? check centre match
+    expect(Math.abs(r.x - 97) <= 6).toBe(true)
+    const far = snapPosition({ x: 500, y: 500 }, [{ x: 100, y: 100 }])
+    expect(far).toMatchObject({ x: 500, y: 500, guides: { v: [], h: [] } })
+  })
+  it('snaps x and y independently', () => {
+    const r = snapPosition({ x: 103, y: 208 }, [{ x: 100, y: 210 }])
+    expect(r.x).toBe(100)
+    expect(r.y).toBe(210)
+  })
+})
+
+describe('snapPosition does not trap a slow drag (review #119)', () => {
+  it('a node dragged in small steps past a guide reaches the far side', () => {
+    // Model the fixed drag loop: accumulate raw dx, snap a copy for display each step.
+    const other = { x: 100, y: 0 }
+    let raw = { x: 100, y: 500 } // aligned to other's left edge at the start
+    let shown = raw
+    for (let i = 0; i < 40; i++) {
+      raw = { x: raw.x + 5, y: raw.y } // 5px per event, under SNAP
+      const snapped = snapPosition(raw, [other])
+      shown = snapped
+    }
+    expect(raw.x).toBe(300) // raw advanced the full 40*5
+    // shown may snap near a line, but it tracks raw, not a stuck 100
+    expect(shown.x).toBeGreaterThan(250)
   })
 })

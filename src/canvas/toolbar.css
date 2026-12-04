@@ -30,3 +30,6 @@
 .node.is-link-source { box-shadow: 0 0 0 3px var(--indigo), var(--card-shadow); }
 .marquee { position: absolute; border: 1px solid var(--indigo); background: color-mix(in srgb, var(--indigo) 12%, transparent); pointer-events: none; }
 .viewport.tool-connect { cursor: crosshair; }
+.snap-guide { position: absolute; z-index: 4; pointer-events: none; background: var(--indigo); }
+.snap-guide.v { top: -4000px; bottom: -4000px; width: 1px; }
+.snap-guide.h { left: -4000px; right: -4000px; height: 1px; }
