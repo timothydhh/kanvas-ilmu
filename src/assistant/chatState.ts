@@ -20,7 +20,7 @@ export type ChatItem =
       sources?: AiCitation[]
       check?: FactCheck
     }
-  | { kind: 'proposal'; id: string; jobId: Id; batch: OpBatch; nodes: number; boxes: number; unsupported: number; status: ProposalStatus }
+  | { kind: 'proposal'; id: string; jobId: Id; batch: OpBatch; nodes: number; boxes: number; unsupported: Id[]; status: ProposalStatus }
   | { kind: 'note'; id: string; text: string; tone: 'info' | 'warning' | 'error' }
 
 export interface ChatState {
@@ -89,7 +89,8 @@ function onEvent(state: ChatState, e: AiStreamEvent): ChatState {
     case 'done': {
       const end = { ...state, running: false, activity: undefined }
       if (!e.batch) return end
-      const unsupported = state.checks.filter((c) => c.verdict === 'unsupported' && 'nodeId' in c.target).length
+      const added = new Set(e.batch.ops.flatMap((o) => (o.op === 'add_node' ? [o.id] : [])))
+      const unsupported = state.checks.flatMap((c) => (c.verdict === 'unsupported' && 'nodeId' in c.target && added.has(c.target.nodeId) ? [c.target.nodeId] : []))
       const proposal: ChatItem = { kind: 'proposal', id: e.batch.batchId, jobId: e.batch.author.id, batch: e.batch, nodes: count(e.batch, 'add_node'), boxes: count(e.batch, 'add_cluster'), unsupported, status: 'new' }
       return { ...end, items: [...end.items, proposal] }
     }
@@ -133,6 +134,25 @@ export function reduceChat(state: ChatState, a: ChatAction): ChatState {
     case 'client_error':
       return { ...state, running: false, activity: undefined, items: [...state.items, { kind: 'note', id: `c-${state.items.length}`, text: a.text, tone: 'error' }] }
   }
+}
+
+/**
+ * The proposal without some of its new nodes and everything that refers to them (U14: unsupported nodes
+ * aren't accepted without a look). The canvas still validates what it gets.
+ */
+export function withoutNodes(batch: OpBatch, nodeIds: readonly Id[]): OpBatch {
+  if (!nodeIds.length) return batch
+  const out = new Set(nodeIds)
+  const ops = batch.ops.flatMap((o): OpBatch['ops'] => {
+    if (o.op === 'add_node' || o.op === 'update_node') return out.has(o.id) ? [] : [o]
+    if (o.op === 'add_edge') return out.has(o.from) || out.has(o.to) ? [] : [o]
+    if (o.op === 'move_nodes') {
+      const moves = o.moves.filter((m) => !out.has(m.id))
+      return moves.length ? [{ ...o, moves }] : []
+    }
+    return [o]
+  })
+  return { ...batch, ops }
 }
 
 /** Where the browser keeps a board's conversation, per user, so a reload or another account starts right. */

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AiStreamEvent } from '../shared/ai'
 import { OP_SCHEMA_VERSION, type OpBatch } from '../shared/ops'
-import { conversationKey, initialChat, reduceChat, selectionOf, type ChatAction, type ChatState } from './chatState'
+import { conversationKey, initialChat, reduceChat, selectionOf, withoutNodes, type ChatAction, type ChatState } from './chatState'
 
 const run = (state: ChatState, ...events: AiStreamEvent[]) => events.reduce((s, event) => reduceChat(s, { type: 'event', event }), state)
 const batch = (ops: OpBatch['ops']): OpBatch => ({ batchId: 'batch-1', schemaVersion: OP_SCHEMA_VERSION, boardId: 'b1', author: { type: 'ai', id: 'job-1' }, ops, state: 'proposed', baseVersion: 1, createdAt: '2026-12-05T08:00:00Z' })
@@ -44,8 +44,9 @@ describe('reduceChat', () => {
       { op: 'add_node', id: 'n1', clusterId: 'c1', kind: 'concept', title: 'Nucleus', x: 10, y: 10 },
       { op: 'add_node', id: 'n2', clusterId: 'c1', kind: 'concept', title: 'Pitfalls', x: 10, y: 90 },
     ])
-    const s = run(sent(), { type: 'job', jobId: 'job-1', batchId: 'batch-1', kind: 'generate_map' }, { type: 'fact_check', checks: [{ target: { nodeId: 'n2' }, verdict: 'unsupported' }, { target: { nodeId: 'n1' }, verdict: 'supported' }] }, { type: 'done', batch: proposal })
-    expect(s.items[1]).toEqual({ kind: 'proposal', id: 'batch-1', jobId: 'job-1', batch: proposal, nodes: 2, boxes: 1, unsupported: 1, status: 'new' })
+    const checks = [{ target: { nodeId: 'n2' }, verdict: 'unsupported' as const }, { target: { nodeId: 'n1' }, verdict: 'supported' as const }, { target: { nodeId: 'elsewhere' }, verdict: 'unsupported' as const }]
+    const s = run(sent(), { type: 'job', jobId: 'job-1', batchId: 'batch-1', kind: 'generate_map' }, { type: 'fact_check', checks }, { type: 'done', batch: proposal })
+    expect(s.items[1]).toEqual({ kind: 'proposal', id: 'batch-1', jobId: 'job-1', batch: proposal, nodes: 2, boxes: 1, unsupported: ['n2'], status: 'new' })
     const decided = reduceChat(s, { type: 'proposal', id: 'batch-1', status: 'accepted' })
     expect(decided.items[1]).toMatchObject({ status: 'accepted' })
   })
@@ -80,6 +81,21 @@ describe('reduceChat', () => {
     const s = reduceChat(sent(), { type: 'client_error', text: 'You are offline' })
     expect(s).toMatchObject({ running: false, activity: undefined })
     expect(s.items[1]).toEqual({ kind: 'note', id: 'c-1', text: 'You are offline', tone: 'error' })
+  })
+})
+
+describe('withoutNodes', () => {
+  it('drops the nodes and every op that refers to them', () => {
+    const proposal = batch([
+      { op: 'add_cluster', id: 'c1', name: 'Cells', theme: 'emerald', x: 0, y: 0, w: 400, h: 300 },
+      { op: 'add_node', id: 'n1', clusterId: 'c1', kind: 'concept', title: 'Nucleus', x: 10, y: 10 },
+      { op: 'add_node', id: 'n2', clusterId: 'c1', kind: 'concept', title: 'Pitfalls', x: 10, y: 90 },
+      { op: 'add_edge', id: 'e1', from: 'n1', to: 'n2', label: 'part of' },
+      { op: 'update_node', id: 'n2', patch: { takeaway: 'x' } },
+      { op: 'move_nodes', moves: [{ id: 'n1', x: 0, y: 0 }, { id: 'n2', x: 5, y: 5 }] },
+    ])
+    expect(withoutNodes(proposal, ['n2']).ops).toEqual([proposal.ops[0], proposal.ops[1], { op: 'move_nodes', moves: [{ id: 'n1', x: 0, y: 0 }] }])
+    expect(withoutNodes(proposal, [])).toBe(proposal)
   })
 })
 

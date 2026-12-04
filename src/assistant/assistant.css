@@ -116,6 +116,7 @@
   cursor: pointer;
 }
 .assistant-actions button:hover { background: var(--btn-hover); }
+.assistant-actions button:disabled { opacity: .45; cursor: default; }
 .assistant-actions button.primary { border-color: transparent; background: var(--indigo); color: #0b1122; font-weight: 600; }
 
 .assistant-note { margin: 0; font-size: 13px; color: var(--muted); }

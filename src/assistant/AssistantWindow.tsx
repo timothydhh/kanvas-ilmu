@@ -4,7 +4,7 @@ import type { AiCitation, AiJobOutcome, AiStreamEvent, AssistantRequest, FactChe
 import { isApiError, type KanvasApi } from '../shared/api'
 import type { OpBatch } from '../shared/ops'
 import type { BoardSnapshot, Id } from '../shared/types'
-import { conversationKey, initialChat, reduceChat, selectionOf, type ChatItem } from './chatState'
+import { conversationKey, initialChat, reduceChat, selectionOf, withoutNodes, type ChatItem } from './chatState'
 import './assistant.css'
 
 export interface SelectedNode {
@@ -199,7 +199,9 @@ export function AssistantWindow({ api, boardId, userId, onClose, onProposal, dec
       return
     }
     dispatch({ type: 'proposal', id: item.id, status: 'on_board' })
-    onProposal(item.batch, item.jobId, how === 'accept')
+    // Accept keeps what the fact-check couldn't back off the board; Review shows everything (U14).
+    if (how === 'accept') onProposal(withoutNodes(item.batch, item.unsupported), item.jobId, true)
+    else onProposal(item.batch, item.jobId, false)
   }
 
   // Dragging by the header moves the window; it stays on screen.
@@ -319,13 +321,18 @@ function Item({ item, titleOf, fileName, onOpenFile, onDecide, onChoose }: {
   if (item.kind === 'note') return <p className={`assistant-note ${item.tone}`}>{item.text}</p>
   if (item.kind === 'proposal') {
     const what = `${item.nodes} ${item.nodes === 1 ? 'node' : 'nodes'}${item.boxes ? ` in ${item.boxes} ${item.boxes === 1 ? 'box' : 'boxes'}` : ''}`
+    const flagged = item.unsupported.length
     return (
       <div className="assistant-proposal">
         <p><strong>Proposed {what}</strong></p>
-        {item.unsupported > 0 && <p className="assistant-warn">⚠ {item.unsupported} {item.unsupported === 1 ? 'node is' : 'nodes are'} not supported by your material. Check before you keep {item.unsupported === 1 ? 'it' : 'them'}.</p>}
+        {flagged > 0 && (
+          <p className="assistant-warn">
+            ⚠ {flagged} {flagged === 1 ? 'node is' : 'nodes are'} not supported by your material. Accept leaves {flagged === 1 ? 'it' : 'them'} out; Review shows {flagged === 1 ? 'it' : 'them'} on the board.
+          </p>
+        )}
         {item.status === 'new' && (
           <div className="assistant-actions">
-            <button type="button" className="primary" onClick={() => onDecide(item, 'accept')}>Accept</button>
+            <button type="button" className="primary" disabled={flagged >= item.nodes} onClick={() => onDecide(item, 'accept')}>{flagged ? 'Accept the rest' : 'Accept'}</button>
             <button type="button" onClick={() => onDecide(item, 'review')}>Review</button>
             <button type="button" onClick={() => onDecide(item, 'discard')}>Discard</button>
           </div>
