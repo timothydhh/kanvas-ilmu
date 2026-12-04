@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AssistantRequest } from '../../../../src/shared/ai'
 import type { BoardSnapshot, GraphNode } from '../../../../src/shared/types'
-import { CHAT_MESSAGE_LIMIT, isOutline, linkToMap, questionTerm, routeMessage } from './route'
+import { CHAT_MESSAGE_LIMIT, isOutline, questionTerm, routeMessage } from './route'
 
 const node = (id: string, title: string): GraphNode => ({ id, clusterId: null, kind: 'concept', title, x: 0, y: 0 })
 const empty: BoardSnapshot = { clusters: [], nodes: [], edges: [] }
@@ -55,20 +55,6 @@ describe('routeMessage', () => {
       ...base, model: { provider: 'anthropic', model: 'claude-haiku-5-5' }, kind: 'chat', conversationId: 'conv-1', message: 'quiz me', selection,
     })
     expect(route({ message: 'what should I study next?' }, board, null).request).toMatchObject({ kind: 'chat', conversationId: null })
-  })
-})
-
-describe('linkToMap', () => {
-  it('takes a link alone, or one with a short request to map it', () => {
-    expect(linkToMap('https://en.wikipedia.org/wiki/Photosynthesis')).toBe('https://en.wikipedia.org/wiki/Photosynthesis')
-    expect(linkToMap('map this: https://example.com/notes.')).toBe('https://example.com/notes')
-    expect(linkToMap('tolong petakan https://id.wikipedia.org/wiki/Fotosintesis')).toBe('https://id.wikipedia.org/wiki/Fotosintesis')
-  })
-
-  it('leaves a question about a link, or two links, to Friend', () => {
-    expect(linkToMap('is https://example.com a good source for my essay?')).toBeUndefined()
-    expect(linkToMap('map https://a.example and https://b.example')).toBeUndefined()
-    expect(linkToMap('what is photosynthesis?')).toBeUndefined()
   })
 })
 
