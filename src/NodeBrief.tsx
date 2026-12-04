@@ -1,6 +1,11 @@
 import { useEffect, useState } from 'react'
 import { STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
+import { Sources } from './canvas/Sources'
+import type { KanvasApi } from './shared/api'
 import type { MasteryStatus, ViewCluster, ViewNode } from './types'
+import type { FieldsPatch } from './shared/ops'
+import { NodeFieldsEditor, TASK_STATUS_LABEL } from './canvas/NodeFieldsEditor'
+import type { BlockerInfo } from './canvas/blocked'
 
 export type SpawnKind = 'explain' | 'example' | 'analogy'
 
@@ -19,10 +24,20 @@ interface Props {
   onClose: () => void
   onSetStatus: (s: MasteryStatus) => void
   onSpawn: (kind: SpawnKind, snippet?: string) => void
+  /** The file API, so sources can open the file at its page. */
+  fileApi?: Pick<KanvasApi['files'], 'get'>
   /** An AI job is running: the shortcut buttons are disabled until it finishes or the brief closes. */
   busy?: boolean
   onAddComment: (text: string) => void
   onFocusNode: (id: string) => void
+  /** The viewer may edit the board (false for viewers/commenters). */
+  canEdit?: boolean
+  /** Apply a shallow fields patch as one update_node op. */
+  onPatchFields?: (patch: FieldsPatch) => void
+  /** This node is blocked by an unfinished dependency (A3.2). */
+  blocked?: boolean
+  /** The node's `blocks` predecessors, for the "Blocked by" summary. */
+  blockers?: BlockerInfo[]
 }
 
 export default function NodeBrief(props: Props) {
@@ -63,7 +78,9 @@ export default function NodeBrief(props: Props) {
         <div>
           <div className="brief-cluster" style={{ color: THEME_COLOR[cluster.theme] }}>{cluster.name}</div>
           <h2>{node.title}</h2>
-          <span className="chip">{node.type}</span>
+          <span className="chip chip-kind">{node.kind}</span>
+          {node.type && <span className="chip">{node.type}</span>}
+          {props.blocked && <span className="chip chip-blocked">Blocked</span>}
         </div>
         <button className="icon-btn" onClick={props.onClose} aria-label="Close brief">✕</button>
       </header>
@@ -74,6 +91,31 @@ export default function NodeBrief(props: Props) {
           {node.content}
         </p>
         <p className="muted small">Highlight any phrase above to spawn a targeted node.</p>
+        {node.sources && node.sources.length > 0 && <Sources api={props.fileApi} sources={node.sources} />}
+
+        <NodeFieldsEditor
+          kind={node.kind}
+          fields={node.fields}
+          canEdit={props.canEdit ?? false}
+          onPatch={(patch) => props.onPatchFields?.(patch)}
+        />
+
+        {props.blockers && props.blockers.length > 0 && (
+          <section>
+            <h4>Blocked by</h4>
+            <ul className="blocker-list">
+              {props.blockers.map((b) => (
+                <li key={b.node.id} className={b.satisfied ? 'is-satisfied' : ''}>
+                  <button onClick={() => props.onFocusNode(b.node.id)}>
+                    <span className="blocker-mark" aria-hidden>{b.satisfied ? '✓' : '⛔'}</span>
+                    <span className="blocker-title">{b.node.title}</span>
+                    <span className="blocker-status">{b.node.fields?.taskStatus ? TASK_STATUS_LABEL[b.node.fields.taskStatus] : 'No status'}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         <section>
           <h4>Status <span className="muted">· {props.layerLabel}</span></h4>

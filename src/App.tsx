@@ -20,6 +20,7 @@ import { ContextMenu, useContextMenu, type MenuItem } from './ui/ContextMenu'
 import { can } from './settings/permissions'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
+import { blockedTaskIds, blockersOf } from './canvas/blocked'
 import { ProposalLayer } from './canvas/ProposalLayer'
 import { canSplitByBox, ghostBounds, opsForBoxes, previewProposal, translateProposal } from './canvas/proposal'
 import type { AiJobOutcome } from './shared/ai'
@@ -30,7 +31,7 @@ import { PLACE_TOOLS, TOOL_BY_KEY, type Tool } from './canvas/tools'
 import { ExpandCard } from './ui/ExpandCard'
 import type { Rect } from './ui/expandMath'
 import {
-  addConnectedNode, addSiblingNode, branchOut, connectNodes, groupIntoBox, LINK_LABELS, newNoteAt, nodesInRect, deleteNodes, BOX_THEMES, deleteBox, deleteNode, duplicateNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
+  addConnectedNode, addSiblingNode, branchOut, connectNodes, copyNodes, groupIntoBox, LINK_LABELS, newNoteAt, nodesInRect, pasteNodes, snapPosition, deleteNodes, BOX_THEMES, deleteBox, type Clipboard, deleteNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
   type Built,
 } from './canvas/boardActions'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
@@ -64,6 +65,9 @@ interface WheelState {
   target: WheelTarget
   mode: 'hold' | 'click'
 }
+
+/** Last copied selection. Module-level so it survives switching boards (paste across boards). */
+let clipboard: Clipboard | null = null
 
 const truncate = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1)}…` : s)
 
@@ -103,6 +107,8 @@ interface CanvasProps {
   canEdit: boolean
   /** The AI endpoints, when the API has them (node brief shortcuts). */
   ai?: BoardApi['ai']
+  /** The file API, so node sources can open their file. */
+  files?: BoardApi['files']
   /** An AI proposal to show as ghost cards. Nothing is added until the user accepts. */
   proposal?: { jobId: string; batch: OpBatch }
   /** Called once the user has decided on the proposal. */
@@ -116,7 +122,7 @@ type CtxTarget =
   | { kind: 'box'; id: string; at: { x: number; y: number } }
   | { kind: 'canvas'; at: { x: number; y: number } }
 
-function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal: shellProposal, onProposalResolved: shellResolved, ai }: CanvasProps) {
+function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal: shellProposal, onProposalResolved: shellResolved, ai, files }: CanvasProps) {
   const snapshot = useBoardSnapshot(store)
   const progress = useProgress(progressStore)
   const [comments, setComments] = useState(initialComments)
@@ -153,6 +159,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   // Latest state for event listeners registered once.
   const [tool, setTool] = useState<Tool>('select')
   const [paletteOpen, setPaletteOpen] = useState(false)
+  /** Guide lines (world x's and y's) shown while a drag snaps to other nodes. */
+  const [guides, setGuides] = useState<{ v: number[]; h: number[] }>({ v: [], h: [] })
+  /** Raw (unsnapped) drag positions, so snapping doesn't fight a slow drag. */
+  const dragRaw = useRef<Map<string, { x: number; y: number }>>(new Map())
   /** The box being drawn with the Box tool (world coordinates). */
   const [boxDraft, setBoxDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   /** A rectangle drag on the canvas: drawing a box, or a Ctrl/Cmd marquee that selects nodes. */
@@ -194,17 +204,32 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       const id = live.current.selectedNodeId
       if (id) openLookRef.current(id)
     },
-    onItemDrag: (id, dx, dy) =>
-      setDragPos((prev) => {
-        // Dragging one selected node drags the whole selection.
-        const ids = live.current.selection.includes(id) ? live.current.selection : [id]
-        const next = new Map(prev)
-        for (const k of ids) {
-          const cur = prev.get(k) ?? live.current.graph.nodes.find((n) => n.id === k)
-          if (cur) next.set(k, { x: clamp(cur.x + dx, 40, 2920), y: clamp(cur.y + dy, 40, 2060) })
-        }
-        return next
-      }),
+    onItemDrag: (id, dx, dy) => {
+      // Accumulate the raw, unsnapped positions in a ref. Snapping reads these, so a slow drag isn't
+      // repeatedly pulled back onto the same guide line by its own previous shift.
+      const ids = live.current.selection.includes(id) ? live.current.selection : [id]
+      const raw = dragRaw.current
+      for (const k of ids) {
+        const cur = raw.get(k) ?? live.current.graph.nodes.find((n) => n.id === k)
+        if (cur) raw.set(k, { x: clamp(cur.x + dx, 40, 2920), y: clamp(cur.y + dy, 40, 2060) })
+      }
+      // Snap the dragged node to other nodes; shift the whole selection by the same amount.
+      const movedNode = raw.get(id)
+      let sx = 0
+      let sy = 0
+      let g: { v: number[]; h: number[] } = { v: [], h: [] }
+      if (movedNode && ids.length <= 8) {
+        const others = live.current.graph.nodes.filter((n) => !ids.includes(n.id))
+        const snapped = snapPosition(movedNode, others)
+        sx = snapped.x - movedNode.x
+        sy = snapped.y - movedNode.y
+        g = snapped.guides
+      }
+      const shown = new Map<string, { x: number; y: number }>()
+      for (const k of ids) { const c = raw.get(k)!; shown.set(k, { x: c.x + sx, y: c.y + sy }) }
+      setDragPos(shown)
+      setGuides(g)
+    },
     onItemDragEnd: (_id, moved) => {
       // One move_nodes batch for everything that moved, so the whole drag is one undo step.
       const moves = [...live.current.dragPos].flatMap(([nid, p]) => {
@@ -216,6 +241,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         if (!r.ok) showToastRef.current(`Couldn't move it: ${r.errors[0]?.message}`)
       }
       setDragPos(new Map())
+      setGuides({ v: [], h: [] })
+      dragRaw.current = new Map()
     },
   })
   const { focusOn, fitBounds } = camera
@@ -398,7 +425,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           items.push(
             { id: 'rename', label: 'Edit title', onSelect: () => setEditing({ kind: 'node', id: n.id }) },
             { id: 'connect', label: 'Add connected node', onSelect: () => created(addConnectedNode(board, n.id), 'node', true) },
-            { id: 'duplicate', label: 'Duplicate', onSelect: () => created(duplicateNode(board, n.id), 'node', false) },
+            { id: 'duplicate', label: 'Duplicate', shortcut: 'Cmd D', onSelect: () => duplicateSelection() },
+            { id: 'copy', label: 'Copy', shortcut: 'Cmd C', onSelect: () => copySelection() },
           )
         }
         mark.forEach((m, i) => items.push(i === 0 ? { ...m, separatorBefore: true } : m))
@@ -432,6 +460,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           { id: 'new-node', label: 'New node here', onSelect: () => created(newNodeAt(board, t.at.x, t.at.y), 'node', true) },
           { id: 'new-box', label: 'New box here', onSelect: () => created(newBoxAt(board, t.at.x, t.at.y), 'box', true) },
         )
+        if (clipboard) items.push({ id: 'paste', label: `Paste ${clipboard.nodes.length} node${clipboard.nodes.length > 1 ? 's' : ''} here`, shortcut: 'Cmd V', onSelect: () => pasteClipboard(t.at) })
       }
       if (canEdit) items.push({ id: 'layout', label: 'Auto-layout board', separatorBefore: items.length > 0, onSelect: () => void autoLayout() })
       items.push({ id: 'fit-all', label: 'Fit to screen', separatorBefore: items.length > 0, onSelect: () => board.clusters.length && fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) })
@@ -440,6 +469,43 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [store, canEdit, setNodeStatus, created, run, fitBounds],
   )
+  const copySelection = useCallback(() => {
+    const ids = live.current.selection
+    const clip = copyNodes(store.getSnapshot(), ids)
+    if (!clip) return
+    clipboard = clip
+    showToast(`Copied ${clip.nodes.length} node${clip.nodes.length > 1 ? 's' : ''}`)
+  }, [store, showToast])
+
+  const pasteClipboard = useCallback(
+    (worldAtPoint?: { x: number; y: number }) => {
+      if (!clipboard) return
+      // From the keyboard: the cursor's world point. From the menu: the right-clicked world point.
+      const world = worldAtPoint ?? screenToWorld(camera.camRef.current, camera.mouseRef.current.x, camera.mouseRef.current.y)
+      const { ops, ids } = pasteNodes(store.getSnapshot(), clipboard, world.x, world.y)
+      const r = store.commit(ops)
+      if (!r.ok) return showToast(`Couldn't paste: ${r.errors[0]?.message}`)
+      setSelectedNodeId(ids[ids.length - 1])
+      setMulti(ids.length > 1 ? ids : [])
+      showToast(`Pasted ${ids.length} node${ids.length > 1 ? 's' : ''}. Press Ctrl+Z to undo.`)
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [store, camera, showToast],
+  )
+
+  const duplicateSelection = useCallback(() => {
+    const clip = copyNodes(store.getSnapshot(), live.current.selection)
+    if (!clip) return
+    const minX = Math.min(...clip.nodes.map((n) => n.x))
+    const minY = Math.min(...clip.nodes.map((n) => n.y))
+    const { ops, ids } = pasteNodes(store.getSnapshot(), clip, minX + 40, minY + 40)
+    const r = store.commit(ops)
+    if (!r.ok) return showToast(`Couldn't duplicate: ${r.errors[0]?.message}`)
+    setSelectedNodeId(ids[ids.length - 1])
+    setMulti(ids.length > 1 ? ids : [])
+    showToast(`Duplicated ${ids.length} node${ids.length > 1 ? 's' : ''}. Press Ctrl+Z to undo.`)
+  }, [store, showToast])
+
   /** Re-lay out every box and node with the shared ELK layout (T9). One batch, so one undo step. */
   const autoLayout = useCallback(async () => {
     const board = store.getSnapshot()
@@ -729,17 +795,35 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     }
   }, [graph, effectiveStatus])
 
+  const blockedIds = useMemo(() => blockedTaskIds(graph), [graph])
+
   // Cmd/Ctrl+K opens the command palette from anywhere on the board.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === 'k' && !live.current.sub) {
+      const mod = e.metaKey || e.ctrlKey
+      // Cmd/Ctrl+K opens the palette from anywhere except a sub-canvas, even from a text field.
+      if (mod && !e.altKey && e.key.toLowerCase() === 'k' && !live.current.sub) {
         e.preventDefault()
         setPaletteOpen(true)
+        return
+      }
+      if (isTyping() || live.current.sub || live.current.wheel || live.current.look || live.current.paletteOpen) return
+      const hasTextSelection = !(window.getSelection()?.isCollapsed ?? true)
+      if (mod && e.key.toLowerCase() === 'c' && live.current.selection.length && !hasTextSelection) {
+        e.preventDefault()
+        copySelection()
+      } else if (mod && e.key.toLowerCase() === 'v' && clipboard && canEdit) {
+        e.preventDefault()
+        pasteClipboard()
+      } else if (mod && e.key.toLowerCase() === 'd' && live.current.selection.length && canEdit) {
+        e.preventDefault()
+        duplicateSelection()
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [copySelection, pasteClipboard, duplicateSelection, canEdit])
   const buildCommands = (): Command[] => {
     const act = (id: string, label: string, run: () => void, hint?: string): Command => ({ id, label, group: 'Action', hint, run })
     const sel = live.current.selectedNodeId
@@ -766,6 +850,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       act('layer', layer === 'personal' ? 'Show the team layer' : 'Show my personal layer', () => setLayer((l) => (l === 'personal' ? 'team' : 'personal'))),
       ...(sel ? [act('look', 'Quick Look the selected node', () => openLook(sel), 'Space'), act('brief', 'Open the selected node\'s brief', () => openBrief(sel), 'O')] : []),
       ...(sel && canEdit ? [act('delete', 'Delete the selected node', () => run(deleteNode(sel), () => setSelectedNodeId(null), 'Deleted. Press Ctrl+Z to undo.'), 'Del')] : []),
+      ...(sel ? [act('copy', 'Copy selection', () => copySelection(), 'Cmd C')] : []),
+      ...(sel && canEdit ? [act('duplicate', 'Duplicate selection', () => duplicateSelection(), 'Cmd D')] : []),
+      ...(clipboard && canEdit ? [act('paste', 'Paste', () => pasteClipboard(), 'Cmd V')] : []),
     ]
     for (const c of graph.clusters) list.push({ id: `box-${c.id}`, label: `Zoom to box: ${c.name}`, group: 'Box', run: () => fitBounds({ x: c.x, y: c.y, w: c.w, h: c.h }, { pad: 120 }) })
     for (const n of graph.nodes) {
@@ -782,10 +869,13 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       .sort((a, b) => (boxIndex.get(a.clusterId) ?? 99) - (boxIndex.get(b.clusterId) ?? 99) || a.y - b.y || a.x - b.x)
       .map((n) => n.id)
   }, [graph.clusters, graph.nodes])
+  /** Display label for a connection, making `blocks` read as a dependency with a clear direction. */
+  const connLabel = (label: string, direction: 'in' | 'out') =>
+    label === 'blocks' ? (direction === 'out' ? 'blocks' : 'blocked by') : label
   const connectionsOf = (id: string): Connection[] =>
     graph.edges.flatMap((e): Connection[] => {
-      if (e.to === id && nodeById.get(e.from)) return [{ node: nodeById.get(e.from)!, label: e.label, direction: 'in' }]
-      if (e.from === id && nodeById.get(e.to)) return [{ node: nodeById.get(e.to)!, label: e.label, direction: 'out' }]
+      if (e.to === id && nodeById.get(e.from)) return [{ node: nodeById.get(e.from)!, label: connLabel(e.label, 'in'), direction: 'in' }]
+      if (e.from === id && nodeById.get(e.to)) return [{ node: nodeById.get(e.to)!, label: connLabel(e.label, 'out'), direction: 'out' }]
       return []
     })
   /** The node as the current layer sees it (personal or team status). */
@@ -803,8 +893,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const briefNode = briefNodeId ? nodeById.get(briefNodeId) : undefined
   const briefConnections: Connection[] = briefNode
     ? graph.edges.flatMap((e): Connection[] => {
-        if (e.to === briefNode.id && nodeById.get(e.from)) return [{ node: nodeById.get(e.from)!, label: e.label, direction: 'in' }]
-        if (e.from === briefNode.id && nodeById.get(e.to)) return [{ node: nodeById.get(e.to)!, label: e.label, direction: 'out' }]
+        if (e.to === briefNode.id && nodeById.get(e.from)) return [{ node: nodeById.get(e.from)!, label: connLabel(e.label, 'in'), direction: 'in' }]
+        if (e.from === briefNode.id && nodeById.get(e.to)) return [{ node: nodeById.get(e.to)!, label: connLabel(e.label, 'out'), direction: 'out' }]
         return []
       })
     : []
@@ -897,6 +987,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           >
             {staged && !staged.error && <ProposalLayer ghosts={staged.ghosts} board={snapshot} detailed={detailed} onAcceptBox={canSplitByBox(staged.ghosts) ? (id) => acceptProposal(id) : undefined} />}
             {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
+            {guides.v.map((x) => <div key={`v${x}`} className="snap-guide v" style={{ left: x }} />)}
+            {guides.h.map((y) => <div key={`h${y}`} className="snap-guide h" style={{ top: y }} />)}
             {boxDraft && <div className="cluster-draft" style={{ left: boxDraft.x, top: boxDraft.y, width: boxDraft.w, height: boxDraft.h }} />}
             {graph.clusters.map((c) => {
               const cov = coverage.perCluster.find((p) => p.cluster.id === c.id)!
@@ -1039,6 +1131,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   <div className="node-head">
                     {n.kind !== 'note' && <span className="node-status" title={STATUS_LABEL[status]} />}
                     {n.kind !== 'note' && <span className="node-type">{n.type}</span>}
+                    {blockedIds.has(n.id) && <span className="node-blocked" title="Blocked by an unfinished dependency">⛔ Blocked</span>}
                     {detailed && n.comments.length > 0 && <span className="node-comments">💬 {n.comments.length}</span>}
                   </div>
                   {editing?.kind === 'node' && editing.id === n.id ? (
@@ -1182,6 +1275,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             onClose={() => setBriefNodeId(null)}
             onSetStatus={(s) => setNodeStatus(briefNode.id, s)}
             busy={expanding}
+            fileApi={files}
             onSpawn={(kind, snippet) => void expandNode(briefNode.id, kind, snippet)}
             onAddComment={(text) =>
               setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { author: 'You', text }] }))
@@ -1192,6 +1286,12 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
               focusOn(n.x + NODE_W / 2, n.y + NODE_H / 2)
               openBrief(id)
             }}
+            canEdit={canEdit}
+            onPatchFields={(patch) =>
+              run([{ op: 'update_node', id: briefNode.id, patch: { fields: patch } }])
+            }
+            blocked={blockedIds.has(briefNode.id)}
+            blockers={blockersOf(graph, briefNode.id)}
           />
         )}
       </div>
@@ -1228,7 +1328,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
               node={effectiveNode(n)}
               boxName={graph.clusters.find((c) => c.id === n.clusterId)?.name}
               connections={connectionsOf(n.id)}
+              blocked={blockedIds.has(n.id)}
               onJump={go}
+              fileApi={files}
               onOpenBrief={() => { setLook(null); openBrief(n.id) }}
             />
           </ExpandCard>
@@ -1324,6 +1426,7 @@ export function BoardView({ boardId, api, focusNodeId, proposal, onProposalResol
       proposal={proposal}
       onProposalResolved={onProposalResolved}
       ai={api.ai}
+      files={api.files}
     />
   )
 }

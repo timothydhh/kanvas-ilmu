@@ -1,6 +1,9 @@
 import { STATUS_COLOR, STATUS_LABEL } from '../theme'
 import type { Connection } from '../NodeBrief'
+import { Sources } from './Sources'
+import type { KanvasApi } from '../shared/api'
 import type { ViewNode } from '../types'
+import { NodeFieldsEditor } from './NodeFieldsEditor'
 import './quick-look.css'
 
 /**
@@ -8,10 +11,12 @@ import './quick-look.css'
  * editing and AI shortcuts stay in the node brief. Connections are links that
  * jump to the neighbouring node without leaving the reading view.
  */
-export function QuickLook({ node, boxName, connections, onJump, onOpenBrief }: {
+export function QuickLook({ node, boxName, connections, blocked, onJump, onOpenBrief, fileApi }: {
   node: ViewNode
+  fileApi?: Pick<KanvasApi['files'], 'get'>
   boxName?: string
   connections: Connection[]
+  blocked?: boolean
   onJump: (id: string) => void
   onOpenBrief: () => void
 }) {
@@ -22,7 +27,9 @@ export function QuickLook({ node, boxName, connections, onJump, onOpenBrief }: {
         {boxName && <div className="ql-box">{boxName}</div>}
         <h2>{node.title}</h2>
         <div className="ql-meta">
+          <span className="chip chip-kind">{node.kind}</span>
           {node.type && <span className="chip">{node.type}</span>}
+          {blocked && <span className="chip chip-blocked">Blocked</span>}
           <span className="ql-status"><i style={{ background: STATUS_COLOR[status] }} />{STATUS_LABEL[status]}</span>
         </div>
       </header>
@@ -32,6 +39,7 @@ export function QuickLook({ node, boxName, connections, onJump, onOpenBrief }: {
       ) : (
         <p className="ql-empty">No content yet. Open the brief to add some.</p>
       )}
+      <NodeFieldsEditor kind={node.kind} fields={node.fields} canEdit={false} onPatch={() => {}} />
       {node.quiz && (
         <section>
           <h3>Quick check</h3>
@@ -41,6 +49,7 @@ export function QuickLook({ node, boxName, connections, onJump, onOpenBrief }: {
           </ol>
         </section>
       )}
+      {node.sources && node.sources.length > 0 && <Sources api={fileApi} sources={node.sources} />}
       {connections.length > 0 && (
         <section>
           <h3>Connected to</h3>
