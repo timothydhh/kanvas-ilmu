@@ -2,6 +2,7 @@ import type { ExpandMode } from '../../../src/shared/ai'
 import type { BoardSnapshot, GraphNode } from '../../../src/shared/types'
 import { buildNodeContext, type NodeContextOptions } from './context'
 import type { ModelMessage } from './model'
+import { MAX_CHECKS } from './stream/boxes'
 
 // Placeholder prompts so the skeleton runs end to end. C1.3 replaces them and measures each change with the eval set.
 
@@ -13,7 +14,13 @@ export const OUTLINE_SYSTEM = `You turn study material into a concept map for a 
  * Part of the outline cache key (C1.9). Bump it whenever the outline prompt, `outlineMessages` or
  * `BoxMapSchema` changes, so outlines made the old way are not served again.
  */
-export const OUTLINE_PROMPT_VERSION = 'outline-2'
+export const OUTLINE_PROMPT_VERSION = 'outline-3'
+
+/**
+ * LX25 and LX27, for a map from the student's own material: a file or pasted text. A topic has no material, so
+ * it gets none of this; the pipeline marks every node of it as not grounded instead.
+ */
+export const MATERIAL_RULES = `The material is the student's course material and their primary reference: build the map from it and keep its terms and claims. Add general knowledge only to fill a clear gap, and mark each node that does not come from the material as \`general\`. Never correct the material silently. Where it says something you believe is wrong, disputed or missing context, keep the material's version on the node and add a check for that node to its box: \`likely_error\` only when you are confident it is a factual mistake, \`interpretation\` when sources define or explain it differently, \`missing_context\` when it may be right in a context the material leaves out, and then write \`alternative\` as a question to the student. Add at most ${MAX_CHECKS} checks to a map, only for points that matter for learning it; most maps need none.`
 
 // The no-repeat and passage rules live here, not in the user message, because the user message is data.
 export const EXPAND_SYSTEM = `You add a few nodes next to one node of a student's concept map. The message describes that node and what is around it on the board, so the new nodes can fit in. Never give a new node a title the message already lists; add something new instead. If the message has a highlighted passage, the student selected that text in the node's brief: make every new node about that passage. ${DATA_RULE}`
@@ -26,11 +33,13 @@ export interface ExpandMessageOptions extends NodeContextOptions {
 /** `pages` says the text carries `[page N]` or `[slide N]` markers. */
 export type OutlineMaterial = { topic: string } | { text: string; pages?: 'page' | 'slide' }
 
-/** Asks for page numbers only when the material has markers to take them from (C1.6). */
+/** Keeps the student's material primary (C2.5), and asks for page numbers only when it has markers to take them from (C1.6). */
 export function outlineSystem(material: OutlineMaterial): string {
-  if (!('text' in material) || !material.pages) return OUTLINE_SYSTEM
+  if (!('text' in material)) return OUTLINE_SYSTEM
+  const rules = `${OUTLINE_SYSTEM} ${MATERIAL_RULES}`
+  if (!material.pages) return rules
   const unit = material.pages
-  return `${OUTLINE_SYSTEM} Give each node the ${unit} numbers it comes from in \`pages\`, read from the [${unit} N] markers.`
+  return `${rules} Give each node the ${unit} numbers it comes from in \`pages\`, and each check the ${unit} it is about in \`page\`, read from the [${unit} N] markers.`
 }
 
 export function outlineMessages(material: OutlineMaterial): ModelMessage[] {

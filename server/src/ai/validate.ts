@@ -164,6 +164,13 @@ export class DraftRepair {
     return out
   }
 
+  /** Takes room for a node the outline did not list, such as a check note (LX27). False when the proposal is full. */
+  reserve(): boolean {
+    if (this.added >= this.room) return false
+    this.added++
+    return true
+  }
+
   /** The key that holds this key's node: itself, or the first node with its title. Undefined if it was left out. */
   holder(key: string): string | undefined {
     return this.alias.get(key)
