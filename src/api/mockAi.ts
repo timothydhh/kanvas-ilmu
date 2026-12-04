@@ -3,7 +3,7 @@
  * request without calling any model, and streams it the way the real server will.
  * The real server computes layout; the mock lays out a simple grid so ghost cards have positions.
  */
-import { MAX_API_KEY_LENGTH, type AiCitation, type AiJobRequest, type AiKeyTestRequest, type AiKeyTestResult, type AiStreamEvent, type AssistantMessage, type AssistantRequest } from '../shared/ai'
+import { MAX_API_KEY_LENGTH, MAX_SEARCH_QUERY, type AiCitation, type AiJobRequest, type AiKeyTestRequest, type AiKeyTestResult, type AiStreamEvent, type AssistantMessage, type AssistantRequest, type SearchHit, type SearchRequest, type SearchResponse } from '../shared/ai'
 import type { ApiError } from '../shared/api'
 import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../shared/ops'
 import type { BoardSnapshot, ClusterTheme, EdgeLabel, Id } from '../shared/types'
@@ -298,6 +298,33 @@ const PRINTABLE = /^[\x21-\x7e]+$/
  * Only Anthropic and OpenAI keys can be checked. A key passes when it starts like that provider's keys
  * ("sk-ant-", "sk-") and a model when it starts like their model ids ("claude-", "gpt-"), so every answer can be tried.
  */
+/**
+ * `ai.search` offline (U13): the board's nodes by the words they share with the query, in the scope. No files and
+ * no web, so a demo without the server shows course material only.
+ */
+export function mockSearch(req: SearchRequest, snapshot: BoardSnapshot | null): SearchResponse {
+  const query = req.query.trim()
+  if (!query || query.length > MAX_SEARCH_QUERY) throw { kind: 'api_error', code: 'invalid_input', message: `query must be 1 to ${MAX_SEARCH_QUERY} characters`, retryable: false } satisfies ApiError
+  if (!snapshot) return { results: [] }
+  const words = (t: string) => t.toLowerCase().normalize('NFKD').replace(/\p{M}+/gu, '').split(/[^\p{L}\p{N}]+/u).filter((w) => w.length > 1)
+  const terms = [...new Set(words(query))]
+  const scope = req.scope
+  const linked = scope && 'nodeId' in scope ? new Set([scope.nodeId, ...snapshot.edges.flatMap((e) => (e.from === scope.nodeId ? [e.to] : e.to === scope.nodeId ? [e.from] : []))]) : null
+  const inScope = snapshot.nodes.filter((n) => (!scope ? true : 'clusterId' in scope ? n.clusterId === scope.clusterId : linked!.has(n.id)))
+  const results: SearchHit[] = inScope
+    .map((n) => {
+      const title = new Set(words(n.title))
+      const rest = new Set(words(`${n.takeaway ?? ''} ${n.content ?? ''}`))
+      const score = terms.length ? terms.reduce((sum, t) => sum + (title.has(t) ? 1 : rest.has(t) ? 0.5 : 0), 0) / terms.length : 0
+      const snippet = (n.takeaway ?? n.content ?? '').slice(0, 240)
+      return { nodeId: n.id, title: n.title, snippet, source: 'board' as const, confidence: Math.round(score * 100) / 100 }
+    })
+    .filter((h) => h.confidence > 0)
+    .sort((a, b) => b.confidence - a.confidence)
+    .slice(0, 12)
+  return { results }
+}
+
 export function mockTestKey(req: AiKeyTestRequest): AiKeyTestResult {
   const invalid = (message: string): ApiError => ({ kind: 'api_error', code: 'invalid_input', message, retryable: false })
   const apiKey = typeof req?.apiKey === 'string' ? req.apiKey.trim() : ''

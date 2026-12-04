@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { AiJobRequest, AiKeyTestRequest, AiStreamEvent, AssistantRequest } from '../shared/ai'
 import { checkBatch, OP_SCHEMA_VERSION, type Op } from '../shared/ops'
+import type { BoardSnapshot } from '../shared/types'
 import { createMockApi } from './index'
-import { mockRoute, runMockAssistant } from './mockAi'
+import { mockRoute, mockSearch, runMockAssistant } from './mockAi'
 
 async function setup() {
   const api = createMockApi()
@@ -165,5 +166,35 @@ describe('mock assistant (U11)', () => {
     const check = events.find((e) => e.type === 'fact_check')
     if (check?.type !== 'fact_check') throw new Error('expected a fact-check')
     expect(check.checks.map((c) => c.verdict)).toEqual(['unsupported', 'supported'])
+  })
+})
+
+describe('mock search (U13)', () => {
+  const board: BoardSnapshot = {
+    clusters: [{ id: 'c1', name: 'Cells', theme: 'emerald', x: 0, y: 0, w: 400, h: 300 }],
+    nodes: [
+      { id: 'n1', clusterId: 'c1', kind: 'concept', title: 'Mitochondria', takeaway: 'They make ATP.', x: 0, y: 0 },
+      { id: 'n2', clusterId: null, kind: 'concept', title: 'ATP synthase', x: 0, y: 0 },
+      { id: 'n3', clusterId: null, kind: 'concept', title: 'Ribosome', x: 0, y: 0 },
+    ],
+    edges: [{ id: 'e1', from: 'n1', to: 'n3', label: 'used in' }],
+  }
+
+  it('finds nodes by title first, then by takeaway, within the scope, and never the web', () => {
+    expect(mockSearch({ projectId: 'p1', boardId: 'b1', query: 'ATP' }, board).results.map((r) => [r.nodeId, r.confidence, r.source])).toEqual([
+      ['n2', 1, 'board'],
+      ['n1', 0.5, 'board'],
+    ])
+    expect(mockSearch({ projectId: 'p1', boardId: 'b1', query: 'ATP', scope: { clusterId: 'c1' } }, board).results.map((r) => r.nodeId)).toEqual(['n1'])
+    expect(mockSearch({ projectId: 'p1', boardId: 'b1', query: 'ribosome', scope: { nodeId: 'n1' } }, board).results.map((r) => r.nodeId)).toEqual(['n3'])
+    expect(mockSearch({ projectId: 'p1', query: 'ATP' }, null)).toEqual({ results: [] })
+  })
+
+  it('searches the board through the mock API, and refuses a blank query', async () => {
+    const { api, board: b } = await setup()
+    const found = await api.ai.search({ projectId: b.projectId, boardId: b.id, query: 'zzz-nothing' })
+    expect(found).toEqual({ results: [] })
+    await expect(api.ai.search({ projectId: b.projectId, query: ' ' })).rejects.toMatchObject({ code: 'invalid_input' })
+    expect(() => mockSearch({ projectId: 'p1', query: '  ' }, board)).toThrow()
   })
 })
