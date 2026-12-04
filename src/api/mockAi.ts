@@ -3,7 +3,7 @@
  * request without calling any model, and streams it the way the real server will.
  * The real server computes layout; the mock lays out a simple grid so ghost cards have positions.
  */
-import { MAX_API_KEY_LENGTH, type AiJobRequest, type AiKeyTestRequest, type AiKeyTestResult, type AiStreamEvent } from '../shared/ai'
+import { MAX_API_KEY_LENGTH, type AiCitation, type AiJobRequest, type AiKeyTestRequest, type AiKeyTestResult, type AiStreamEvent, type AssistantMessage, type AssistantRequest } from '../shared/ai'
 import type { ApiError } from '../shared/api'
 import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../shared/ops'
 import type { BoardSnapshot, ClusterTheme, EdgeLabel, Id } from '../shared/types'
@@ -217,6 +217,76 @@ export async function* runMockAi(req: AiJobRequest, signal: AbortSignal | undefi
   }
   yield { type: 'usage', model: 'mock', tokensIn: 0, tokensOut: ops.length * 12, costUsd: 0 }
   yield { type: 'done', batch }
+}
+
+/** The mock API's conversations, so `ai.history` can show a chat again. */
+export interface MockConversations {
+  /** `conversationId` when it is the caller's conversation on this board, otherwise a new one. */
+  open(boardId: Id, conversationId: Id | null | undefined): Id
+  append(conversationId: Id, message: AssistantMessage): void
+}
+
+const EXPAND = /^\s*(expand|more on|tell me more)\b/i
+const EXPLAIN = /^\s*(?:explain|what is|what's|what are|define)\b\s*(.*?)[\s?.!]*$/is
+const OUTLINE_LINE = /^\s*(#{1,6}\s|[-*+]\s)/
+
+/** The mock's routing: the rules in `AssistantRequest`, without the server's model fallback. */
+export function mockRoute(req: AssistantRequest, snapshot: BoardSnapshot, conversationId: Id): AiJobRequest {
+  const base = { boardId: req.boardId, baseVersion: req.baseVersion, ...(req.model ? { model: req.model } : {}) }
+  const files = req.fileIds ?? []
+  const nodeIds = req.selection?.nodeIds ?? []
+  const node = nodeIds.length === 1 ? snapshot.nodes.find((n) => n.id === nodeIds[0]) : undefined
+  if (files.length && !snapshot.nodes.length && !snapshot.clusters.length) return { ...base, kind: 'generate_map', input: { kind: 'file', fileId: files[0] } }
+  if (node && EXPAND.test(req.message)) return { ...base, kind: 'expand_node', nodeId: node.id, mode: 'deeper' }
+  const explain = EXPLAIN.exec(req.message)
+  if (node && explain) return { ...base, kind: 'explain_term', nodeId: node.id, term: clip(explain[1] || node.title, 200), action: 'explain' }
+  const lines = req.message.split('\n').filter((l) => l.trim())
+  if (lines.length >= 3 && lines.filter((l) => OUTLINE_LINE.test(l)).length >= lines.length * 0.8) return { ...base, kind: 'import_markdown', markdown: req.message }
+  return {
+    ...base, kind: 'chat', conversationId, message: req.message.slice(0, 10_000),
+    ...(req.selection ? { selection: req.selection } : {}),
+    ...(files.length ? { attachments: files.map((fileId) => ({ fileId })) } : {}),
+  }
+}
+
+/**
+ * The mock `ai.assistant`: routes by `mockRoute`, runs that mock job, and keeps both messages for `ai.history`.
+ * It also sends U14's events so the chat window can show them: an answer cites the selected nodes, or
+ * nothing (general knowledge), and the fact-check marks a proposed node titled with "pitfall" unsupported.
+ */
+export async function* runMockAssistant(req: AssistantRequest, signal: AbortSignal | undefined, d: MockAiDeps & { conversations: MockConversations }): AsyncGenerator<AiStreamEvent> {
+  const { snapshot } = d.board(req.boardId)
+  const conversationId = d.conversations.open(req.boardId, req.conversationId)
+  d.conversations.append(conversationId, { id: d.newId('msg'), role: 'user', text: req.message, createdAt: d.now(), batchId: null })
+  let messageId: Id | undefined
+  let text = ''
+  let choices: AssistantMessage['choices']
+  for await (const event of runMockAi(mockRoute(req, snapshot, conversationId), signal, d)) {
+    if (event.type === 'job') {
+      yield { ...event, conversationId }
+      continue
+    }
+    if (event.type === 'message_start') messageId = event.messageId
+    if (event.type === 'message_delta') text += event.text
+    if (event.type === 'choices') choices = { options: event.options, ...(event.multi ? { multi: true } : {}) }
+    if (event.type === 'done') {
+      const sources: AiCitation[] | undefined = messageId ? (req.selection?.nodeIds ?? []).slice(0, 3).map((nodeId) => ({ kind: 'node', nodeId })) : undefined
+      if (messageId && sources) yield { type: 'sources', messageId, sources }
+      const nodes = (event.batch?.ops ?? []).flatMap((o) => (o.op === 'add_node' ? [o] : []))
+      if (nodes.length) {
+        yield {
+          type: 'fact_check',
+          checks: nodes.map((n) => (/pitfall/i.test(n.title) ? { target: { nodeId: n.id }, verdict: 'unsupported', note: 'Mock: not found in your material.' } : { target: { nodeId: n.id }, verdict: 'supported' })),
+        }
+      }
+      const proposed = nodes.length ? `Proposed ${nodes.length} ${nodes.length === 1 ? 'node' : 'nodes'}.` : ''
+      d.conversations.append(conversationId, {
+        id: messageId ?? d.newId('msg'), role: 'friend', text: text || proposed, createdAt: d.now(), batchId: event.batch?.batchId ?? null,
+        ...(choices ? { choices } : {}), ...(sources ? { sources } : {}),
+      })
+    }
+    yield event
+  }
 }
 
 const KEY_PREFIX: Partial<Record<AiKeyTestRequest['provider'], string>> = { anthropic: 'sk-ant-', openai: 'sk-' }

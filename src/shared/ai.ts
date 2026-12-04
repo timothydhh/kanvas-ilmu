@@ -3,8 +3,9 @@
  *
  * Author: Track C (AI & Friend, @nicklj22). Reviewers: Track A (Canvas & UX), Track B (Backend & Platform).
  *
- * Wire format: POST /ai/jobs with an `AiJobRequest` body. The response is
- * NDJSON (`application/x-ndjson`): one `AiStreamEvent` per line, in order.
+ * Wire format: POST /ai/jobs with an `AiJobRequest` body, or POST /ai/assistant with an
+ * `AssistantRequest` body (U11). The response is NDJSON (`application/x-ndjson`): one
+ * `AiStreamEvent` per line, in order.
  * The real client parses it into an AsyncIterable; the mock replays fixtures.
  *
  * Guarantees from the server:
@@ -24,7 +25,7 @@
  */
 
 import type { Op, OpBatch } from './ops'
-import type { Id, MasteryStatus } from './types'
+import type { Id, IsoDate, MasteryStatus } from './types'
 
 // ---------------------------------------------------------------- requests
 
@@ -113,6 +114,39 @@ export type AiJobRequest =
 
 export type AiJobKind = AiJobRequest['kind']
 
+/** The longest `AssistantRequest.message`, in characters: room for pasted notes or an outline. */
+export const MAX_ASSISTANT_MESSAGE = 100_000
+
+/**
+ * POST /ai/assistant (C-2 `ai.assistant`, U11): one message typed into the chat window. The server picks
+ * the job and streams it, so the stream keeps every guarantee above, and the first event, `job`, says in
+ * `kind` which job it picked. Routing uses rules first:
+ *   - files attached and an empty board: `generate_map`;
+ *   - "expand" or "more on" with one node selected: `expand_node`;
+ *   - "explain" or "what is" with one node selected: `explain_term` on that node;
+ *   - a pasted Markdown outline: `import_markdown`;
+ *   - anything else, quizzes and "what next" included: `chat`, where Friend picks its own tools.
+ * Whichever job runs, the message and the answer are kept in the conversation for `ai.history`.
+ */
+export interface AssistantRequest {
+  boardId: Id
+  /** Board version the client is looking at. */
+  baseVersion: number
+  /** What the user typed: 1 to `MAX_ASSISTANT_MESSAGE` characters, not blank. */
+  message: string
+  /** Files attached to this message, uploaded first with `files.upload`. At most 20. */
+  fileIds?: Id[]
+  /** What was selected on the board when the message was sent. */
+  selection?: { nodeIds: Id[]; clusterIds: Id[] }
+  /**
+   * The board's conversation, from an earlier `job` event. Omit it or send `null` to start a new one.
+   * An id that isn't the caller's conversation on this board also starts a new one, so a stale id kept in
+   * the browser never blocks the chat. Always keep the id the `job` event names.
+   */
+  conversationId?: Id | null
+  model?: ModelChoice
+}
+
 // ---------------------------------------------------------------- stream
 
 export type AiStage = 'ingest' | 'outline' | 'connect' | 'validate' | 'layout'
@@ -143,10 +177,31 @@ export type FriendAction =
    */
   | { kind: 'set_mastery'; nodeId: Id; status: MasteryStatus }
 
+/**
+ * Where an answer comes from (U14), shown as a chip under the message: a page of the student's file,
+ * a node on the board, or a web page. Clicking a chip opens it.
+ */
+export type AiCitation =
+  | { kind: 'file'; fileId: Id; page?: number; quote?: string }
+  | { kind: 'node'; nodeId: Id }
+  | { kind: 'web'; url: string; title: string; quote?: string }
+
+/** What the fact-check pass found for one statement (U14). */
+export type FactCheckVerdict = 'supported' | 'partly' | 'unsupported'
+
+export interface FactCheck {
+  /** A node in this job's proposal, or a message this job streamed; `quote` narrows it to one statement of the message. */
+  target: { nodeId: Id } | { messageId: Id; quote?: string }
+  verdict: FactCheckVerdict
+  /** One sentence on why, for the ⚠ tooltip. */
+  note?: string
+}
+
 export type AiStreamEvent =
   /**
    * Always first. `batchId` is the id the proposal will have.
-   * `conversationId` is set on chat jobs: the new conversation's id when the request had `null`.
+   * `conversationId` is set on chat jobs and on every assistant job: the new conversation's id when the
+   * request had none.
    */
   | { type: 'job'; jobId: Id; batchId: Id; kind: AiJobKind; conversationId?: Id }
   /** Progress for the UI. `fraction` is 0–1 when known. */
@@ -164,6 +219,18 @@ export type AiStreamEvent =
   | { type: 'choices'; messageId: Id; options: { id: string; label: string }[]; multi?: boolean }
   /** Applied by the client as soon as it arrives. */
   | { type: 'action'; action: FriendAction }
+  /**
+   * Where a message's answer comes from (U14), sent after its `message_end`. An empty list means the
+   * answer is general knowledge: show a "General knowledge" chip instead.
+   */
+  | { type: 'sources'; messageId: Id; sources: AiCitation[] }
+  /**
+   * The fact-check pass over this job's answer (U14): at most one per job, after the last `ops` and
+   * `message_end` and before `done`. A proposed node marked `unsupported` gets a ⚠ and starts unticked,
+   * so accepting the proposal leaves it out unless the user picks it. A node or message with no check
+   * wasn't checked, e.g. when the pass was skipped or failed.
+   */
+  | { type: 'fact_check'; checks: FactCheck[] }
   /**
    * Terminal. The complete proposal (state 'proposed'), equal to all `ops` events combined.
    * `null` only for a chat turn or a term answer (`explain_term`) that proposed no changes:
@@ -228,4 +295,30 @@ export interface RelatedNodesResponse {
    * time; `score` is 0 to 1. Scores of the two aren't comparable.
    */
   method: 'embeddings' | 'keywords'
+}
+
+// ---------------------------------------------------------------- assistant history
+
+/** One message in the chat window, as `ai.history` gives it back. */
+export interface AssistantMessage {
+  id: Id
+  role: 'user' | 'friend'
+  text: string
+  createdAt: IsoDate
+  /** The proposal this answer came with. The proposal itself isn't kept: decide on it before leaving. */
+  batchId: Id | null
+  /** The quick-reply chips the answer ended with. */
+  choices?: { options: { id: string; label: string }[]; multi?: boolean }
+  /** As in the `sources` event. */
+  sources?: AiCitation[]
+}
+
+/**
+ * GET /ai/boards/:boardId/conversations/:conversationId (C-2 `ai.history`, U11): the latest 50 messages of
+ * the caller's conversation on this board, oldest first, so the chat window can show them again after a
+ * reload. A conversation that isn't the caller's on this board is a `not_found` ApiError.
+ */
+export interface AssistantHistory {
+  conversationId: Id
+  messages: AssistantMessage[]
 }
