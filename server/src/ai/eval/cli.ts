@@ -5,6 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { FakeModelAdapter } from '../fakeModel'
 import { formatFindResult, isFindSetFile, loadFindSet, runFindSet } from './findSet'
+import { formatFlowResult, isFlowSetFile, loadFlowSet, runFlowSet } from './flowSet'
 import { formatFriendResult, isFriendSetFile, loadFriendSet, runFriendSet } from './friendSet'
 import { formatResult, loadEvalSet, runEvalSet } from './run'
 
@@ -33,6 +34,13 @@ async function main(args: string[]) {
     if (isFriendSetFile(file)) {
       const result = await runFriendSet(loadFriendSet(file), model)
       console.log(`${formatFriendResult(result)}\n`)
+      failed += result.cases.filter((c) => !c.pass).length
+      continue
+    }
+    // Flow C sets run scripted conversations and check each turn's actions and proposal.
+    if (isFlowSetFile(file)) {
+      const result = await runFlowSet(loadFlowSet(file), model)
+      console.log(`${formatFlowResult(result)}\n`)
       failed += result.cases.filter((c) => !c.pass).length
       continue
     }
