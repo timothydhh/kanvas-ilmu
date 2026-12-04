@@ -5,7 +5,8 @@
  */
 import type { Op } from '../shared/ops'
 import type { EdgeLabel } from '../shared/types'
-import type { BoardSnapshot, Cluster, ClusterTheme, GraphNode, Id, NodeKind } from '../shared/types'
+import type { BoardSnapshot, Cluster, ClusterTheme, GraphEdge, GraphNode, Id, NodeKind } from '../shared/types'
+import { NODE_H, NODE_W } from '../theme'
 
 export const newId = (): Id => crypto.randomUUID()
 
@@ -142,8 +143,6 @@ export function branchOut(board: BoardSnapshot, from: Id, x: number, y: number, 
   return { id: b.id, ops: [...b.ops, { op: 'add_edge', id: newId(), from, to: b.id, label }] }
 }
 
-const NODE_W = 210
-const NODE_H = 92
 
 /** A box around the given nodes, and the nodes moved into it, as one batch. */
 export function groupIntoBox(board: BoardSnapshot, ids: readonly Id[]): Built | null {
@@ -162,3 +161,71 @@ export function groupIntoBox(board: BoardSnapshot, ids: readonly Id[]): Built | 
 export function nodesInRect(board: BoardSnapshot, r: { x: number; y: number; w: number; h: number }): Id[] {
   return board.nodes.filter((n) => n.x < r.x + r.w && n.x + NODE_W > r.x && n.y < r.y + r.h && n.y + NODE_H > r.y).map((n) => n.id)
 }
+
+/** A node and its edges to paste, captured from a selection so it survives across boards. */
+export interface Clipboard {
+  nodes: GraphNode[]
+  /** Edges where both ends are in `nodes`. */
+  edges: GraphEdge[]
+}
+
+/** Snapshot the selected nodes and the edges between them. */
+export function copyNodes(board: BoardSnapshot, ids: readonly Id[]): Clipboard | null {
+  const set = new Set(ids)
+  const nodes = board.nodes.filter((n) => set.has(n.id)).map((n) => structuredClone(n))
+  if (nodes.length === 0) return null
+  const edges = board.edges.filter((e) => set.has(e.from) && set.has(e.to)).map((e) => structuredClone(e))
+  return { nodes, edges }
+}
+
+/**
+ * Paste a clipboard with its top-left corner near (x, y), as one batch: fresh ids, internal edges kept,
+ * each node in the box it lands in. Returns the ops and the new node ids (to select them).
+ */
+export function pasteNodes(board: BoardSnapshot, clip: Clipboard, x: number, y: number): { ops: Op[]; ids: Id[] } {
+  const minX = Math.min(...clip.nodes.map((n) => n.x))
+  const minY = Math.min(...clip.nodes.map((n) => n.y))
+  const dx = x - minX
+  const dy = y - minY
+  const idMap = new Map<Id, Id>(clip.nodes.map((n) => [n.id, newId()]))
+  const ops: Op[] = clip.nodes.map((n) => {
+    const nx = clamp(n.x + dx, WORLD_MIN, WORLD_MAX_X)
+    const ny = clamp(n.y + dy, WORLD_MIN, WORLD_MAX_Y)
+    const box = clusterAt(board, nx, ny)
+    return addNodeOp({ ...structuredClone(n), id: idMap.get(n.id)!, clusterId: box?.id ?? null, x: nx, y: ny })
+  })
+  for (const e of clip.edges) {
+    const edge: GraphEdge = { ...structuredClone(e), id: newId(), from: idMap.get(e.from)!, to: idMap.get(e.to)! }
+    ops.push({ op: 'add_edge', ...edge })
+  }
+  return { ops, ids: [...idMap.values()] }
+}
+
+/** Snap threshold in world units: node edges and centres within this of another node's align. */
+export const SNAP = 6
+
+/**
+ * Nudge a moving node so an edge or centre within SNAP of another node's lines up exactly.
+ * Returns the adjusted (x, y) and the guide lines to draw (world coordinates).
+ */
+export function snapPosition(
+  moving: { x: number; y: number },
+  others: readonly { x: number; y: number }[],
+  size = { w: NODE_W, h: NODE_H },
+): { x: number; y: number; guides: { v: number[]; h: number[] } } {
+  const vx = [moving.x, moving.x + size.w / 2, moving.x + size.w]
+  const hy = [moving.y, moving.y + size.h / 2, moving.y + size.h]
+  const pick = (lines: number[], cands: number[]) => {
+    let best: { shift: number; at: number } | null = null
+    for (const line of lines)
+      for (const c of cands) {
+        const shift = c - line
+        if (Math.abs(shift) <= SNAP && (!best || Math.abs(shift) < Math.abs(best.shift))) best = { shift, at: c }
+      }
+    return best
+  }
+  const sv = pick(vx, others.flatMap((o) => [o.x, o.x + size.w / 2, o.x + size.w]))
+  const sh = pick(hy, others.flatMap((o) => [o.y, o.y + size.h / 2, o.y + size.h]))
+  return { x: moving.x + (sv?.shift ?? 0), y: moving.y + (sh?.shift ?? 0), guides: { v: sv ? [sv.at] : [], h: sh ? [sh.at] : [] } }
+}
+
