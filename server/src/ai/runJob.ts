@@ -3,6 +3,7 @@ import type { AiErrorCode, AiJobRequest, AiStage, AiStreamEvent, ExpandMode, Fac
 import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../../../src/shared/ops'
 import type { GraphNode, Id } from '../../../src/shared/types'
 import { HttpError } from '../errors'
+import { checkAnswer, citedFile, noteAnswer, pagesOf, type SeenAnswer } from './check/answerCheck'
 import { factCheck } from './check/factCheck'
 import { dropKnownTitles } from './context'
 import { ExpandDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft } from './draft'
@@ -14,7 +15,7 @@ import type { ExtractedPage } from './extract/index'
 import { ExtractError, fileMaterial } from './extract/material'
 import { isImageFile } from './extract/index'
 import { fileHashOf, outlineCacheKey, readCachedOutline, storeOutline } from './outline'
-import { keepReadPages, nodePassages } from './passages'
+import { keepReadPages, nodePassages, readChunks } from './passages'
 import { BoxMapSchema } from './stream/boxes'
 import { placeBoxes, type PlaceBoxesOptions } from './stream/placeBoxes'
 import { capture, streamMap, type StreamedMap } from './stream/streamMap'
@@ -99,6 +100,20 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
   }
   let finished = false
 
+  // An answer that cites a file is checked against it on the cheap model (U14). It never throws: the answer stands without it.
+  const checkTheAnswer = async (seen: SeenAnswer): Promise<FactCheck | null> => {
+    const file = seen.sources && citedFile(seen.sources)
+    if (!model.checker || !seen.messageId || !file) return null
+    try {
+      const pages = pagesOf(await readChunks(ports.chunks, caller, file.fileId, logError))
+      return await checkAnswer({ checker: model.checker, messageId: seen.messageId, text: seen.text, pages, cited: file.pages, charge, signal })
+    } catch (err) {
+      signal?.throwIfAborted()
+      logError('answer fact-check failed', err)
+      return null
+    }
+  }
+
   const finish = async (result: Pick<AiJobFinish, 'status' | 'errorCode'>) => {
     if (finished) return
     finished = true
@@ -132,7 +147,8 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     // The term menu (LX10) answers in the brief, so it skips the map stages below. Its proposal may be empty: done is null then.
     if (request.kind === 'explain_term') {
       const createdAt = now().toISOString()
-      const batch = yield* explainTerm(request, board, {
+      const seen: SeenAnswer = { text: '' }
+      const explained = explainTerm(request, board, {
         generate: async (call) => {
           const res = await generateWithRetry(model, call, (value) => ({ ok: true, value }), charge)
           return { value: res.value, warnings: res.retried ? [RETRIED] : [] }
@@ -142,6 +158,9 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
         chunkSize,
         signal,
       })
+      const batch = yield* noteAnswer(explained, seen)
+      const check = await checkTheAnswer(seen)
+      if (check) yield { type: 'fact_check', checks: [check] }
       if (spent.usage) yield usageEvent(spent.usage)
       await finish({ status: 'done' })
       yield { type: 'done', batch }
@@ -149,13 +168,16 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     }
 
     // A Friend turn (C1.11, C2.3) replies, asks or points first. Only a turn that changes the board goes on to the pipeline below.
+    const answered: SeenAnswer = { text: '' }
     const turn =
       request.kind === 'chat' && conversation
-        ? yield* friendTurn({ caller, request, board, conversation, ...(job.file ? { file: job.file } : {}) }, { ports, model, batchId, signal, newId, now: () => now().getTime() })
+        ? yield* noteAnswer(friendTurn({ caller, request, board, conversation, ...(job.file ? { file: job.file } : {}) }, { ports, model, batchId, signal, newId, now: () => now().getTime() }), answered)
         : null
     if (turn) charge(turn.usage)
     if (turn && !turn.work) {
-      yield usageEvent(turn.usage)
+      const check = await checkTheAnswer(answered)
+      if (check) yield { type: 'fact_check', checks: [check] }
+      yield usageEvent(spent.usage ?? turn.usage)
       await finish({ status: 'done' })
       yield { type: 'done', batch: null }
       return

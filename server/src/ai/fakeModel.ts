@@ -113,7 +113,7 @@ export const PLANTED_ERROR = {
  * else after the node,
  * 'friend' follows the Study Friend flows: a question, then a starter map for a goal, and Flow C's requests (see `fakeFriendTurn`),
  * 'read_image' writes out a short quiz that names the images it was sent, and empty text for a turn without any.
- * 'check' backs every statement but one that says WRONG (U14).
+ * 'check' backs every statement but one that says WRONG (U14). In an answer, a sentence that says BEYOND isn't in the pages.
  */
 export const defaultScript: FakeScript = ({ task, messages }) => {
   // The material is in the first turn; later turns are follow-ups such as a retry.
@@ -176,6 +176,14 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
 
   // The term menu (LX10): an answer that names the term and the node, longer for `more`. The term itself is the card
   // for explain, more and compare; `ask` keeps nothing; `related` suggests two new ideas around the term.
+  if (task === 'check' && /^Answer:$/m.test(first)) {
+    const sentences = [...first.matchAll(/^(s\d+): (.*)$/gm)]
+    return {
+      checks: sentences.map(([, id, text]) =>
+        /\bWRONG\b/.test(text) ? { id, verdict: 'contradicted', note: 'The pages say otherwise.' } : /\bBEYOND\b/.test(text) ? { id, verdict: 'beyond', note: 'The pages do not cover this.' } : { id, verdict: 'backed', note: '' },
+      ),
+    }
+  }
   if (task === 'check') {
     // Every statement backed, unless it says WRONG: a stand-in for a statement the pages contradict.
     const statements = [...first.matchAll(/^(s\d+) \([^)]*\): (.*)$/gm)]
