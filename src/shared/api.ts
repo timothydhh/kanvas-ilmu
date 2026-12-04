@@ -12,7 +12,7 @@
  * Errors: every method rejects with an `ApiError` (see `isApiError`).
  */
 
-import type { AiJobOutcome, AiJobRequest, AiKeyTestRequest, AiKeyTestResult, AiStreamEvent, AssistantHistory, AssistantRequest } from './ai'
+import type { AiJobOutcome, AiJobRequest, AiKeyTestRequest, AiKeyTestResult, AiStreamEvent, AssistantHistory, AssistantRequest, SearchRequest, SearchResponse } from './ai'
 import type { BatchError, OpBatch } from './ops'
 import type { BoardSnapshot, Id, IsoDate, MasteryStatus } from './types'
 import type { RealtimeApi } from './realtime'
@@ -297,6 +297,8 @@ export interface KanvasApi {
     assistant(request: AssistantRequest, signal?: AbortSignal): AsyncIterable<AiStreamEvent>
     /** The latest messages of the caller's conversation on a board, to show the chat again after a reload. */
     history(boardId: Id, conversationId: Id): Promise<AssistantHistory>
+    /** What the board, its files and then the web say about a query (U13). See `SearchRequest` in ./ai.ts. */
+    search(request: SearchRequest, signal?: AbortSignal): Promise<SearchResponse>
     /** Report what the user accepted. Feeds the acceptance-rate metric (PRD §12). */
     reportOutcome(jobId: Id, outcome: AiJobOutcome): Promise<void>
     /**
