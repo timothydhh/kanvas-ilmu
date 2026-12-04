@@ -47,7 +47,8 @@ export function useCanvasCamera(opts: Options = {}) {
   const camRef = useRef<CameraState>(
     createCamera(opts.initial?.x ?? 0, opts.initial?.y ?? 0, opts.initial?.scale ?? 1),
   )
-  const viewportRef = useRef<HTMLDivElement>(null)
+  const viewportEl = useRef<HTMLDivElement | null>(null)
+  const wheelOff = useRef<(() => void) | null>(null)
   const worldRef = useRef<HTMLDivElement>(null)
   const gridRef = useRef<HTMLDivElement>(null)
   const momRef = useRef(createWheelMomentum())
@@ -154,9 +155,13 @@ export function useCanvasCamera(opts: Options = {}) {
   }, [])
 
   // ---- wheel + trackpad pinch zoom (non-passive so the page never zooms) ----
-  useEffect(() => {
-    const vp = viewportRef.current
-    if (!vp) return
+  // A callback ref, not a plain ref object: some views unmount the canvas and mount a new viewport later
+  // (the board's canvas/board/list switch). Attaching here means zoom follows the element that is on screen.
+  const viewportRef = useCallback((el: HTMLDivElement | null) => {
+    wheelOff.current?.()
+    wheelOff.current = null
+    viewportEl.current = el
+    if (!el) return
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
       if (!isEnabled()) return
@@ -169,8 +174,8 @@ export function useCanvasCamera(opts: Options = {}) {
       const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY
       applyWheelZoom(cam, dy, e.clientX, e.clientY, momRef.current, performance.now())
     }
-    vp.addEventListener('wheel', onWheel, { passive: false })
-    return () => vp.removeEventListener('wheel', onWheel)
+    el.addEventListener('wheel', onWheel, { passive: false })
+    wheelOff.current = () => el.removeEventListener('wheel', onWheel)
   }, [])
 
   // ---- pointer drag (pan or item) ----
@@ -195,7 +200,7 @@ export function useCanvasCamera(opts: Options = {}) {
   const onPointerDown = useCallback((e: React.PointerEvent) => {
     if (spaceRef.current || (e.button !== 0 && e.button !== 1)) return
     beginDrag(e, null)
-    viewportRef.current?.setPointerCapture(e.pointerId)
+    viewportEl.current?.setPointerCapture(e.pointerId)
   }, [])
 
   const startItemDrag = useCallback((id: string, e: React.PointerEvent) => {
