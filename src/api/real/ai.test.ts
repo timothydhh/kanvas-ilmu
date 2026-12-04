@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AiJobRequest, AiStreamEvent, AssistantHistory, AssistantRequest } from '../../shared/ai'
+import type { AiJobRequest, AiStreamEvent, AssistantHistory, AssistantRequest, SearchResponse } from '../../shared/ai'
 import type { ApiError } from '../../shared/api'
 import { aiRecordings, generateMapTopic, toNdjson } from '../../shared/fixtures/ai'
 import { createMockApi } from '../mockApi'
@@ -518,5 +518,40 @@ describe('real AI client: history', () => {
     const { ai, calls } = setup(() => json(200, history), () => null)
     await expect(ai.history('b1', 'conv-1')).rejects.toMatchObject({ code: 'unauthorized' })
     expect(calls).toHaveLength(0)
+  })
+})
+
+describe('real AI client: search (U13)', () => {
+  const answer: SearchResponse = {
+    results: [
+      { nodeId: 'n1', title: 'Mitochondria', snippet: 'They make ATP.', source: 'board', confidence: 1 },
+      { title: 'Ribosome', snippet: 'A machine.', source: 'web', url: 'https://en.wikipedia.org/wiki/Ribosome', confidence: 0.45 },
+    ],
+  }
+
+  it('POSTs the request and resolves with the hits', async () => {
+    const { ai, calls } = setup(() => json(200, answer))
+    await expect(ai.search({ projectId: 'p1', boardId: 'b1', query: 'atp', scope: { clusterId: 'c1' } })).resolves.toEqual(answer)
+    expect(calls[0].url).toBe('https://api.test/ai/search')
+    expect(calls[0].init.method).toBe('POST')
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ projectId: 'p1', boardId: 'b1', query: 'atp', scope: { clusterId: 'c1' } })
+  })
+
+  it('drops hits it cannot show, and rejects with internal when the body is not results', async () => {
+    await expect(setup(() => json(200, { results: [answer.results[0], { title: 3 }, null] })).ai.search({ projectId: 'p1', query: 'atp' })).resolves.toEqual({ results: [answer.results[0]] })
+    await expect(setup(() => json(200, { hits: [] })).ai.search({ projectId: 'p1', query: 'atp' })).rejects.toMatchObject({ code: 'internal' })
+  })
+
+  it('passes the signal, and a search the user typed past rejects as aborted, not offline', async () => {
+    const ctrl = new AbortController()
+    const { ai, calls } = setup((_url, init) => {
+      ctrl.abort()
+      init.signal?.throwIfAborted()
+      return json(200, answer)
+    })
+    const err = await ai.search({ projectId: 'p1', query: 'atp' }, ctrl.signal).catch((e: unknown) => e)
+    expect(calls[0].init.signal).toBe(ctrl.signal)
+    expect(err).toBeInstanceOf(DOMException)
+    expect((err as DOMException).name).toBe('AbortError')
   })
 })

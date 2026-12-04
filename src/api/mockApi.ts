@@ -16,7 +16,7 @@ import type { AiJobOutcome, AiJobRequest, AiStreamEvent, AssistantMessage, Assis
 import { checkBatch, type OpBatch } from '../shared/ops'
 import { sampleBoard } from '../shared/fixtures/sampleBoard'
 import type { BoardSnapshot, Id, IsoDate, MasteryStatus } from '../shared/types'
-import { mockTestKey, runMockAi, runMockAssistant, type MockAiDeps, type MockConversations } from './mockAi'
+import { mockSearch, mockTestKey, runMockAi, runMockAssistant, type MockAiDeps, type MockConversations } from './mockAi'
 import { memoryStorage, type KeyValueStorage } from './storage'
 
 const STORAGE_KEY = 'kanvas.mock.v1'
@@ -654,6 +654,11 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
         const c = db.conversations?.[conversationId]
         if (!c || c.userId !== user.id || c.boardId !== boardId) throw apiError('not_found', 'Conversation not found')
         return { conversationId, messages: clone(c.messages.slice(-50)) }
+      }),
+      search: (request) => run('read', () => {
+        currentUser()
+        const snapshot = request.boardId ? clone(boardAccess(request.boardId, 'viewer').board.snapshot) : null
+        return mockSearch(request, snapshot)
       }),
       reportOutcome: (jobId, outcome) => run('write', () => {
         const user = currentUser()
