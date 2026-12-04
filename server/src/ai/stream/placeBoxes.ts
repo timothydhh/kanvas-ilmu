@@ -2,6 +2,7 @@ import { layoutBoard } from '../../../../src/shared/layout'
 import { LIMITS, type Op } from '../../../../src/shared/ops'
 import type { BoardSnapshot, Id } from '../../../../src/shared/types'
 import { clip, rightOf, THEMES } from '../draft'
+import { sourcesOf, type Grounding } from '../ground'
 import { DraftRepair, parentLinks } from '../validate'
 import type { Box } from './boxes'
 
@@ -11,6 +12,8 @@ export interface PlaceBoxesOptions {
   anchor?: { x: number; y: number }
   /** Put every node in this existing box instead of creating boxes. */
   targetClusterId?: Id
+  /** The map came from a file: every node gets `sources` (C1.6). */
+  grounding?: Grounding
 }
 
 export interface PlacedBoxes {
@@ -27,7 +30,7 @@ export interface PlacedBoxes {
  * with that box. Links that join only cards already on the board wait for the first new node, so a map
  * that adds no node yields nothing.
  */
-export async function* placeBoxes(boxes: AsyncIterable<Box>, o: PlaceBoxesOptions): AsyncGenerator<Op[], PlacedBoxes, void> {
+export async function* placeBoxes(boxes: AsyncIterable<Box> | Iterable<Box>, o: PlaceBoxesOptions): AsyncGenerator<Op[], PlacedBoxes, void> {
   const repair = new DraftRepair({ snapshot: o.snapshot, targetClusterId: o.targetClusterId }, { waitForLaterNodes: true })
   const target = o.targetClusterId ? o.snapshot.clusters.find((c) => c.id === o.targetClusterId) : undefined
   // A target box gets its nodes just below it; the user drags them in on accept, as with a whole map.
@@ -41,7 +44,8 @@ export async function* placeBoxes(boxes: AsyncIterable<Box>, o: PlaceBoxesOption
   for await (const box of boxes) {
     const fresh = box.nodes.flatMap((n) => {
       const kept = repair.node(n)
-      return kept ? [{ id: o.newId('n'), node: kept }] : []
+      // Pages come from the node as the model wrote it: a node merged into another adds none of its own.
+      return kept ? [{ id: o.newId('n'), node: kept, pages: n.pages }] : []
     })
     for (const f of fresh) ids.set(f.node.key, f.id)
     for (const [k, id] of repair.existing) ids.set(k, id)
@@ -70,10 +74,10 @@ export async function* placeBoxes(boxes: AsyncIterable<Box>, o: PlaceBoxesOption
         const name = clip(box.name.replace(/\s+/g, ' ').trim())
         ops.push({ op: 'add_cluster', id: clusterId, name, theme: THEMES[placed % THEMES.length], x: at.x, y: at.y, w: r.w, h: r.h })
       }
-      for (const { id, node } of fresh) {
+      for (const { id, node, pages } of fresh) {
         const p = layout.nodes.get(id)!
-        const data = node.takeaway ? { data: { takeaway: node.takeaway } } : {}
-        ops.push({ op: 'add_node', id, clusterId, kind: 'concept', title: node.title, x: at.x + p.x - r.x, y: at.y + p.y - r.y, ...data })
+        const data = { ...(node.takeaway ? { takeaway: node.takeaway } : {}), ...(o.grounding ? { sources: sourcesOf(o.grounding, pages) } : {}) }
+        ops.push({ op: 'add_node', id, clusterId, kind: 'concept', title: node.title, x: at.x + p.x - r.x, y: at.y + p.y - r.y, ...(Object.keys(data).length ? { data } : {}) })
       }
       placed++
     }

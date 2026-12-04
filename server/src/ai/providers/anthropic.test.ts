@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { ExpandDraftSchema } from '../draft'
-import { ModelError } from '../model'
+import { ModelError, usageOfError } from '../model'
 import { AnthropicAdapter, usageOf } from './anthropic'
 
 const KEY = 'sk-ant-test-secret'
@@ -194,6 +194,23 @@ describe('usageOf', () => {
     expect(overloaded).toBeInstanceOf(ModelError)
     expect(overloaded).toMatchObject({ code: 'provider_error', retryable: true })
     expect(String((overloaded as Error).message)).not.toContain(KEY)
+  })
+
+  it('attaches what a stream used to the error when it breaks part way', async () => {
+    // The input tokens come with message_start; the 38 characters of output count as about 10 tokens.
+    const broken = () => {
+      const text = sse(['{"nodes":[{"key":"k1",', '"title":"Cells"}']).text()
+      return text.then((body) => {
+        const cut = body.slice(0, body.indexOf('event: content_block_stop'))
+        const error = { type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } }
+        return new Response(`${cut}event: error\ndata: ${JSON.stringify(error)}\n\n`, { headers: { 'content-type': 'text/event-stream' } })
+      })
+    }
+    const body = await broken()
+    const err = await drain(adapter(stub(() => body).fetch).streamJson(request())).catch((e: unknown) => e)
+    expect(err).toBeInstanceOf(ModelError)
+    expect(usageOfError(err)).toMatchObject({ model: 'claude-opus-5-5', tokensIn: 1000, tokensOut: 10 })
+    expect(usageOfError(err)?.costUsd).toBeGreaterThan(0)
   })
 
   it('prices known models, counts cache tokens as input, and leaves unknown models unpriced', () => {

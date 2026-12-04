@@ -1,6 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod'
-import { ModelError, type ModelAdapter, type ModelResult, type ModelUsage, type StreamEnd, type StructuredRequest } from '../model'
+import { ModelError, withUsage, type ModelAdapter, type ModelResult, type ModelUsage, type StreamEnd, type StructuredRequest } from '../model'
 
 export type Effort = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 
@@ -71,8 +71,10 @@ export class AnthropicAdapter implements ModelAdapter {
     // The schema without the SDK's parser, which would fail the whole answer for one bad field at the end.
     const { schema } = betaZodOutputFormat(request.schema)
     let final
+    let stream: ReturnType<typeof this.client.beta.messages.stream> | undefined
+    let chars = 0
     try {
-      const stream = this.client.beta.messages.stream(
+      stream = this.client.beta.messages.stream(
         {
           model: this.model,
           max_tokens: this.maxTokens,
@@ -84,15 +86,26 @@ export class AnthropicAdapter implements ModelAdapter {
         { signal: request.signal },
       )
       for await (const event of stream) {
-        if (event.type === 'content_block_delta' && event.delta.type === 'text_delta') yield event.delta.text
+        if (event.type !== 'content_block_delta' || event.delta.type !== 'text_delta') continue
+        chars += event.delta.text.length
+        yield event.delta.text
       }
       final = await stream.finalMessage()
     } catch (err) {
-      throw toModelError(err, request.signal)
+      throw withUsage(toModelError(err, request.signal), partialUsage(stream?.currentMessage, chars))
     }
     if (final.stop_reason === 'refusal') throw new ModelError('provider_error', 'The model declined this request.', false)
     return { usage: usageOf(final.model, final.usage), complete: final.stop_reason !== 'max_tokens' }
   }
+}
+
+/**
+ * What a stream that broke had used. Input tokens come with the first event; output tokens only with the last,
+ * so they are estimated from the text received, about 4 characters a token.
+ */
+function partialUsage(message: { model: string; usage: UsageLike } | undefined, chars: number): ModelUsage | undefined {
+  if (!message) return undefined
+  return usageOf(message.model, { ...message.usage, output_tokens: Math.max(message.usage.output_tokens, Math.ceil(chars / 4)) })
 }
 
 /** Provider errors as C-3 codes. Messages are ours, so nothing from the request (a key included) leaks out. */

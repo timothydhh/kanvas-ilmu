@@ -71,3 +71,23 @@ export class ModelError extends Error {
     this.name = 'ModelError'
   }
 }
+
+// Usage of a call that failed with an error we must not wrap, such as an abort.
+const spentBeforeFailing = new WeakMap<object, ModelUsage>()
+
+/**
+ * Attaches what a call had used before it failed, so a run that breaks part way is still charged for it.
+ * A ModelError carries it in `usage`; any other error (an abort) keeps its identity.
+ */
+export function withUsage(err: unknown, usage: ModelUsage | undefined): unknown {
+  if (!usage) return err
+  if (err instanceof ModelError) return err.usage ? err : new ModelError(err.code, err.message, err.retryable, usage)
+  if (typeof err === 'object' && err !== null) spentBeforeFailing.set(err, usage)
+  return err
+}
+
+/** What a failed call had used, when its adapter knew. */
+export function usageOfError(err: unknown): ModelUsage | undefined {
+  if (err instanceof ModelError) return err.usage
+  return typeof err === 'object' && err !== null ? spentBeforeFailing.get(err) : undefined
+}
