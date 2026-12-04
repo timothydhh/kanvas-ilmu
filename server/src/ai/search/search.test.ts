@@ -66,6 +66,15 @@ describe('search', () => {
     expect(await fileHits(board, 'the of', async () => lecture)).toEqual([])
   })
 
+  it('puts a page right after the node that cites it when the node covers the query, and not otherwise', async () => {
+    // Both the Mitochondria node and page 2, which it cites, match: the node first.
+    const both = await search({ projectId: 'p1', boardId: 'b1', query: 'mitochondria ATP' }, board, deps())
+    expect(both.results.slice(0, 2).map((r) => r.nodeId ?? `page ${r.page}`)).toEqual(['mito', 'page 2'])
+    // Only the page has every word, and no node covers the query: the page first.
+    const page = await search({ projectId: 'p1', boardId: 'b1', query: 'mitochondria oxidative phosphorylation' }, board, deps())
+    expect(page.results[0]).toMatchObject({ source: 'file', page: 2, title: 'Mitochondria' })
+  })
+
   it('asks the web when the course material does not cover the query, and puts it last', async () => {
     const d = deps()
     const { results } = await search({ projectId: 'p1', boardId: 'b1', query: 'ribosome structure' }, board, d)

@@ -37,8 +37,14 @@ export interface SearchDeps {
 export async function search(request: SearchRequest, snapshot: BoardSnapshot | null, d: SearchDeps): Promise<SearchResponse> {
   const query = request.query.trim()
   const board = snapshot ? scoped(snapshot, request.scope) : null
-  const course = board ? [...(await boardHits(board, query, d)), ...(await fileHits(board, query, d.chunksOf))] : []
-  course.sort((a, b) => b.confidence - a.confidence)
+  const nodes = board ? await boardHits(board, query, d) : []
+  const pages = board ? await pageHits(board, query, d.chunksOf) : []
+  // A page whose citing node covers the query too comes right after that node: the node is what the student made.
+  const covering = new Map(nodes.flatMap((h) => (h.confidence >= COVERED ? [[h.nodeId, h.confidence] as const] : [])))
+  const rank = (p: PageHit) => (p.citedBy && covering.has(p.citedBy) ? Math.min(p.hit.confidence, covering.get(p.citedBy)! - 1e-6) : p.hit.confidence)
+  const course = [...nodes.map((hit) => ({ hit, rank: hit.confidence })), ...pages.map((p) => ({ hit: p.hit, rank: rank(p) }))]
+    .sort((a, b) => b.rank - a.rank)
+    .map((r) => r.hit)
 
   let web: SearchHit[] = []
   if (d.web && !course.some((h) => h.confidence >= COVERED)) {
@@ -78,13 +84,23 @@ async function boardHits(snapshot: BoardSnapshot, query: string, d: SearchDeps):
 
 /** Pages of the files the board's nodes cite that have the query's words, best first, one hit per page. */
 export async function fileHits(snapshot: BoardSnapshot, query: string, chunksOf: (fileId: Id) => Promise<FileChunk[]>): Promise<SearchHit[]> {
+  return (await pageHits(snapshot, query, chunksOf)).map((p) => p.hit)
+}
+
+/** A page hit and the node that cites it, if any. */
+interface PageHit {
+  hit: SearchHit
+  citedBy?: Id
+}
+
+async function pageHits(snapshot: BoardSnapshot, query: string, chunksOf: (fileId: Id) => Promise<FileChunk[]>): Promise<PageHit[]> {
   const terms = queryTerms(query)
   if (!terms.length) return []
   const cites = snapshot.nodes.flatMap((n) => (n.sources ?? []).filter((s) => (s.kind ?? 'file') === 'file').map((s) => ({ node: n, fileId: s.fileId, page: s.page })))
   const files = [...new Set(cites.map((c) => c.fileId))].slice(0, MAX_FILES)
   const stored = await Promise.all(files.map(chunksOf))
 
-  const best = new Map<string, SearchHit>()
+  const best = new Map<string, PageHit>()
   files.forEach((fileId, f) => {
     for (const chunk of stored[f]) {
       const words = new Set(tokenize(chunk.text).words)
@@ -92,14 +108,15 @@ export async function fileHits(snapshot: BoardSnapshot, query: string, chunksOf:
       if (!found.length) continue
       const confidence = round((FILE_WEIGHT * found.length) / terms.length)
       const key = `${fileId}:${chunk.page ?? ''}`
-      if ((best.get(key)?.confidence ?? 0) >= confidence) continue
+      if ((best.get(key)?.hit.confidence ?? 0) >= confidence) continue
       // The title is the node that cites this page, so the hit says what the page is about.
       const citing = cites.find((c) => c.fileId === fileId && c.page === (chunk.page ?? undefined)) ?? cites.find((c) => c.fileId === fileId && c.page === undefined)
       const title = citing?.node.title ?? (chunk.page ? `Page ${chunk.page}` : 'Your file')
-      best.set(key, { title, snippet: around(chunk.text, found), source: 'file', fileId, ...(chunk.page ? { page: chunk.page } : {}), confidence })
+      const hit: SearchHit = { title, snippet: around(chunk.text, found), source: 'file', fileId, ...(chunk.page ? { page: chunk.page } : {}), confidence }
+      best.set(key, { hit, ...(citing ? { citedBy: citing.node.id } : {}) })
     }
   })
-  return [...best.values()].sort((a, b) => b.confidence - a.confidence).slice(0, FILE_HITS)
+  return [...best.values()].sort((a, b) => b.hit.confidence - a.hit.confidence).slice(0, FILE_HITS)
 }
 
 export function webHits(hits: readonly WebHit[]): SearchHit[] {
