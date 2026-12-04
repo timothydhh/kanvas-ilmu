@@ -4,6 +4,7 @@ import type { requireUser } from '../auth'
 import type { Sql } from '../db/sql'
 import { HttpError } from '../errors'
 import type { Queue } from '../queue/queue'
+import type { BoardBroadcaster } from '../realtime/broadcast'
 import { scheduleThumbnail } from '../thumbnails/job'
 import { createBoard, listBoards, renameBoard, setProgress } from './manage'
 import { loadBoard, PostgresBoardRepo, requireBoardRole } from './pgRepo'
@@ -19,8 +20,15 @@ import { submitOps } from './submitOps'
  *   PUT   /boards/:id/progress/:nodeId {status}  private mastery (viewer and up), 204
  * Without a database configured, both answer 503 so a misconfigured deploy is obvious.
  * With a `queue`, every newly applied batch schedules a debounced thumbnail render (B1.7).
+ * With a `broadcast`, every newly applied batch goes to the board's live channel (U25, K6), without waiting.
  */
-export function registerBoardRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof requireUser>, sql: Sql | null, queue: Queue | null = null) {
+export function registerBoardRoutes(
+  app: Hono<AppEnv>,
+  auth: ReturnType<typeof requireUser>,
+  sql: Sql | null,
+  queue: Queue | null = null,
+  broadcast: BoardBroadcaster | null = null,
+) {
   const db = () => {
     if (!sql) throw new HttpError('offline', 'the database is not configured on this server', undefined, 503)
     return sql
@@ -38,7 +46,16 @@ export function registerBoardRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof r
     const id = c.req.param('id')
     await requireBoardRole(db(), id, user.id, 'editor')
     const body = await c.req.json()
-    const result = await submitOps({ repo: new PostgresBoardRepo(db(), user.id), userId: user.id }, id, body)
+    const result = await submitOps(
+      {
+        repo: new PostgresBoardRepo(db(), user.id),
+        userId: user.id,
+        // Fire and forget: the broadcaster never throws, and the save must not wait for Realtime.
+        onApplied: broadcast ? (batch, version) => void broadcast(id, { batch, version }) : undefined,
+      },
+      id,
+      body,
+    )
     if (queue && !result.duplicate) {
       // The batch is saved; a missed thumbnail is not worth failing the request over.
       await scheduleThumbnail(queue, id).catch((e) => console.error(`[${c.get('requestId')}] could not schedule thumbnail for board ${id}`, e))

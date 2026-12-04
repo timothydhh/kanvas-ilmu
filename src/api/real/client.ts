@@ -241,6 +241,7 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
       get: (fileId) => call<FileRef>('GET', `/files/${enc(fileId)}`),
     },
     ai,
+    realtime: auth.realtime,
     status: {
       get: () => status,
       subscribe(cb) {

@@ -26,6 +26,15 @@ grant execute on function auth.uid() to anon, authenticated, service_role;
 alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
 alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
 alter default privileges in schema public grant all on sequences to anon, authenticated, service_role;
+-- Supabase Realtime: the table its channel authorization reads, and the topic of the join being checked.
+create schema realtime;
+create table realtime.messages (id bigserial primary key, topic text not null, extension text not null default 'broadcast', event text, payload jsonb, private boolean default true, inserted_at timestamptz default now());
+alter table realtime.messages enable row level security;
+create function realtime.topic() returns text language sql stable as $$ select nullif(current_setting('realtime.topic', true), '') $$;
+grant usage on schema realtime to anon, authenticated, service_role;
+grant select, insert on realtime.messages to anon, authenticated, service_role;
+grant usage on sequence realtime.messages_id_seq to anon, authenticated, service_role;
+grant execute on function realtime.topic() to anon, authenticated, service_role;
 `
 
 const ALICE = '00000000-0000-0000-0000-00000000000a'
@@ -334,4 +343,45 @@ describe('private and server-only data', () => {
     expect(await fails(null, `select * from projects`)).toMatch(/permission denied/)
     expect(await fails(null, ...append(ALICE, 1, batch('anon')))).toMatch(/permission denied/)
   })
+})
+
+describe('the live board channel (U25)', () => {
+  const STRANGER = '00000000-0000-0000-0000-0000000000ff'
+
+  /** Act as `userId` joining or sending on Realtime topic `topic`, like Realtime's authorization check. */
+  async function onTopic<T = Record<string, unknown>>(userId: string | null, topic: string, sql: string, params: readonly unknown[] = []): Promise<T[]> {
+    await db.query(`select set_config('realtime.topic', $1, false)`, [topic])
+    try {
+      return await as<T>(userId, sql, params)
+    } finally {
+      await db.query(`select set_config('realtime.topic', '', false)`)
+    }
+  }
+
+  it('lets project members join and send on their board channel, and nobody else', async () => {
+    await db.query(`insert into auth.users (id, email, raw_user_meta_data) values ($1, 'stranger@example.com', '{"name": "x"}') on conflict do nothing`, [STRANGER])
+    const topic = `board:${boardId}`
+    await db.query(`insert into realtime.messages (topic, event, payload) values ($1, 'ops', '{}')`, [topic])
+    const read = `select count(*)::int as n from realtime.messages where topic = realtime.topic()`
+    const send = `insert into realtime.messages (topic, event, payload) values (realtime.topic(), 'cursor', '{}') returning id`
+
+    expect(await onTopic(ALICE, topic, read)).toEqual([{ n: 1 }]) // owner
+    expect(await onTopic(BOB, topic, read)).toEqual([{ n: 1 }]) // viewer: may watch live too
+    expect(await onTopic(BOB, topic, send)).toHaveLength(1) // and send a cursor
+    expect(await onTopic(STRANGER, topic, read)).toEqual([{ n: 0 }])
+    expect(await failsOn(STRANGER, topic, send)).toMatch(/row-level security/)
+    expect(await failsOn(null, topic, send)).toMatch(/row-level security|permission denied/)
+    // Malformed or other topics are refused, even for a member.
+    expect(await onTopic(ALICE, `board:${boardId}x`, read)).toEqual([{ n: 0 }])
+    expect(await onTopic(ALICE, 'board:not-a-uuid', read)).toEqual([{ n: 0 }])
+  })
+
+  async function failsOn(userId: string | null, topic: string, sql: string): Promise<string> {
+    try {
+      await onTopic(userId, topic, sql)
+    } catch (e) {
+      return (e as Error).message
+    }
+    throw new Error(`expected failure: ${sql}`)
+  }
 })

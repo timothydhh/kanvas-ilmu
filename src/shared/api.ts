@@ -15,6 +15,7 @@
 import type { AiJobOutcome, AiJobRequest, AiKeyTestRequest, AiKeyTestResult, AiStreamEvent, AssistantHistory, AssistantRequest } from './ai'
 import type { BatchError, OpBatch } from './ops'
 import type { BoardSnapshot, Id, IsoDate, MasteryStatus } from './types'
+import type { RealtimeApi } from './realtime'
 
 // ---------------------------------------------------------------- errors
 
@@ -304,6 +305,13 @@ export interface KanvasApi {
      */
     testKey(request: AiKeyTestRequest): Promise<AiKeyTestResult>
   }
+
+  /**
+   * The live channel (K6, `./realtime.ts`): teammates' saved batches, presence, and cursors on a board.
+   * Absent when the backend has none (the mock API, or a real API without Supabase): the board then
+   * works as before, refreshing to see others' changes.
+   */
+  realtime?: RealtimeApi
 
   /** Save state across all pending writes. */
   status: {

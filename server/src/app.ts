@@ -6,6 +6,7 @@ import { secureHeaders } from 'hono/secure-headers'
 import { requireUser, supabaseVerifier } from './auth'
 import type { AuthUser, VerifyToken } from './auth'
 import { registerBoardRoutes } from './boards/routes'
+import { supabaseBroadcaster, type BoardBroadcaster } from './realtime/broadcast'
 import { registerProjectRoutes } from './projects/routes'
 import { registerSharingRoutes } from './sharing/routes'
 import { registerFileRoutes } from './files/routes'
@@ -45,6 +46,8 @@ export interface AppDeps {
   queue?: Queue | null
   /** For quota tests. */
   now?: () => Date
+  /** Live channel for saved batches (U25). Defaults to Supabase Realtime when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; null = off. */
+  broadcast?: BoardBroadcaster | null
 }
 
 /** Supabase Storage when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; in-memory in development; null otherwise. */
@@ -106,7 +109,13 @@ export function createApp(config: Config, deps: AppDeps = {}) {
   })
 
   // Thumbnail jobs only have a handler when storage exists (index.ts), so only schedule them then.
-  registerBoardRoutes(app, auth, sql, storage ? queue : null)
+  const broadcast =
+    deps.broadcast !== undefined
+      ? deps.broadcast
+      : config.SUPABASE_URL && config.SUPABASE_SERVICE_ROLE_KEY
+        ? supabaseBroadcaster({ supabaseUrl: config.SUPABASE_URL, serviceRoleKey: config.SUPABASE_SERVICE_ROLE_KEY })
+        : null
+  registerBoardRoutes(app, auth, sql, storage ? queue : null, broadcast)
   registerProjectRoutes(app, auth, sql, storage)
   registerSharingRoutes(app, auth, sql, config.APP_ORIGIN)
   registerFileRoutes(app, auth, sql, storage, config.MAX_FILE_BYTES)
