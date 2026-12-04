@@ -1,6 +1,6 @@
 import type { BoardSnapshot, EdgeLabel, GraphEdge, GraphNode, Id } from '../../../src/shared/types'
 
-/** A passage from the user's material. Extraction (C1.2) will supply these; until then nobody passes any. */
+/** A passage from the user's material: stored text from extraction (C1.2), picked by `nodePassages`. */
 export interface ContextChunk {
   /** 1-based page or slide number. */
   page?: number

@@ -227,7 +227,7 @@ describe('fileMaterial', () => {
 
   it('marks slides as slides and leaves files without pages unmarked', async () => {
     expect((await fileMaterial(aiFile('d.pptx', MIME.pptx, makePptx([{ paragraphs: ['Hi'] }])))).material).toEqual({ text: '[slide 1]\nHi', pages: 'slide' })
-    expect((await fileMaterial(aiFile('n.txt', MIME.txt, strToU8('Plain notes'))))).toEqual({ material: { text: 'Plain notes' }, shown: [] })
+    expect((await fileMaterial(aiFile('n.txt', MIME.txt, strToU8('Plain notes'))))).toEqual({ material: { text: 'Plain notes' }, shown: [], pages: [{ page: null, text: 'Plain notes' }] })
   })
 
   it('keeps within the budget and says which pages the map covers', async () => {
@@ -246,6 +246,7 @@ describe('fileMaterial', () => {
     expect(out).toEqual({
       material: { text: '[page 1]\nPage 1', pages: 'page' },
       shown: [1],
+      pages: [{ page: 1, text: 'Page 1' }],
       timedOut: true,
       warning: 'slow.pdf took too long to read in full, so this map covers page 1 of 5.',
     })
