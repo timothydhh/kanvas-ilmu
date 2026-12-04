@@ -84,7 +84,7 @@ Every variable the server reads (`server/src/config.ts`, `server/src/ai/gateway.
 ```bash
 # A deploy token scoped to this one app (not your personal token). Expires in 1 year by default.
 fly tokens create deploy -a kanvas-ilmu-staging
-gh secret set FLY_API_TOKEN --repo <owner>/kanvas-ilmu   # paste the whole "FlyV1 ..." value when prompted
+gh secret set FLY_API_TOKEN --repo <owner>/knot   # paste the whole "FlyV1 ..." value when prompted
 ```
 
 ### 5. First deploy and check
@@ -107,8 +107,8 @@ Then point the web app at it: `VITE_API_URL=https://kanvas-ilmu-staging.fly.dev`
 | Roll back | `fly releases`, then `fly deploy --image <image of a previous release>` |
 | Change a secret | `fly secrets set NAME=value` (restarts the machines) |
 | New migration | `npx supabase db push` against staging **before** merging code that needs it (deploys don't run migrations) |
-| Build the image locally | `docker build -f server/Dockerfile --build-arg GIT_SHA=$(git rev-parse HEAD) -t kanvas-server .` |
-| Run it locally | `docker run --rm -p 8080:8080 -e SUPABASE_URL=https://<ref>.supabase.co kanvas-server` |
+| Build the image locally | `docker build -f server/Dockerfile --build-arg GIT_SHA=$(git rev-parse HEAD) -t knot-server .` |
+| Run it locally | `docker run --rm -p 8080:8080 -e SUPABASE_URL=https://<ref>.supabase.co knot-server` |
 
 ## Notes
 
@@ -126,3 +126,5 @@ For the hackathon demo we host for free instead of Fly:
    - `AI_MODEL` is Haiku 5.5 with low effort for maps, and `AI_QUOTA_MONTHLY_JOBS=30` caps what each user can spend on the platform key, since the link is public.
 2. **Vercel** (web): Project → Settings → Environment Variables: `VITE_API=real`, `VITE_API_URL=https://<service>.onrender.com`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY` (the publishable key). Redeploy. `vercel.json` sends every path to `index.html`, so refreshing on `/projects/...` works.
 3. **Supabase** → Authentication → URL Configuration: Site URL `https://kanvas-ilmu-main.vercel.app`, and add `https://kanvas-ilmu-main.vercel.app/**` to Redirect URLs.
+
+**Names.** The GitHub repository is now `knot`, but the deployed resources keep their original names: the Fly app `kanvas-ilmu-staging`, the Render service `kanvas-ilmu-api`, and the Vercel project `kanvas-ilmu-main`. Renaming those is a dashboard action (and changes their URLs), so these docs keep the live names. The local Docker tag and package names use `knot`.

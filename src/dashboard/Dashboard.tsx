@@ -213,7 +213,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
   return (
     <div className="dash">
       <aside className="dash-side">
-        <div className="brand">Kanvas Ilmu</div>
+        <div className="brand">KNOT</div>
         <nav aria-label={t('dashboard.nav.label')}>
           <div
             className={`nav-row${view.kind === 'folder' && view.id === null ? ' active' : ''}${hint?.id === 'root' ? ' drop-inside' : ''}`}

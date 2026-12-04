@@ -33,7 +33,7 @@ if (queue && sql) {
 const app = createApp(config, { sql, storage, queue })
 
 const server = serve({ fetch: app.fetch, port: config.PORT }, (info) => {
-  console.log(`kanvas server listening on http://localhost:${info.port} (${config.NODE_ENV})`)
+  console.log(`knot server listening on http://localhost:${info.port} (${config.NODE_ENV})`)
 })
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

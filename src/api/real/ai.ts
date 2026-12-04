@@ -1,12 +1,12 @@
 /**
- * Real client for C-3 AI jobs (Track C). Reads the NDJSON body of `POST /ai/jobs` into the
- * AsyncIterable that `KanvasApi.ai.run` returns, and keeps the client guarantees in ../../shared/ai.ts:
+ * Real client for C-3 AI jobs (Track C). Reads the NDJSON body of `POST /ai/jobs` and `POST /ai/assistant` into
+ * the AsyncIterable that `KanvasApi.ai.run` and `ai.assistant` return, and keeps the client guarantees in ../../shared/ai.ts:
  *   - The stream always ends with exactly one `done` or `error`, and nothing comes after it.
  *   - Aborting ends it with `error { code: 'cancelled' }`. It never throws, not even for HTTP or network errors.
  *   - Events are yielded as they arrive, so ops sent before an `error` have already been delivered.
  * Browser-safe: fetch, ReadableStream and TextDecoder only. Track B wires it into the real `KanvasApi` with auth.
  */
-import type { AiErrorCode, AiJobOutcome, AiJobRequest, AiKeyTestCode, AiKeyTestRequest, AiKeyTestResult, AiStreamEvent } from '../../shared/ai'
+import type { AiErrorCode, AiJobOutcome, AiJobRequest, AiKeyTestCode, AiKeyTestRequest, AiKeyTestResult, AiStreamEvent, AssistantHistory, AssistantRequest, SearchHit, SearchRequest, SearchResponse } from '../../shared/ai'
 import { isApiError, type ApiError, type ApiErrorCode, type KanvasApi } from '../../shared/api'
 import type { Id } from '../../shared/types'
 
@@ -28,7 +28,7 @@ type Terminal = Extract<AiStreamEvent, { type: 'done' | 'error' }>
 const EVENT_TYPES = new Set(Object.keys({
   job: true, progress: true, ops: true, warning: true, usage: true,
   message_start: true, message_delta: true, message_end: true, choices: true, action: true,
-  done: true, error: true,
+  sources: true, fact_check: true, done: true, error: true,
 } satisfies Record<AiStreamEvent['type'], true>))
 
 /**
@@ -135,6 +135,34 @@ function readKeyTestResult(text: string): AiKeyTestResult | null {
   return { ok: false, code: r.code as AiKeyTestCode, message: r.message, retryable: r.retryable === true }
 }
 
+/** The body of a history answer, or null when it isn't one (e.g. a proxy's page). Messages are passed on as sent. */
+function readSearch(text: string): SearchResponse | null {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (typeof value !== 'object' || value === null) return null
+  const results = (value as { results?: unknown }).results
+  if (!Array.isArray(results)) return null
+  const hit = (h: unknown) => typeof h === 'object' && h !== null && typeof (h as SearchHit).title === 'string' && typeof (h as SearchHit).snippet === 'string'
+  return { results: results.filter(hit) as SearchHit[] }
+}
+
+function readHistory(text: string): AssistantHistory | null {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (typeof value !== 'object' || value === null) return null
+  const h = value as { conversationId?: unknown; messages?: unknown }
+  if (typeof h.conversationId !== 'string' || !Array.isArray(h.messages)) return null
+  return value as AssistantHistory
+}
+
 /** Resolves once `signal` aborts, so a fetch or read that ignores the signal can't keep the caller waiting. */
 function watchAbort(signal: AbortSignal | undefined) {
   let dispose = () => {}
@@ -156,7 +184,8 @@ export function createRealAi(options: RealAiOptions): RealAi {
 
   const headers = (token: string): Record<string, string> => ({ 'Content-Type': 'application/json', Authorization: `Bearer ${token}` })
 
-  async function* run(request: AiJobRequest, signal?: AbortSignal): AsyncGenerator<AiStreamEvent> {
+  /** POSTs `body` to an NDJSON route and yields its events. */
+  async function* stream(path: string, body: unknown, signal?: AbortSignal): AsyncGenerator<AiStreamEvent> {
     const abort = watchAbort(signal)
     let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
     const close = () => {
@@ -175,8 +204,8 @@ export function createRealAi(options: RealAiOptions): RealAi {
         if (token === ABORTED) return cancelled()
         // Every AI route needs a token, so a request without one could only get a 401.
         if (token === null) return { type: 'error', code: 'internal', message: SIGN_IN, retryable: false }
-        const init: RequestInit = { method: 'POST', headers: { ...headers(token), Accept: 'application/x-ndjson' }, body: JSON.stringify(request), signal }
-        response = await abort.race(fetchImpl(`${root}/ai/jobs`, init))
+        const init: RequestInit = { method: 'POST', headers: { ...headers(token), Accept: 'application/x-ndjson' }, body: JSON.stringify(body), signal }
+        response = await abort.race(fetchImpl(`${root}${path}`, init))
       } catch (err) {
         if (signal?.aborted) return cancelled()
         if (isApiError(err)) return toAiError(err)
@@ -237,15 +266,23 @@ export function createRealAi(options: RealAiOptions): RealAi {
     }
   }
 
-  /** POSTs JSON to an AI route and returns the successful response. Rejects with an ApiError, like every KanvasApi method. */
-  async function post(path: string, body: unknown): Promise<Response> {
+  /** C-2 `ai.run`. */
+  const run = (request: AiJobRequest, signal?: AbortSignal) => stream('/ai/jobs', request, signal)
+  /** C-2 `ai.assistant`. */
+  const assistant = (request: AssistantRequest, signal?: AbortSignal) => stream('/ai/assistant', request, signal)
+
+  /** Calls an AI route with JSON and returns the successful response. Rejects with an ApiError, like every KanvasApi method. */
+  async function call(method: 'GET' | 'POST', path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
     let response: Response
     try {
       const token = await tokenFrom(getToken)
       if (token === null) throw apiError('unauthorized', SIGN_IN)
-      response = await fetchImpl(`${root}${path}`, { method: 'POST', headers: headers(token), body: JSON.stringify(body) })
+      const init: RequestInit = method === 'GET' ? { method, headers: headers(token) } : { method, headers: headers(token), body: JSON.stringify(body) }
+      response = await fetchImpl(`${root}${path}`, signal ? { ...init, signal } : init)
     } catch (err) {
       if (isApiError(err)) throw err
+      // A search the user typed past: the caller ignores it, so it mustn't look like being offline.
+      if (signal?.aborted) throw err
       if (err instanceof TokenError) throw { ...apiError('unauthorized', SIGN_IN_AGAIN), retryable: false }
       throw apiError('offline', "Couldn't reach the server.")
     }
@@ -255,12 +292,12 @@ export function createRealAi(options: RealAiOptions): RealAi {
 
   /** C-2 `ai.reportOutcome`. */
   async function reportOutcome(jobId: Id, outcome: AiJobOutcome): Promise<void> {
-    await post(`/ai/jobs/${encodeURIComponent(jobId)}/outcome`, outcome)
+    await call('POST', `/ai/jobs/${encodeURIComponent(jobId)}/outcome`, outcome)
   }
 
   /** C-2 `ai.testKey`. A key that fails the check resolves `{ ok: false }`; only a failed call rejects. */
   async function testKey(request: AiKeyTestRequest): Promise<AiKeyTestResult> {
-    const response = await post('/ai/keys/test', request)
+    const response = await call('POST', '/ai/keys/test', request)
     let text: string
     try {
       text = await response.text()
@@ -272,5 +309,33 @@ export function createRealAi(options: RealAiOptions): RealAi {
     return result
   }
 
-  return { run, reportOutcome, testKey }
+  /** C-2 `ai.history`. */
+  async function history(boardId: Id, conversationId: Id): Promise<AssistantHistory> {
+    const response = await call('GET', `/ai/boards/${encodeURIComponent(boardId)}/conversations/${encodeURIComponent(conversationId)}`)
+    let text: string
+    try {
+      text = await response.text()
+    } catch {
+      throw apiError('offline', "Couldn't reach the server.")
+    }
+    const result = readHistory(text)
+    if (!result) throw apiError('internal', 'The server sent an answer that is not a chat history.')
+    return result
+  }
+
+  async function search(request: SearchRequest, signal?: AbortSignal): Promise<SearchResponse> {
+    const response = await call('POST', '/ai/search', request, signal)
+    let text: string
+    try {
+      text = await response.text()
+    } catch (err) {
+      if (signal?.aborted) throw err
+      throw apiError('offline', "Couldn't reach the server.")
+    }
+    const result = readSearch(text)
+    if (!result) throw apiError('internal', 'The server sent an answer that is not search results.')
+    return result
+  }
+
+  return { run, assistant, history, search, reportOutcome, testKey }
 }

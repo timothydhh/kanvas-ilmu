@@ -75,7 +75,7 @@ export function friendTurnSchema(o: { clarify: boolean; file: 'readable' | 'unre
 }
 
 export const FRIEND_SYSTEM = [
-  'You are Friend, the study buddy inside Kanvas Ilmu, a canvas of boxes, nodes and links.',
+  'You are Friend, the study buddy inside KNOT, a canvas of boxes, nodes and links.',
   'You help a student turn a goal into a map, find things on it, work through it, and keep going.',
   '',
   'Each turn you return one object: a reply and one intent.',

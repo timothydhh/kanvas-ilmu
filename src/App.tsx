@@ -8,7 +8,7 @@ import ZoomControls from './ZoomControls'
 import { buildSubItems, demoComments, demoProgress, demoTeamProgress, WORLD } from './data'
 import { demoBoard } from './shared/fixtures/demoBoard'
 import { LIMITS, type Op, type OpBatch } from './shared/ops'
-import type { EdgeLabel, MasteryStatus as SharedMastery } from './shared/types'
+import type { EdgeLabel, MasteryStatus as SharedMastery, TaskStatus } from './shared/types'
 import { loadBoardStore, type BoardApi, type BoardStore } from './store/boardStore'
 import { createProgressStore, type ProgressStore } from './store/progressStore'
 import { createLocalBoardApi } from './store/localBoardApi'
@@ -21,9 +21,12 @@ import { can } from './settings/permissions'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
 import { blockedTaskIds, blockersOf } from './canvas/blocked'
+import { BoardKanban } from './canvas/BoardKanban'
+import { BoardList } from './canvas/BoardList'
+import { groupKanban, listRows, sortRows, type ListSortKey, type SortDir } from './canvas/boardViews'
 import { ProposalLayer } from './canvas/ProposalLayer'
 import { canSplitByBox, ghostBounds, opsForBoxes, previewProposal, translateProposal } from './canvas/proposal'
-import type { AiJobOutcome } from './shared/ai'
+import type { AiJobOutcome, FriendAction } from './shared/ai'
 import { Toolbar } from './canvas/Toolbar'
 import { Minimap } from './canvas/Minimap'
 import { CommandPalette, type Command } from './canvas/CommandPalette'
@@ -110,7 +113,7 @@ interface CanvasProps {
   /** The file API, so node sources can open their file. */
   files?: BoardApi['files']
   /** An AI proposal to show as ghost cards. Nothing is added until the user accepts. */
-  proposal?: { jobId: string; batch: OpBatch }
+  proposal?: { jobId: string; batch: OpBatch; accept?: boolean }
   /** Called once the user has decided on the proposal. */
   onProposalResolved?: (jobId: string, outcome: AiJobOutcome) => void
   /** Fly to this node and select it (global search opens /board/:id?node=ID). Unknown ids are ignored. */
@@ -130,7 +133,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const expandCtrl = useRef<AbortController | null>(null)
   const [expanding, setExpanding] = useState(false)
   /** A proposal started from this canvas (a node brief shortcut), reviewed like the shell's. */
-  const [ownProposal, setOwnProposal] = useState<{ jobId: string; batch: OpBatch } | undefined>()
+  const [ownProposal, setOwnProposal] = useState<{ jobId: string; batch: OpBatch; accept?: boolean } | undefined>()
   const proposal = shellProposal ?? ownProposal
   const onProposalResolved = (jobId: string, outcome: AiJobOutcome) => {
     if (ownProposal?.jobId === jobId) {
@@ -249,6 +252,14 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const snapshot0 = useRef(snapshot)
   snapshot0.current = snapshot
 
+  // The assistant (U11) shows the selected nodes as chips and asks about them.
+  const selectionKey = selection.join('|')
+  useEffect(() => {
+    const nodes = selection.map((id) => ({ id, title: snapshot0.current.nodes.find((n) => n.id === id)?.title ?? '' }))
+    window.dispatchEvent(new CustomEvent('kanvas:selection', { detail: { nodes } }))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectionKey])
+
   /** True once the camera has been placed for this board, so later focus changes ease instead of jumping. */
   const placed = useRef(false)
   useEffect(() => {
@@ -349,8 +360,19 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       onResolvedRef.current?.(proposal.jobId, { decision: 'rejected', proposedNodes: s.proposedNodes, acceptedNodes: 0 })
       return
     }
-    setPending({ jobId: proposal.jobId, ops, proposedNodes: s.proposedNodes, acceptedNodes: 0 })
     const b = ghostBounds(s.ghosts)
+    // Accepted in the assistant's chat (U11): add it now instead of showing ghost cards.
+    if (proposal.accept) {
+      const r = store.commit(ops, { type: 'ai', id: proposal.jobId })
+      if (r.ok) {
+        showToastRef.current(`Added ${s.proposedNodes} nodes. Press Ctrl+Z to undo.`)
+        onResolvedRef.current?.(proposal.jobId, { decision: 'accepted_all', proposedNodes: s.proposedNodes, acceptedNodes: s.proposedNodes })
+        if (b) fitBounds(b, { pad: 160, maxScale: 0.9 })
+        return
+      }
+      showToastRef.current(`Couldn't add it: ${r.errors[0]?.message}. Review it on the board instead.`)
+    }
+    setPending({ jobId: proposal.jobId, ops, proposedNodes: s.proposedNodes, acceptedNodes: 0 })
     if (b) fitBounds(b, { pad: 160, maxScale: 0.9 })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [proposal?.jobId])
@@ -532,6 +554,23 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
     [markLearning],
   )
+
+  // Friend's pointing from the assistant (U11): fly to a node, select what it highlights, or open a brief.
+  useEffect(() => {
+    const onAction = (e: Event) => {
+      const a = (e as CustomEvent<FriendAction>).detail
+      const ids = a.kind === 'focus' && 'nodeId' in a.target ? [a.target.nodeId] : a.kind === 'open_brief' ? [a.nodeId] : a.kind === 'highlight' ? a.nodeIds : []
+      const n = snapshot0.current.nodes.find((x) => x.id === ids[0])
+      if (!n) return
+      const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+      setSelectedNodeId(n.id)
+      if (ids.length > 1) setMulti(ids)
+      focusOn(n.x + NODE_W / 2, n.y + NODE_H / 2, 1, reduceMotion)
+      if (a.kind === 'open_brief') openBrief(n.id)
+    }
+    window.addEventListener('kanvas:friend-action', onAction)
+    return () => window.removeEventListener('kanvas:friend-action', onAction)
+  }, [focusOn, openBrief])
 
   /** Add a node linked from `parentId`, placed to its right, as one batch (node + edge + box growth). */
   const addChildNode = useCallback(
@@ -797,6 +836,19 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
 
   const blockedIds = useMemo(() => blockedTaskIds(graph), [graph])
 
+  const [boardView, setBoardView] = useState<'canvas' | 'board' | 'list'>('canvas')
+  const [listSort, setListSort] = useState<{ key: ListSortKey; dir: SortDir }>({ key: 'title', dir: 'asc' })
+  const kanbanColumns = useMemo(() => groupKanban(graph), [graph])
+  const listViewRows = useMemo(() => sortRows(listRows(graph, blockedIds), listSort.key, listSort.dir), [graph, blockedIds, listSort])
+  const onSetTaskStatus = useCallback(
+    (id: string, status: TaskStatus) => run([{ op: 'update_node', id, patch: { fields: { taskStatus: status } } }]),
+    [run],
+  )
+  const onSortList = useCallback(
+    (key: ListSortKey) => setListSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' })),
+    [],
+  )
+
   // Cmd/Ctrl+K opens the command palette from anywhere on the board.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -904,6 +956,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   return (
     <div className="app">
       <div className={`main-view ${sub ? 'is-hidden' : ''}`}>
+        {boardView === 'canvas' && (
         <div
           ref={camera.viewportRef}
           className={`viewport tool-${tool} ${camera.dragging ? 'is-grabbing' : ''} ${camera.spacePan ? 'is-space-pan' : ''}`}
@@ -1182,11 +1235,31 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             })}
           </div>
         </div>
+        )}
+
+        {boardView === 'board' && (
+          <BoardKanban
+            columns={kanbanColumns}
+            canEdit={canEdit}
+            blockedIds={blockedIds}
+            onOpen={openBrief}
+            onSetStatus={onSetTaskStatus}
+          />
+        )}
+        {boardView === 'list' && (
+          <BoardList
+            rows={listViewRows}
+            sortKey={listSort.key}
+            sortDir={listSort.dir}
+            onSort={onSortList}
+            onOpen={openBrief}
+          />
+        )}
 
         <header className="hud-top">
           <div className="brand panel">
             <span className="brand-mark" />
-            Kanvas Ilmu
+            KNOT
           </div>
           <button className="coverage panel" onClick={() => setShowCoverage((v) => !v)}>
             <svg width="34" height="34" viewBox="0 0 36 36" className="ring">
@@ -1202,6 +1275,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             </span>
           </button>
           <div className="hud-actions">
+            <div className="segmented panel" role="group" aria-label="Board view">
+              <button className={boardView === 'canvas' ? 'is-active' : ''} onClick={() => setBoardView('canvas')}>Canvas</button>
+              <button className={boardView === 'board' ? 'is-active' : ''} onClick={() => setBoardView('board')}>Board</button>
+              <button className={boardView === 'list' ? 'is-active' : ''} onClick={() => setBoardView('list')}>List</button>
+            </div>
             <button className="btn btn-primary panel" onClick={continueLearning}>🧭 Continue learning</button>
             <div className="segmented panel">
               <button className={layer === 'personal' ? 'is-active' : ''} onClick={() => setLayer('personal')}>Personal</button>
@@ -1367,7 +1445,7 @@ interface BoardViewProps {
   /** Fly to this node and select it once the board has loaded. Unknown ids are ignored. */
   focusNodeId?: string
   /** An AI proposal to review on the canvas (ghost cards). Nothing is added until the user accepts. */
-  proposal?: { jobId: string; batch: OpBatch }
+  proposal?: { jobId: string; batch: OpBatch; accept?: boolean }
   onProposalResolved?: (jobId: string, outcome: AiJobOutcome) => void
 }
 

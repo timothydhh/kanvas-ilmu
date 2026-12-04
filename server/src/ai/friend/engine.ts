@@ -3,6 +3,7 @@ import type { AiJobRequest, AiStreamEvent, ExpandMode } from '../../../../src/sh
 import type { Op } from '../../../../src/shared/ops'
 import type { BoardSnapshot, Id, MasteryStatus } from '../../../../src/shared/types'
 import { HttpError } from '../../errors'
+import { ANSWER_INTENTS, answerSources } from '../check/sources'
 import { extractText, type ExtractedPage } from '../extract/index'
 import { ExtractError, fileMaterial, MATERIAL_MAX_CHARS, type FileMaterial } from '../extract/material'
 import type { ModelAdapter, ModelUsage } from '../model'
@@ -152,12 +153,28 @@ export async function* friendTurn(input: FriendTurnInput, deps: FriendTurnDeps):
   yield { type: 'message_start', messageId }
   yield { type: 'message_delta', messageId, text: turn.text }
   yield { type: 'message_end', messageId }
+  // U14: what an answer rests on, as chips; none means general knowledge.
+  if (ANSWER_INTENTS.has(output.intent)) {
+    const about = [...(request.selection?.nodeIds ?? []), ...pointedAt(turn), ...(turn.work?.kind === 'expand' ? [turn.work.nodeId] : [])]
+    const fileId = file && read && !read.problem ? file.id : undefined
+    yield { type: 'sources', messageId, sources: answerSources({ snapshot: board.snapshot, message: request.message, reply: turn.text, about, ...(fileId ? { fileId } : {}) }) }
+  }
   for (const a of turn.actions) {
     // Friend's own state stays on the server: a quiz's answer must not reach the client.
     if (a.kind === 'friend_state') continue
     yield a.kind === 'choices' ? { type: 'choices', messageId, options: a.options, ...(a.multi ? { multi: true } : {}) } : { type: 'action', action: a }
   }
   return { usage, work: turn.work }
+}
+
+/** The nodes a turn's actions point at. */
+function pointedAt(turn: Acted): Id[] {
+  return turn.actions.flatMap((a) => {
+    if (a.kind === 'focus') return 'nodeId' in a.target ? [a.target.nodeId] : []
+    if (a.kind === 'open_brief') return [a.nodeId]
+    if (a.kind === 'highlight') return a.nodeIds
+    return []
+  })
 }
 
 interface Acted {

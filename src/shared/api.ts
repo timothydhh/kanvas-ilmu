@@ -6,13 +6,13 @@
  * Every backend call the app makes goes through `KanvasApi`. There are two
  * implementations:
  *   - mock (Track A): in-memory + localStorage, selected with VITE_API=mock
- *   - real (Track B): Supabase Auth + the Kanvas server
+ *   - real (Track B): Supabase Auth + the KNOT server
  * Components never call Supabase, providers, or fetch() directly.
  *
  * Errors: every method rejects with an `ApiError` (see `isApiError`).
  */
 
-import type { AiJobOutcome, AiJobRequest, AiKeyTestRequest, AiKeyTestResult, AiStreamEvent } from './ai'
+import type { AiJobOutcome, AiJobRequest, AiKeyTestRequest, AiKeyTestResult, AiStreamEvent, AssistantHistory, AssistantRequest, SearchRequest, SearchResponse } from './ai'
 import type { BatchError, OpBatch } from './ops'
 import type { BoardSnapshot, Id, IsoDate, MasteryStatus } from './types'
 
@@ -311,6 +311,15 @@ export interface KanvasApi {
      * submits the accepted ops through boards.submitOps with author { type: 'ai' }.
      */
     run(request: AiJobRequest, signal?: AbortSignal): AsyncIterable<AiStreamEvent>
+    /**
+     * Send one chat window message (U11). The server picks the job and streams it like `run`, with the
+     * same guarantees; the `job` event's `kind` is the job it picked. See `AssistantRequest` in ./ai.ts.
+     */
+    assistant(request: AssistantRequest, signal?: AbortSignal): AsyncIterable<AiStreamEvent>
+    /** The latest messages of the caller's conversation on a board, to show the chat again after a reload. */
+    history(boardId: Id, conversationId: Id): Promise<AssistantHistory>
+    /** What the board, its files and then the web say about a query (U13). See `SearchRequest` in ./ai.ts. */
+    search(request: SearchRequest, signal?: AbortSignal): Promise<SearchResponse>
     /** Report what the user accepted. Feeds the acceptance-rate metric (PRD §12). */
     reportOutcome(jobId: Id, outcome: AiJobOutcome): Promise<void>
     /**
