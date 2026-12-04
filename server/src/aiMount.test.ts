@@ -159,7 +159,7 @@ describe('/ai mounted in the app (B1.6)', () => {
     it("follows the request's own model choice", async () => {
       const { user, boardId } = await overLimitUser()
       await saveKey(user, 'openai', SECRET)
-      // Runs on the user's OpenAI key, so no quota (the router then refuses openai as unsupported, with 400).
+      // Runs on the user's OpenAI key, so no quota (the request then fails validation on its mode, with 400).
       const res = await post(routerApp({ PROVIDER_KEY_SECRET: SECRET }), { kind: 'expand_node', boardId, baseVersion: 0, nodeId: 'n1', mode: 'children', model: { provider: 'openai', model: 'gpt-x' } }, user)
       expect(res.status).not.toBe(429)
     })

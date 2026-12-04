@@ -23,7 +23,7 @@ export const OUTLINE_PROMPT_VERSION = 'outline-3'
 export const MATERIAL_RULES = `The material is the student's course material and their primary reference: build the map from it and keep its terms and claims. Add general knowledge only to fill a clear gap, and mark each node that does not come from the material as \`general\`. Never correct the material silently. Where it says something you believe is wrong, disputed or missing context, keep the material's version on the node and add a check for that node to its box: \`likely_error\` only when you are confident it is a factual mistake, \`interpretation\` when sources define or explain it differently, \`missing_context\` when it may be right in a context the material leaves out, and then write \`alternative\` as a question to the student. Add at most ${MAX_CHECKS} checks to a map, only for points that matter for learning it; most maps need none.`
 
 // The no-repeat and passage rules live here, not in the user message, because the user message is data.
-export const EXPAND_SYSTEM = `You add a few nodes next to one node of a student's concept map. The message describes that node and what is around it on the board, so the new nodes can fit in. Never give a new node a title the message already lists; add something new instead. If the message has a highlighted passage, the student selected that text in the node's brief: make every new node about that passage. ${DATA_RULE}`
+export const EXPAND_SYSTEM = `You add a few nodes next to one node of a student's concept map. The message describes that node and what is around it on the board, so the new nodes can fit in. Never give a new node a title the message already lists; add something new instead. If the message has a highlighted passage, the student selected that text in the node's brief: make every new node about that passage. Source passages come from the student's own course material: build on them where they fit, and never contradict them. ${DATA_RULE}`
 
 export interface ExpandMessageOptions extends NodeContextOptions {
   /** The request's `selection`: text the student highlighted in the node's brief. */
@@ -48,7 +48,7 @@ export function outlineMessages(material: OutlineMaterial): ModelMessage[] {
   return [{ role: 'user', content: `${markers}Material:\n${material.text}` }]
 }
 
-/** Every mode gets the same surrounding subgraph (C1.7). `options.chunks` is the seam for source passages (C1.2). */
+/** Every mode gets the same surrounding subgraph (C1.7), and `options.chunks` adds source passages (C1.1). */
 export function expandMessages(snapshot: BoardSnapshot, node: GraphNode, mode: ExpandMode, options: ExpandMessageOptions = {}): ModelMessage[] {
   const { selection, ...contextOptions } = options
   // A prepared job always has the node on its board; the fallback still describes the node if a caller passes a stale board.
