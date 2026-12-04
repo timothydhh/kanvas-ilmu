@@ -68,6 +68,19 @@ npm run eval -- --files ~/kanvas-eval-files --model anthropic:claude-opus-5-5 --
 
 `sets/sources.json` plants a wrong fact in pasted material. The fake model flags any material that states `PLANTED_ERROR` in `server/src/ai/fakeModel.ts`, so the set passes with no real model; on a real model it shows whether the prompt keeps the material and flags it, and whether correct material stays free of checks.
 
+## Search sets
+
+A set with `"kind": "search"` scores U13's `ai.search` (`server/src/ai/search/`) on messy queries: no diacritics, caps, stray punctuation, split or reordered words, English on an Indonesian board. It needs no model and no network (the web is a stand-in). Run it on its own: `npm run eval -- ../evals/search/messy.json`.
+
+```json
+{ "id": "file-messy", "board": "fisika", "query": "KAWAT-NANO elektron??", "expect": { "file": "fis-bab2", "page": 4 } }
+```
+
+- `board`: as for find sets. `scope`: `{ "clusterId": id }` or `{ "nodeId": id }`, as U3's scope chip sends it.
+- `expect`: `{ "node": id }`, `{ "file": id, "page": n }`, or `{ "web": true }` when nothing in the course covers the query, so the web must be asked.
+- `files` holds the pages of course files by id, and `cites` adds citations to the boards' nodes, so file pages are searched as on a real board.
+- Top-1 counts a case when its expected hit comes first, top-3 when it's among the first three. The set passes at its `target`.
+
 ## Find sets
 
 A set with `"kind": "find"` scores Friend's find and point (C1.12) instead of a job. It needs no model: each query goes through `findAndPoint` (`server/src/ai/friend/`) on a fixed board. `npm run eval` runs both kinds and exits with 1 when a find set is below its `target`.

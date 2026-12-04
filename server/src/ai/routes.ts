@@ -2,6 +2,8 @@ import { Hono, type Context } from 'hono'
 import { stream } from 'hono/streaming'
 import type { AiKeyTestRequest, AiStreamEvent, AssistantHistory } from '../../../src/shared/ai'
 import { HttpError, toHttpError } from '../errors'
+import { EmbeddingCache } from './embed/vectors'
+import { registerSearchRoutes, type SearchRouteDeps } from './search/routes'
 import { DEFAULT_KEY_CHECKERS, isModelRouter, type ModelRouter } from './gateway'
 import { LIMITS } from '../../../src/shared/ops'
 import { AiJobOutcomeSchema, AiJobRequestSchema, AssistantRequestSchema, describeIssues } from './jobSchema'
@@ -20,7 +22,8 @@ export type AiRouteDeps = Omit<JobDeps, 'ports' | 'model'> & {
   model: ModelAdapter | ModelRouter
   /** BYOK key checks per provider. Defaults to the real ones; tests pass stubs. */
   keyCheckers?: Partial<Record<Provider, KeyChecker>>
-} & EmbeddingRouteDeps
+} & EmbeddingRouteDeps &
+  Pick<SearchRouteDeps, 'webSearch'>
 
 /**
  * The AI module's HTTP routes (C-3). Track B mounts them under `/ai` behind auth and the quota hook (B1.6):
@@ -30,6 +33,7 @@ export type AiRouteDeps = Omit<JobDeps, 'ports' | 'model'> & {
  *   POST /jobs/:jobId/outcome  body: AiJobOutcome  →  204 (C-2 `ai.reportOutcome`)
  *   POST /keys/test  body: AiKeyTestRequest  →  AiKeyTestResult (C-2 `ai.testKey`)
  *   GET /boards/:boardId/nodes/:nodeId/related  →  RelatedNodesResponse (C2.2, embed/routes.ts)
+ *   POST /search  body: SearchRequest  →  SearchResponse (C-2 `ai.search`, U13, search/routes.ts)
  * Problems found before the stream starts are plain C-2 ApiError responses; after that they are `error` events.
  */
 export function createAiRoutes(ports: AiPorts, deps: AiRouteDeps) {
@@ -56,8 +60,10 @@ export function createAiRoutes(ports: AiPorts, deps: AiRouteDeps) {
     })
   }
 
-  // Related nodes by meaning (C2.2). Embeddings are off unless AI_EMBEDDING_MODEL is set.
-  registerEmbeddingRoutes(app, ports, deps)
+  // Related nodes by meaning (C2.2), and search (U13), sharing one cache of vectors. Embeddings are off unless AI_EMBEDDING_MODEL is set.
+  const shared = { ...deps, embeddingCache: deps.embeddingCache ?? new EmbeddingCache() }
+  registerEmbeddingRoutes(app, ports, shared)
+  registerSearchRoutes(app, ports, shared)
 
   app.post('/jobs', async (c) => {
     let job: PreparedJob

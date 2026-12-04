@@ -11,6 +11,7 @@ import { formatFlowResult, isFlowSetFile, loadFlowSet, runFlowSet, type FlowSet 
 import { formatFriendResult, isFriendSetFile, loadFriendSet, runFriendSet, type FriendSet } from './friendSet'
 import { formatRouteResult, isRouteSetFile, loadRouteSet, runRouteSet } from './routeSet'
 import { parseEvalArgs } from './options'
+import { formatSearchResult, isSearchSetFile, loadSearchSet, runSearchSet } from './searchSet'
 import { filesSet, formatComparison, formatResult, loadEvalSet, runEvalSet, type ModelTally } from './run'
 
 const SETS_DIR = fileURLToPath(new URL('../../../../evals/sets/', import.meta.url))
@@ -28,6 +29,9 @@ async function main(args: string[]) {
     if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
   }
   const options = parseEvalArgs(args, process.env)
+  // Search sets (U13) need no model and no network (the web is a stand-in), so they run on their own.
+  if (options.sets.length && options.sets.every(isSearchSetFile)) return runSearchSets(options.sets)
+  if (options.sets.some(isSearchSetFile)) throw new Error('Run search sets on their own, e.g. npm run eval -- ../evals/search/messy.json')
   const files =
     options.sets.length || options.filesDir
       ? options.sets
@@ -112,6 +116,16 @@ async function main(args: string[]) {
     if (budget.unpriced) console.log(`Stopped: no price is known for ${budget.unpriced}, so the run couldn't keep to its cost cap.`)
     else if (budget.reached) console.log(`Stopped at the $${budget.maxUsd.toFixed(2)} cost cap, so the rest of the run was left out. Raise it with --max-cost.`)
     console.log(`Spent $${budget.spentUsd.toFixed(4)} of $${budget.maxUsd.toFixed(2)}.`)
+  }
+  process.exitCode = failed ? 1 : 0
+}
+
+async function runSearchSets(files: string[]) {
+  let failed = 0
+  for (const file of files) {
+    const result = await runSearchSet(loadSearchSet(file))
+    console.log(`${formatSearchResult(result)}\n`)
+    if (!result.pass) failed++
   }
   process.exitCode = failed ? 1 : 0
 }
