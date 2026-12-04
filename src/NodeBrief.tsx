@@ -4,7 +4,8 @@ import { Sources } from './canvas/Sources'
 import type { KanvasApi } from './shared/api'
 import type { MasteryStatus, ViewCluster, ViewNode } from './types'
 import type { FieldsPatch } from './shared/ops'
-import { NodeFieldsEditor } from './canvas/NodeFieldsEditor'
+import { NodeFieldsEditor, TASK_STATUS_LABEL } from './canvas/NodeFieldsEditor'
+import type { BlockerInfo } from './canvas/blocked'
 
 export type SpawnKind = 'explain' | 'example' | 'analogy'
 
@@ -33,6 +34,10 @@ interface Props {
   canEdit?: boolean
   /** Apply a shallow fields patch as one update_node op. */
   onPatchFields?: (patch: FieldsPatch) => void
+  /** This node is blocked by an unfinished dependency (A3.2). */
+  blocked?: boolean
+  /** The node's `blocks` predecessors, for the "Blocked by" summary. */
+  blockers?: BlockerInfo[]
 }
 
 export default function NodeBrief(props: Props) {
@@ -75,6 +80,7 @@ export default function NodeBrief(props: Props) {
           <h2>{node.title}</h2>
           <span className="chip chip-kind">{node.kind}</span>
           {node.type && <span className="chip">{node.type}</span>}
+          {props.blocked && <span className="chip chip-blocked">Blocked</span>}
         </div>
         <button className="icon-btn" onClick={props.onClose} aria-label="Close brief">✕</button>
       </header>
@@ -93,6 +99,23 @@ export default function NodeBrief(props: Props) {
           canEdit={props.canEdit ?? false}
           onPatch={(patch) => props.onPatchFields?.(patch)}
         />
+
+        {props.blockers && props.blockers.length > 0 && (
+          <section>
+            <h4>Blocked by</h4>
+            <ul className="blocker-list">
+              {props.blockers.map((b) => (
+                <li key={b.node.id} className={b.satisfied ? 'is-satisfied' : ''}>
+                  <button onClick={() => props.onFocusNode(b.node.id)}>
+                    <span className="blocker-mark" aria-hidden>{b.satisfied ? '✓' : '⛔'}</span>
+                    <span className="blocker-title">{b.node.title}</span>
+                    <span className="blocker-status">{b.node.fields?.taskStatus ? TASK_STATUS_LABEL[b.node.fields.taskStatus] : 'No status'}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         <section>
           <h4>Status <span className="muted">· {props.layerLabel}</span></h4>
