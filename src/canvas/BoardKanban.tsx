@@ -18,7 +18,7 @@ interface Props {
 
 export function BoardKanban({ columns, canEdit, blockedIds, onOpen, onSetStatus }: Props) {
   return (
-    <div className="kanban" role="list" aria-label="Board by status">
+    <div className="kanban" role="group" aria-label="Board by status">
       {columns.map((col) => (
         <section key={col.status} className="kanban-col" aria-label={TASK_STATUS_LABEL[col.status]}>
           <header className="kanban-col-head">
@@ -35,6 +35,8 @@ export function BoardKanban({ columns, canEdit, blockedIds, onOpen, onSetStatus 
                   tabIndex={0}
                   onClick={() => onOpen(n.id)}
                   onKeyDown={(e) => {
+                    // Only the card itself opens the brief; keys on the status control stay with it.
+                    if (e.target !== e.currentTarget) return
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault()
                       onOpen(n.id)
