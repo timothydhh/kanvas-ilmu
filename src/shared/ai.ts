@@ -184,6 +184,33 @@ export interface AiJobOutcome {
   editedNodes?: number
 }
 
+// ---------------------------------------------------------------- provider keys
+
+/** The longest API key the server takes, after trimming. Real keys are far shorter. */
+export const MAX_API_KEY_LENGTH = 512
+
+/**
+ * POST /ai/keys/test (C-2 `ai.testKey`): checks a provider key before the user saves it (BYOK, PRD §9.1).
+ * The server makes one provider call that costs no tokens (it lists or looks up models), saves nothing,
+ * and never logs or returns the key. It does not count against the AI quota.
+ */
+export interface AiKeyTestRequest {
+  provider: ModelChoice['provider']
+  /** Trimmed by the server. Printable characters with no spaces, at most `MAX_API_KEY_LENGTH`. */
+  apiKey: string
+  /** Also check that the key can use this model id (at most 100 characters). */
+  model?: string
+}
+
+export type AiKeyTestCode =
+  | 'provider_auth' // the provider rejected the key
+  | 'model_unavailable' // the key works, but not with `model`
+  | 'provider_error' // provider down, rate limiting, or no answer in time
+  | 'unsupported' // the server can't check this provider's keys yet
+
+/** Always HTTP 200: a key that fails the check is an answer, not an ApiError. */
+export type AiKeyTestResult = { ok: true } | { ok: false; code: AiKeyTestCode; message: string; retryable: boolean }
+
 // ---------------------------------------------------------------- related nodes
 
 /**

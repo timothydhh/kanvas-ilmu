@@ -6,7 +6,7 @@
  *   - Events are yielded as they arrive, so ops sent before an `error` have already been delivered.
  * Browser-safe: fetch, ReadableStream and TextDecoder only. Track B wires it into the real `KanvasApi` with auth.
  */
-import type { AiErrorCode, AiJobOutcome, AiJobRequest, AiStreamEvent } from '../../shared/ai'
+import type { AiErrorCode, AiJobOutcome, AiJobRequest, AiKeyTestCode, AiKeyTestRequest, AiKeyTestResult, AiStreamEvent } from '../../shared/ai'
 import { isApiError, type ApiError, type ApiErrorCode, type KanvasApi } from '../../shared/api'
 import type { Id } from '../../shared/types'
 
@@ -120,6 +120,21 @@ function parseEvent(line: string): AiStreamEvent | null | typeof MALFORMED {
 
 const isTerminal = (e: AiStreamEvent): e is Terminal => e.type === 'done' || e.type === 'error'
 
+/** The body of a key test answer, or null when it isn't one (e.g. a proxy's page). A newer server's codes pass through. */
+function readKeyTestResult(text: string): AiKeyTestResult | null {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return null
+  }
+  if (typeof value !== 'object' || value === null) return null
+  const r = value as { ok?: unknown; code?: unknown; message?: unknown; retryable?: unknown }
+  if (r.ok === true) return { ok: true }
+  if (r.ok !== false || typeof r.code !== 'string' || typeof r.message !== 'string') return null
+  return { ok: false, code: r.code as AiKeyTestCode, message: r.message, retryable: r.retryable === true }
+}
+
 /** Resolves once `signal` aborts, so a fetch or read that ignores the signal can't keep the caller waiting. */
 function watchAbort(signal: AbortSignal | undefined) {
   let dispose = () => {}
@@ -222,20 +237,40 @@ export function createRealAi(options: RealAiOptions): RealAi {
     }
   }
 
-  /** C-2 `ai.reportOutcome`. Rejects with an ApiError, like every KanvasApi method. */
-  async function reportOutcome(jobId: Id, outcome: AiJobOutcome): Promise<void> {
+  /** POSTs JSON to an AI route and returns the successful response. Rejects with an ApiError, like every KanvasApi method. */
+  async function post(path: string, body: unknown): Promise<Response> {
     let response: Response
     try {
       const token = await tokenFrom(getToken)
       if (token === null) throw apiError('unauthorized', SIGN_IN)
-      response = await fetchImpl(`${root}/ai/jobs/${encodeURIComponent(jobId)}/outcome`, { method: 'POST', headers: headers(token), body: JSON.stringify(outcome) })
+      response = await fetchImpl(`${root}${path}`, { method: 'POST', headers: headers(token), body: JSON.stringify(body) })
     } catch (err) {
       if (isApiError(err)) throw err
       if (err instanceof TokenError) throw { ...apiError('unauthorized', SIGN_IN_AGAIN), retryable: false }
       throw apiError('offline', "Couldn't reach the server.")
     }
     if (!response.ok) throw readApiError(response.status, await readErrorBody(response))
+    return response
   }
 
-  return { run, reportOutcome }
+  /** C-2 `ai.reportOutcome`. */
+  async function reportOutcome(jobId: Id, outcome: AiJobOutcome): Promise<void> {
+    await post(`/ai/jobs/${encodeURIComponent(jobId)}/outcome`, outcome)
+  }
+
+  /** C-2 `ai.testKey`. A key that fails the check resolves `{ ok: false }`; only a failed call rejects. */
+  async function testKey(request: AiKeyTestRequest): Promise<AiKeyTestResult> {
+    const response = await post('/ai/keys/test', request)
+    let text: string
+    try {
+      text = await response.text()
+    } catch {
+      throw apiError('offline', "Couldn't reach the server.")
+    }
+    const result = readKeyTestResult(text)
+    if (!result) throw apiError('internal', 'The server sent an answer that is not a key test result.')
+    return result
+  }
+
+  return { run, reportOutcome, testKey }
 }

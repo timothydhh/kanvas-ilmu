@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { AiJobRequest, AiStreamEvent } from '../shared/ai'
+import type { AiJobRequest, AiKeyTestRequest, AiStreamEvent } from '../shared/ai'
 import { checkBatch, OP_SCHEMA_VERSION, type Op } from '../shared/ops'
 import { createMockApi } from './index'
 
@@ -40,6 +40,25 @@ describe('mock AI chat', () => {
     ac.abort()
     const events = await collect(api.ai.run({ kind: 'chat', boardId: board.id, baseVersion: 0, conversationId: null, message: 'Hi' }, ac.signal))
     expect(events[events.length - 1]).toMatchObject({ type: 'error', code: 'cancelled' })
+  })
+})
+
+describe('mock AI key test', () => {
+  it('checks the key and model by their prefix, and answers unsupported for other providers', async () => {
+    const { api } = await setup()
+    expect(await api.ai.testKey({ provider: 'anthropic', apiKey: ' sk-ant-123 ', model: 'claude-opus-5-5' })).toEqual({ ok: true })
+    expect(await api.ai.testKey({ provider: 'openai', apiKey: 'sk-proj-123' })).toEqual({ ok: true })
+    expect(await api.ai.testKey({ provider: 'anthropic', apiKey: 'nope' })).toMatchObject({ ok: false, code: 'provider_auth', retryable: false })
+    expect(await api.ai.testKey({ provider: 'openai', apiKey: 'sk-proj-123', model: 'claude-opus-5-5' })).toMatchObject({ ok: false, code: 'model_unavailable' })
+    expect(await api.ai.testKey({ provider: 'gemini', apiKey: 'AIza123' })).toMatchObject({ ok: false, code: 'unsupported' })
+  })
+
+  it('rejects bad input with invalid_input and needs sign-in', async () => {
+    const { api } = await setup()
+    for (const bad of [{ provider: 'anthropic', apiKey: '  ' }, { provider: 'anthropic', apiKey: 'sk-ant 1' }, { provider: 'acme', apiKey: 'sk-1' }, { provider: 'openai', apiKey: 'sk-1', model: '' }]) {
+      await expect(api.ai.testKey(bad as AiKeyTestRequest)).rejects.toMatchObject({ kind: 'api_error', code: 'invalid_input' })
+    }
+    await expect(createMockApi().ai.testKey({ provider: 'anthropic', apiKey: 'sk-ant-1' })).rejects.toMatchObject({ code: 'unauthorized' })
   })
 })
 
