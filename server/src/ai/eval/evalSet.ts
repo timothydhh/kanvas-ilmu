@@ -6,6 +6,8 @@ export const EvalCaseSchema = z.strictObject({
   note: z.string().optional(),
   /** `empty` or `sample` (src/shared/fixtures/sampleBoard.ts). */
   board: z.enum(['empty', 'sample']).default('empty'),
+  /** A file uploaded before the job, relative to the set file. The request reads it as file id `eval-file`. */
+  file: z.string().min(1).optional(),
   request: z.record(z.string(), z.unknown()),
   expect: z
     .strictObject({
