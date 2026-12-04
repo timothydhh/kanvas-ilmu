@@ -11,7 +11,7 @@
     {
       "id": "pasted-text-next-to-a-map",
       "board": "sample",
-      "request": { "kind": "generate_map", "input": { "kind": "text", "text": "Newton's laws describe how forces change motion. The first law is about inertia." } },
+      "request": { "kind": "generate_map", "input": { "kind": "text", "text": "Newton's three laws describe how forces change motion. The first law says an object keeps its velocity unless a net force acts on it, which is called inertia. The second law says the net force equals mass times acceleration, F = ma. The third law says every force comes with an equal and opposite force on the other object. Friction is a force that opposes sliding, which is why a pushed box slows down." } },
       "expect": { "nodes": [3, 15] }
     },
     {

@@ -9,6 +9,7 @@ import { describeIssues } from '../jobSchema'
 import { MemoryAiPorts } from '../memoryPorts'
 import type { ModelAdapter } from '../model'
 import { prepareJob, streamJob } from '../runJob'
+import type { RunOptions } from './run'
 
 /**
  * Goal-to-map eval (C1.11, Study Friend FG1 and §11): a simulated student sends a goal sentence and answers
@@ -63,6 +64,8 @@ export interface FriendSetResult {
   model: string
   maxTurns: number
   cases: FriendCaseResult[]
+  /** Cases left out because the run was told to stop, e.g. at its cost cap. */
+  skipped: number
 }
 
 export function isFriendSetFile(file: string): boolean {
@@ -139,10 +142,13 @@ export async function runFriendCase(c: FriendCase, model: ModelAdapter, maxTurns
   return end(maxTurns, false, { detail: `no starter map after ${maxTurns} turns` })
 }
 
-export async function runFriendSet(set: FriendSet, model: ModelAdapter): Promise<FriendSetResult> {
+export async function runFriendSet(set: FriendSet, model: ModelAdapter, options: RunOptions = {}): Promise<FriendSetResult> {
   const cases: FriendCaseResult[] = []
-  for (const c of set.cases) cases.push(await runFriendCase(c, model, set.maxTurns))
-  return { set: set.name, model: model.model, maxTurns: set.maxTurns, cases }
+  for (const c of set.cases) {
+    if (options.stop?.()) break
+    cases.push(await runFriendCase(c, model, set.maxTurns))
+  }
+  return { set: set.name, model: model.model, maxTurns: set.maxTurns, cases, skipped: set.cases.length - cases.length }
 }
 
 /** Median turns to a map over all cases; a case without a map counts as never. */
@@ -169,7 +175,7 @@ export function formatFriendResult(result: FriendSetResult): string {
     line(header),
     ...rows.map(line),
     '',
-    `Total: ${passed}/${result.cases.length} reached a valid starter map within ${result.maxTurns} turns; median ${Number.isFinite(median) ? median : `over ${result.maxTurns}`} turns, ${tokens} tokens, $${cost.toFixed(4)}`,
+    `Total: ${passed}/${result.cases.length} reached a valid starter map within ${result.maxTurns} turns${result.skipped ? ` (${result.skipped} not run)` : ''}; median ${Number.isFinite(median) ? median : `over ${result.maxTurns}`} turns, ${tokens} tokens, $${cost.toFixed(4)}`,
   ]
   const failures = result.cases.filter((c) => !c.pass)
   if (failures.length) out.push('', 'Failed cases:', ...failures.map((c) => `  ${c.id}: ${c.detail ?? 'failed'}`))
