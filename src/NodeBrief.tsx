@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
+import { Sources } from './canvas/Sources'
+import type { KanvasApi } from './shared/api'
 import type { MasteryStatus, ViewCluster, ViewNode } from './types'
 import type { FieldsPatch } from './shared/ops'
 import { NodeFieldsEditor } from './canvas/NodeFieldsEditor'
@@ -21,6 +23,8 @@ interface Props {
   onClose: () => void
   onSetStatus: (s: MasteryStatus) => void
   onSpawn: (kind: SpawnKind, snippet?: string) => void
+  /** The file API, so sources can open the file at its page. */
+  fileApi?: Pick<KanvasApi['files'], 'get'>
   /** An AI job is running: the shortcut buttons are disabled until it finishes or the brief closes. */
   busy?: boolean
   onAddComment: (text: string) => void
@@ -81,6 +85,7 @@ export default function NodeBrief(props: Props) {
           {node.content}
         </p>
         <p className="muted small">Highlight any phrase above to spawn a targeted node.</p>
+        {node.sources && node.sources.length > 0 && <Sources api={props.fileApi} sources={node.sources} />}
 
         <NodeFieldsEditor
           kind={node.kind}

@@ -57,6 +57,7 @@ export function toViewGraph(
       quiz: n.fields?.quiz?.[0],
       comments: comments[n.id] ?? [],
       fields: n.fields,
+      sources: n.sources,
     }
   })
   const edges = snapshot.edges.map((e) => ({ id: e.id, from: e.from, to: e.to, label: edgeText(e) }))

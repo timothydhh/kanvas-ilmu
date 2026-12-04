@@ -1,5 +1,7 @@
 import { STATUS_COLOR, STATUS_LABEL } from '../theme'
 import type { Connection } from '../NodeBrief'
+import { Sources } from './Sources'
+import type { KanvasApi } from '../shared/api'
 import type { ViewNode } from '../types'
 import { NodeFieldsEditor } from './NodeFieldsEditor'
 import './quick-look.css'
@@ -9,8 +11,9 @@ import './quick-look.css'
  * editing and AI shortcuts stay in the node brief. Connections are links that
  * jump to the neighbouring node without leaving the reading view.
  */
-export function QuickLook({ node, boxName, connections, onJump, onOpenBrief }: {
+export function QuickLook({ node, boxName, connections, onJump, onOpenBrief, fileApi }: {
   node: ViewNode
+  fileApi?: Pick<KanvasApi['files'], 'get'>
   boxName?: string
   connections: Connection[]
   onJump: (id: string) => void
@@ -44,6 +47,7 @@ export function QuickLook({ node, boxName, connections, onJump, onOpenBrief }: {
           </ol>
         </section>
       )}
+      {node.sources && node.sources.length > 0 && <Sources api={fileApi} sources={node.sources} />}
       {connections.length > 0 && (
         <section>
           <h3>Connected to</h3>
