@@ -95,7 +95,7 @@ A set with `"kind": "friend_flow"` runs scripted Friend conversations for Study 
 - `expect`: `actions` (every action event, in order), `chips` (how many), `proposal` (`null` for none, `true` for any, or op counts such as `{ "update_node": 2 }`) and `warning` (text some warning contains). Every proposal must pass `checkBatch`.
 - Mastery a turn sets is saved before the next turn, as the client does.
 
-On the fake model this checks the engine end to end; how well a real model words its replies and questions is not measured yet.
+On the fake model this checks the engine end to end. With `--model` it also checks that a real model picks the intent each turn needs; how well it words replies and quiz questions is not scored yet.
 
 ## Friend sets
 
