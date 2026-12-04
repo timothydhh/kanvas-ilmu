@@ -1,6 +1,6 @@
 # Database (Supabase)
 
-Schema and access rules for Kanvas Ilmu. Why Supabase, and how we use it: [`docs/decisions/0001-supabase-behind-our-server.md`](../docs/decisions/0001-supabase-behind-our-server.md).
+Schema and access rules for KNOT. Why Supabase, and how we use it: [`docs/decisions/0001-supabase-behind-our-server.md`](../docs/decisions/0001-supabase-behind-our-server.md).
 
 ## Migrations
 

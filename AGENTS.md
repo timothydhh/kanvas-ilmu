@@ -7,7 +7,7 @@ Humans: this is also the shortest accurate summary of how we work.
 
 ## 1. Project
 
-Kanvas Ilmu is a 2D canvas for learning and planning: boxes (clusters), nodes, and typed edges instead of a linear chat.
+KNOT is a 2D canvas for learning and planning: boxes (clusters), nodes, and typed edges instead of a linear chat.
 
 | Doc | What it's for |
 | --- | --- |

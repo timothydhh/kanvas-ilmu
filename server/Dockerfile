@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 # API server image. Build from the REPO ROOT: the server imports src/shared/ from there.
-#   docker build -f server/Dockerfile --build-arg GIT_SHA=$(git rev-parse HEAD) -t kanvas-server .
+#   docker build -f server/Dockerfile --build-arg GIT_SHA=$(git rev-parse HEAD) -t knot-server .
 # Fly builds it the same way (fly.toml at the root points here). See docs/deploy.md.
 
 # --- build: install everything, bundle server + src/shared into dist/index.js ---

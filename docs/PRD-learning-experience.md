@@ -8,7 +8,7 @@ Source: [`docs/reference/EDOPLAN.txt`](./reference/EDOPLAN.txt) ("Extended PRD: 
 
 ## 1. Summary
 
-EDOPLAN is a detailed product spec for the learning side of Kanvas Ilmu: how students explore concepts, how sources are trusted, how progress and quizzes work. Much of it matches what we already decided. Some of it is new, and a few parts contradict decisions already made in PRD v0.2, the Study Friend PRD, the work split, and the merged code.
+EDOPLAN is a detailed product spec for the learning side of KNOT: how students explore concepts, how sources are trusted, how progress and quizzes work. Much of it matches what we already decided. Some of it is new, and a few parts contradict decisions already made in PRD v0.2, the Study Friend PRD, the work split, and the merged code.
 
 This document folds EDOPLAN into our plan using one rule:
 
