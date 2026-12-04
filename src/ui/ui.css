@@ -3,6 +3,19 @@
   border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); box-shadow: var(--shadow);
 }
 .ui-dialog::backdrop { background: rgba(2, 6, 23, 0.6); }
+
+/* U6: Apple-style spring entrance on popups. Overshoots slightly, then settles. */
+@keyframes ui-dialog-spring {
+  0% { opacity: 0; transform: scale(0.9) translateY(8px); }
+  60% { opacity: 1; transform: scale(1.02) translateY(0); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+@keyframes ui-backdrop-fade { from { opacity: 0; } to { opacity: 1; } }
+.ui-dialog[open] { animation: ui-dialog-spring 0.34s cubic-bezier(0.22, 1.2, 0.36, 1); }
+.ui-dialog[open]::backdrop { animation: ui-backdrop-fade 0.2s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .ui-dialog[open], .ui-dialog[open]::backdrop { animation: none; }
+}
 .ui-dialog-body { padding: 20px 22px 22px; }
 .ui-dialog header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .ui-dialog h2 { margin: 0; font-size: 17px; }
