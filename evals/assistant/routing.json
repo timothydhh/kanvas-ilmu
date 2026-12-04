@@ -18,6 +18,10 @@
     { "id": "pasted-outline", "board": "sample", "message": "# Week 3\n- Osmosis\n- Diffusion\n- Active transport", "expect": "import_markdown" },
     { "id": "quiz-me", "board": "sample", "selected": ["a"], "message": "quiz me on this", "expect": "chat" },
     { "id": "what-next", "board": "fisika", "message": "what should I study next?", "expect": "chat" },
-    { "id": "what-next-selected", "board": "fisika", "selected": ["f1"], "message": "what's next?", "expect": "chat" }
+    { "id": "what-next-selected", "board": "fisika", "selected": ["f1"], "message": "what's next?", "expect": "chat" },
+    { "id": "pasted-link", "board": "empty", "message": "https://en.wikipedia.org/wiki/Photosynthesis", "expect": "generate_map" },
+    { "id": "map-link-id", "board": "sample", "message": "tolong petakan https://id.wikipedia.org/wiki/Fotosintesis", "expect": "generate_map" },
+    { "id": "question-about-link", "board": "sample", "message": "is https://example.com a good source for my essay?", "expect": "chat" },
+    { "id": "topic-map", "note": "Friend's build_map intent starts generate_map with the topic", "board": "empty", "message": "make a map about photosynthesis", "expect": "chat" }
   ]
 }

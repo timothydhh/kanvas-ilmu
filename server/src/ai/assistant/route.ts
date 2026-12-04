@@ -1,4 +1,5 @@
 import type { AiJobRequest, AssistantRequest, ExpandMode } from '../../../../src/shared/ai'
+import { LIMITS } from '../../../../src/shared/ops'
 import type { BoardSnapshot, GraphNode, Id } from '../../../../src/shared/types'
 
 /** The `chat` job's own limit on a message. A longer one is pasted material, so it becomes a map. */
@@ -9,7 +10,7 @@ const TERM_LIMIT = 200
 export interface Route {
   request: AiJobRequest
   /** Which rule matched, for the eval table and logs. */
-  rule: 'file_on_empty_board' | 'long_text' | 'expand' | 'explain' | 'outline' | 'chat'
+  rule: 'file_on_empty_board' | 'url' | 'long_text' | 'expand' | 'explain' | 'outline' | 'chat'
 }
 
 // English and Indonesian, the two languages students write in.
@@ -23,6 +24,25 @@ const PRONOUN = /^(?:this|that|it|these|ini|itu)$/i
 const NOT_A_TERM = /^(?:next|now|left|up next|selanjutnya)\b/i
 const OUTLINE_LINE = /^\s*(?:#{1,6}\s+\S|[-*+]\s+\S|\d+[.)]\s+\S)/
 const HEADING = /^\s*#{1,6}\s+\S/
+const LINK = /\bhttps?:\/\/[^\s<>"']+/gi
+/** Words around a pasted link that ask for a map of it. */
+const MAP_IT = /\b(?:map|mind ?map|summari[sz]e|notes|peta(?:kan)?|ringkas(?:kan)?|rangkum(?:kan)?|catatan)\b/i
+
+/** The link in a message that is a link alone, or a link and a short request to map it. */
+export function linkToMap(message: string): string | undefined {
+  const links = message.match(LINK) ?? []
+  if (links.length !== 1) return undefined
+  const url = links[0].replace(/[.,;:!?)\]]+$/, '')
+  const rest = message.replace(links[0], '').trim()
+  if (rest && (rest.length > 120 || !MAP_IT.test(rest))) return undefined
+  if (url.length > LIMITS.maxUrlLength) return undefined
+  try {
+    new URL(url)
+  } catch {
+    return undefined
+  }
+  return url
+}
 
 const normal = (s: string) => s.toLowerCase().replace(/^(?:the|a|an)\s+/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
 
@@ -67,6 +87,8 @@ export function routeMessage(req: AssistantRequest, snapshot: BoardSnapshot, con
   const node: GraphNode | undefined = selected.length === 1 ? snapshot.nodes.find((n) => n.id === selected[0]) : undefined
 
   if (files.length && empty) return { rule: 'file_on_empty_board', request: { ...base, kind: 'generate_map', input: { kind: 'file', fileId: files[0] } } }
+  const link = files.length ? undefined : linkToMap(message)
+  if (link) return { rule: 'url', request: { ...base, kind: 'generate_map', input: { kind: 'url', url: link } } }
   if (!files.length && message.length > CHAT_MESSAGE_LIMIT) return { rule: 'long_text', request: { ...base, kind: 'generate_map', input: { kind: 'text', text: message } } }
   if (!files.length && isOutline(message)) return { rule: 'outline', request: { ...base, kind: 'import_markdown', markdown: message } }
 
