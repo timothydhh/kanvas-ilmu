@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import type { AiErrorCode, AiJobRequest, AiStage, AiStreamEvent, ExpandMode } from '../../../src/shared/ai'
+import type { AiErrorCode, AiJobRequest, AiStage, AiStreamEvent, ExpandMode, FactCheck } from '../../../src/shared/ai'
 import { checkBatch, OP_SCHEMA_VERSION, type Op, type OpBatch } from '../../../src/shared/ops'
 import type { GraphNode, Id } from '../../../src/shared/types'
 import { HttpError } from '../errors'
+import { factCheck } from './check/factCheck'
 import { dropKnownTitles } from './context'
 import { ExpandDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft } from './draft'
 import { focusOnProposal, friendTurn, openConversation, usageEvent, type FriendWork } from './friend/engine'
@@ -271,8 +272,22 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
         check(piece)
         yield* send(piece)
       }
-      for (const stage of ['connect', 'validate', 'layout'] as const) yield progress(stage)
+      yield progress('connect')
+      yield progress('validate')
+      // U14: the new nodes against the pages they cite, on the cheap model, while the client says "Checking".
+      let checks: FactCheck[] = []
+      if (model.checker && job.file && ingested?.pages?.length) {
+        try {
+          checks = await factCheck({ checker: model.checker, ops, fileId: job.file.id, pages: ingested.pages, charge, signal })
+        } catch (err) {
+          if (signal?.aborted) throw err
+          logError('fact-check failed', err)
+          late = [...late, FACT_CHECK_FAILED]
+        }
+      }
+      yield progress('layout')
       for (const message of late) yield { type: 'warning', message }
+      if (checks.length) yield { type: 'fact_check', checks }
     }
 
     if (turn) yield* focusOnProposal(ops)
@@ -293,6 +308,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
 }
 
 const RETRIED = 'The first answer could not be used, so the model was asked once more. Usage covers both calls.'
+const FACT_CHECK_FAILED = "The fact-check didn't finish, so no node is marked. Each node still cites its pages."
 
 interface OutlineRun {
   model: ModelAdapter

@@ -20,6 +20,8 @@ export interface GatewayConfig {
   effort: Effort
   /** Per model task, e.g. a lower effort for `outline` so a map's first node comes sooner (C1.5). */
   effortByTask?: Partial<Record<ModelTask, Effort>>
+  /** The cheaper model the fact-check (U14) runs on, per provider. A provider without one skips the check. `gatewayConfigFromEnv` starts from DEFAULT_CHECK_MODELS. */
+  checkModels?: Partial<Record<Provider, string>>
 }
 
 export type AdapterFactory = (options: { model: string; apiKey: string; effort: Effort }) => ModelAdapter
@@ -29,11 +31,15 @@ const EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max']
 export const JOB_KINDS: readonly AiJobKind[] = ['generate_map', 'expand_node', 'import_markdown', 'chat', 'explain_term']
 /**
  * The model calls a job makes. `outline` draws a map, also the starter map from a Friend goal; `friend` is the Friend's turn;
- * `term` answers the term menu (LX10).
+ * `term` answers the term menu (LX10); `check` is the fact-check (U14), which runs on the cheaper `checker` model.
  */
-export const MODEL_TASKS = ['outline', 'expand', 'friend', 'term'] as const
+export const MODEL_TASKS = ['outline', 'expand', 'friend', 'term', 'check'] as const
 export type ModelTask = (typeof MODEL_TASKS)[number]
 export const DEFAULT_MODEL: ModelRef = { provider: 'anthropic', model: 'claude-opus-5-5' }
+/** At $0.10 per million input tokens, a fortieth of Opus 5.5, so the check stays well under 30% of a job (U14). */
+export const DEFAULT_CHECK_MODELS: Partial<Record<Provider, string>> = { anthropic: 'claude-haiku-5-5' }
+/** The fact-check reads and labels; it needs little thinking. */
+const CHECK_EFFORT: Effort = 'low'
 
 export const DEFAULT_ADAPTERS: Partial<Record<Provider, AdapterFactory>> = {
   anthropic: (o) => new AnthropicAdapter(o),
@@ -58,8 +64,8 @@ export function parseModelRef(value: string): ModelRef {
 }
 
 /**
- * Reads AI_MODEL, AI_MODEL_<KIND> (e.g. AI_MODEL_EXPAND_NODE), AI_EFFORT, AI_EFFORT_<TASK> (e.g. AI_EFFORT_OUTLINE)
- * and <PROVIDER>_API_KEY.
+ * Reads AI_MODEL, AI_MODEL_<KIND> (e.g. AI_MODEL_EXPAND_NODE), AI_EFFORT, AI_EFFORT_<TASK> (e.g. AI_EFFORT_OUTLINE),
+ * AI_MODEL_CHECK (the fact-check's model for its provider, or "off") and <PROVIDER>_API_KEY.
  * Throws on a malformed value, so a typo fails at startup instead of on the first job.
  */
 export function gatewayConfigFromEnv(env: Record<string, string | undefined>): GatewayConfig {
@@ -79,7 +85,14 @@ export function gatewayConfigFromEnv(env: Record<string, string | undefined>): G
     const name = `AI_EFFORT_${task.toUpperCase()}`
     if (env[name]) effortByTask[task] = parseEffort(name, env[name])
   }
-  return { default: env.AI_MODEL ? parseModelRef(env.AI_MODEL) : DEFAULT_MODEL, byKind, platformKeys, effort, effortByTask }
+  return { default: env.AI_MODEL ? parseModelRef(env.AI_MODEL) : DEFAULT_MODEL, byKind, platformKeys, effort, effortByTask, checkModels: checkModelsFrom(env.AI_MODEL_CHECK) }
+}
+
+function checkModelsFrom(value: string | undefined): Partial<Record<Provider, string>> {
+  if (!value) return DEFAULT_CHECK_MODELS
+  if (value.trim().toLowerCase() === 'off') return {}
+  const ref = parseModelRef(value)
+  return { ...DEFAULT_CHECK_MODELS, [ref.provider]: ref.model }
 }
 
 function parseEffort(name: string, value: string): Effort {
@@ -143,8 +156,23 @@ export function createModelRouter(deps: {
           ? new HttpError('invalid_input', `add your own ${choice.provider} API key to use ${choice.model}`)
           : new HttpError('internal', 'AI is not configured on this server')
       }
-      return withTaskEffort(factory, { model: ref.model, apiKey }, config.effort, config.effortByTask ?? {})
+      const adapter = withTaskEffort(factory, { model: ref.model, apiKey }, config.effort, config.effortByTask ?? {})
+      // Only a cheaper model: on the job's own model the check could cost as much as the map.
+      const checkModel = config.checkModels?.[ref.provider]
+      return checkModel && checkModel !== ref.model ? withChecker(adapter, factory({ model: checkModel, apiKey, effort: CHECK_EFFORT })) : adapter
     },
+  }
+}
+
+/** The adapter with a `checker`. A wrapper rather than a spread, since an adapter's methods live on its class. */
+function withChecker(adapter: ModelAdapter, checker: ModelAdapter): ModelAdapter {
+  return {
+    provider: adapter.provider,
+    model: adapter.model,
+    ...(adapter.vision ? { vision: true } : {}),
+    checker,
+    generate: <T>(request: StructuredRequest<T>) => adapter.generate(request),
+    ...(adapter.streamJson ? { streamJson: (request: StructuredRequest<unknown>) => adapter.streamJson!(request) } : {}),
   }
 }
 

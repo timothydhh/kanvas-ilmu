@@ -17,6 +17,8 @@ export interface FakeModelOptions {
   chunkDelayMs?: number
   /** Whether it reads images. Default true; false stands in for a provider without vision. */
   vision?: boolean
+  /** The cheaper model for the fact-check (U14). Absent, like a provider with none: no check runs. */
+  checker?: ModelAdapter
 }
 
 // What one image adds to a call's input, about a full-size image on a standard-resolution model.
@@ -27,12 +29,14 @@ export class FakeModelAdapter implements ModelAdapter {
   readonly provider = null
   readonly model: string
   readonly vision: boolean
+  readonly checker?: ModelAdapter
   /** Every call so far, for assertions. */
   readonly calls: { task: string; messages: ModelMessage[] }[] = []
 
   constructor(private readonly options: FakeModelOptions = {}) {
     this.model = options.model ?? 'fake'
     this.vision = options.vision ?? true
+    if (options.checker) this.checker = options.checker
   }
 
   async generate<T>(request: StructuredRequest<T>): Promise<ModelResult<T>> {
@@ -109,6 +113,7 @@ export const PLANTED_ERROR = {
  * else after the node,
  * 'friend' follows the Study Friend flows: a question, then a starter map for a goal, and Flow C's requests (see `fakeFriendTurn`),
  * 'read_image' writes out a short quiz that names the images it was sent, and empty text for a turn without any.
+ * 'check' backs every statement but one that says WRONG (U14).
  */
 export const defaultScript: FakeScript = ({ task, messages }) => {
   // The material is in the first turn; later turns are follow-ups such as a retry.
@@ -171,6 +176,12 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
 
   // The term menu (LX10): an answer that names the term and the node, longer for `more`. The term itself is the card
   // for explain, more and compare; `ask` keeps nothing; `related` suggests two new ideas around the term.
+  if (task === 'check') {
+    // Every statement backed, unless it says WRONG: a stand-in for a statement the pages contradict.
+    const statements = [...first.matchAll(/^(s\d+) \([^)]*\): (.*)$/gm)]
+    return { checks: statements.map(([, id, text]) => (/\bWRONG\b/.test(text) ? { id, verdict: 'unsupported', note: 'The pages say otherwise.' } : { id, verdict: 'supported', note: '' })) }
+  }
+
   if (task === 'term') {
     const term = jsonString(field('Term'))?.slice(0, 60) ?? 'this term'
     const node = field('Node') ?? 'this node'
