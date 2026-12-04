@@ -81,6 +81,29 @@ A set with `"kind": "find"` scores Friend's find and point (C1.12) instead of a 
 - `path`: instead of `expect`, for "from X to Y" requests: the highlighted node ids, in order.
 - Top-1 counts a case when the best match is the expected one (or nothing was found, for `null`). Top-3 counts it when the expected one is among the first three, the chips Friend would offer. The Friend PRD targets 90% and 98%.
 
+## Flow C sets
+
+A set with `"kind": "friend_flow"` runs scripted Friend conversations for Study Friend Flow C (C2.3): what to study next (FR7), explaining and comparing from chat (FR8), quizzes in chat (FR9) and an upload mid-chat (FR10). Each turn says something and checks what came back. A case passes when every turn does.
+
+```json
+{
+  "id": "en-quiz-box-right-answer",
+  "turns": [
+    { "say": "Quiz me on this box", "select": { "nodeIds": [], "clusterIds": ["c1"] }, "expect": { "chips": 3, "proposal": null } },
+    { "say": "Tokens", "expect": { "actions": [{ "kind": "set_mastery", "nodeId": "n1", "status": "mastered" }] } }
+  ]
+}
+```
+
+- `board`: `demo` (the default), `sample` or `empty`.
+- `progress`: the user's private mastery before the first turn, by node id. `tracking`: LX15 progress tracking; leave it out for "unknown".
+- `files`: files the turns can attach, as `{ "name", "text", "mimeType"? }`. The type comes from the name's extension when it is left out.
+- A turn: `say`, and optionally `select` (node and box ids), `attach` (file names) and `accept` (apply its proposal before the next turn).
+- `expect`: `actions` (every action event, in order), `chips` (how many), `proposal` (`null` for none, `true` for any, or op counts such as `{ "update_node": 2 }`) and `warning` (text some warning contains). Every proposal must pass `checkBatch`.
+- Mastery a turn sets is saved before the next turn, as the client does.
+
+On the fake model this checks the engine end to end. With `--model` it also checks that a real model picks the intent each turn needs; how well it words replies and quiz questions is not scored yet.
+
 ## Friend sets
 
 A set with `"kind": "friend"` runs whole Friend conversations (C1.11). A simulated student sends the goal, answers each question, and the case passes when a starter map that passes `checkBatch` arrives within `maxTurns` chat turns (Friend FG1: 3). The table shows turns, questions asked, and nodes in the map, and the total line gives the median turns.

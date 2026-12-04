@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { ExpandDraftSchema } from '../draft'
-import { FriendTurnNoClarifySchema, FriendTurnSchema } from '../friend/prompt'
+import { friendTurnSchema, FriendTurnSchema } from '../friend/prompt'
 import { BoxMapSchema } from '../stream/boxes'
 import { TermAnswerSchema } from '../term/prompt'
 import { DropNullMembers, strictJsonSchema } from './strictJson'
@@ -35,7 +35,12 @@ describe('strictJsonSchema', () => {
   })
 
   it('converts every schema we send a model, past the SDK\'s strict check', () => {
-    for (const schema of [BoxMapSchema, ExpandDraftSchema, FriendTurnSchema, FriendTurnNoClarifySchema, TermAnswerSchema]) {
+    const friendTurns = [
+      friendTurnSchema({ clarify: false, file: null, merge: true }),
+      friendTurnSchema({ clarify: true, file: 'readable', merge: false }),
+      friendTurnSchema({ clarify: true, file: 'unreadable', merge: false }),
+    ]
+    for (const schema of [BoxMapSchema, ExpandDraftSchema, FriendTurnSchema, ...friendTurns, TermAnswerSchema]) {
       expect(() => strictJsonSchema(schema)).not.toThrow()
     }
   })

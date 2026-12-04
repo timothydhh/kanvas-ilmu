@@ -1,4 +1,4 @@
-import { MAX_QUESTIONS, PROMPT_FIELDS } from './friend/prompt'
+import { MAX_QUESTIONS, PROMPT_FIELDS, type QuizContext } from './friend/prompt'
 import type { ModelAdapter, ModelMessage, ModelResult, ModelUsage, StreamEnd, StructuredRequest } from './model'
 import { ModelError, withUsage } from './model'
 import { checkImages } from './vision/image'
@@ -107,7 +107,7 @@ export const PLANTED_ERROR = {
  * 'outline_boxes' gives the same five in two boxes, with links across them,
  * 'expand' gives two nodes for `deeper` and one otherwise, named after the highlighted passage when there is one,
  * else after the node,
- * 'friend' follows Study Friend flow A: one question for a new goal, then a starter map (see `fakeFriendTurn`),
+ * 'friend' follows the Study Friend flows: a question, then a starter map for a goal, and Flow C's requests (see `fakeFriendTurn`),
  * 'read_image' writes out a short quiz that names the images it was sent, and empty text for a turn without any.
  */
 export const defaultScript: FakeScript = ({ task, messages }) => {
@@ -200,33 +200,102 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
 
   if (task === 'friend') {
     // A Friend turn is built fresh each time, so the current prompt is the last message.
-    const last = messages[messages.length - 1]?.content ?? ''
-    const lastField = (name: string) => new RegExp(`^${name}:\\s*(.+)$`, 'm').exec(last)?.[1].trim()
-    return fakeFriendTurn(last, String(JSON.parse(lastField(PROMPT_FIELDS.message) ?? '""')), lastField(PROMPT_FIELDS.questionsLeft))
+    return fakeFriendTurn(messages[messages.length - 1]?.content ?? '')
   }
 
   throw new ModelError('invalid_output', `the fake has no script for task ${task}`)
 }
 
+// Friend requests by their opening words, in English and Indonesian.
+const ASKS = {
+  next: /^(what('?s| should i (do|study|learn))? next|what now|next\b|apa selanjutnya|selanjutnya|habis ini apa)/i,
+  open: /^(open|buka)\b/i,
+  expand: /^(explain|go deeper|deeper|give me an example|example|jelaskan|jelasin|contoh|perdalam)/i,
+  compare: /(?:difference between (.+?) and (.+?)|beda(?:nya)?(?: antara)? (.+?) (?:dan|sama|dengan) (.+?))[?.!]*$/i,
+  quiz: /^(quiz|test me|kuis|tes aku|uji aku)/i,
+  find: /^(where|find|di ?mana|cari)\b/i,
+}
+// Words that ask rather than name, dropped so what is left names the node.
+const ASKING_WORDS =
+  /\b(explain|simpler|simply|easier|deeper|more|depth|detail|give|me|an?|example|analogy|of|on|about|it|this|that|please|in|with|jelaskan|jelasin|contoh|lebih|sederhana|perdalam|dong|ini|itu|tentang|open|buka|the|brief|ringkasan)\b/gi
+
 /**
- * A message starting with "where", "find", "di mana" or "cari" is a find. Otherwise a goal with no question
- * asked yet gets one, and the next turn builds a map for the first user message since the last map.
+ * Deterministic Study Friend turns. A file attached to the message is mapped, or explained when it can't be read;
+ * a waiting upload takes "keep", "sources" or "replace" (FR10). "What next", "open", "explain", "difference between"
+ * and "quiz me" pick those intents (FR7 to FR9), and a waiting quiz question takes any other message as its answer,
+ * which the fake calls wrong unless the app graded it. A message starting with "where", "find", "di mana" or "cari"
+ * is a find. Otherwise a goal with no question asked yet gets one, and the next turn builds a map for the first user
+ * message since the last proposal.
  */
-function fakeFriendTurn(prompt: string, message: string, questionsLeft: string | undefined) {
-  if (/^(where|find|di ?mana|cari)\b/i.test(message.trim())) {
+function fakeFriendTurn(prompt: string) {
+  const json = <T>(label: string): T | undefined => {
+    const raw = new RegExp(`^${label}:\\s*(.+)$`, 'm').exec(prompt)?.[1]
+    return raw === undefined ? undefined : (JSON.parse(raw) as T)
+  }
+  const message = (json<string>(PROMPT_FIELDS.message) ?? '').trim()
+  const named = (text: string) => text.replace(ASKING_WORDS, ' ').replace(/[?.!,]/g, ' ').replace(/\s+/g, ' ').trim()
+  const query = (text: string) => (named(text) ? { query: named(text) } : {})
+
+  const attached = json<{ readable: boolean }>(PROMPT_FIELDS.attached)
+  if (attached) {
+    return attached.readable
+      ? { intent: 'map_file', reply: 'Reading your file now. I will map it next to your board, then ask how to merge the two.' }
+      : { intent: 'answer', reply: "I couldn't read that file. Could you upload it as a PDF, slides or a text file?" }
+  }
+  if (json(PROMPT_FIELDS.upload)) {
+    const merge = /keep|both|simpan|keduanya/i.test(message) ? 'keep' : /source|sumber/i.test(message) ? 'sources' : /replace|ganti/i.test(message) ? 'replace' : null
+    if (merge) return { intent: 'merge', merge, reply: merge === 'keep' ? 'Keeping both maps.' : 'Here is a proposal. Check it before you accept.', missingReply: 'Nothing to change yet. Accept the new map first, or pick another option.' }
+  }
+  const compare = ASKS.compare.exec(message)
+  if (compare) {
+    const [a, b] = [compare[1] ?? compare[3], compare[2] ?? compare[4]]
+    return { intent: 'compare', reply: `${a} and ${b} are easy to mix up. I made a note comparing them.`, query: a, compareWith: b, note: `${a} and ${b}: what each one is for, and where they differ.` }
+  }
+  if (ASKS.next.test(message)) {
+    const next = json<{ node: string | null }>(PROMPT_FIELDS.next)
+    return { intent: 'next', reply: next?.node ? `Next up: ${next.node}. Want to open its brief?` : 'Nothing left to start on this map. Nice work.' }
+  }
+  if (ASKS.open.test(message)) return { intent: 'open_brief', reply: 'Opening it.', ...query(message), missingReply: 'Which node? Select it or tell me its name.' }
+  if (ASKS.expand.test(message)) {
+    const mode = /simpl|easier|analog|like|sederhana|gampang/i.test(message) ? 'analogy' : /example|contoh/i.test(message) ? 'example' : 'deeper'
+    return { intent: 'expand', mode, reply: 'Sure. Here are a few more cards for it.', ...query(message), missingReply: 'Which node? Select it or tell me its name.' }
+  }
+  const quiz = json<QuizContext>(PROMPT_FIELDS.quiz)
+  if (ASKS.quiz.test(message) || (quiz && !ASKS.find.test(message))) {
+    const selected = json<{ nodes: string[]; boxes: string[] }>(PROMPT_FIELDS.selected)
+    const topic = /\b(?:on|about|tentang)\s+(.+?)[?.!]*$/i.exec(message)?.[1]
+    const about = quiz ? quiz.topicsLeft[0] : (selected?.nodes[0] ?? (selected?.boxes[0] ? firstInBox(prompt, selected.boxes[0]) : undefined) ?? topic ?? json<{ node: string | null }>(PROMPT_FIELDS.next)?.node ?? 'this topic')
+    const question = about && (!quiz || quiz.questionsLeft > 0) ? { about, q: `Which one is ${about} about?`, options: [`The idea of ${about}`.slice(0, 200), 'Something else'], answer: 0 } : undefined
+    if (!quiz) return { intent: 'quiz', reply: "Let's go, one at a time.", ...(topic ? { query: topic } : {}), ...(question ? { question } : {}) }
+    const correct = quiz.correct ?? false
+    const grade = correct ? 'Right!' : `Not quite: it's "${quiz.rightAnswer}".`
+    const end = question ? '' : ` That's the quiz: ${quiz.right + (correct ? 1 : 0)} of ${quiz.graded + 1} right.`
+    return { intent: 'quiz', reply: `${grade}${end}`, ...(quiz.correct === null ? { correct } : {}), ...(question ? { question } : {}) }
+  }
+  if (ASKS.find.test(message)) {
     return { intent: 'find', reply: 'Here.', query: message, missingReply: "That isn't on your map yet. Want me to add it?" }
   }
-  if (questionsLeft === String(MAX_QUESTIONS)) {
+  if (json<number>(PROMPT_FIELDS.questionsLeft) === MAX_QUESTIONS) {
     return { intent: 'clarify', reply: 'Happy to help. How much do you know about this already?', choices: { options: ['New to it', 'Know the basics', 'Just show me'], multi: false } }
   }
   let goal: string | null = null
   for (const line of prompt.split('\n')) {
     if (!line.startsWith('{"role":')) continue
-    const m = JSON.parse(line) as { role: string; text: string; map?: boolean }
-    if (m.role === 'friend' && m.map) goal = null
+    const m = JSON.parse(line) as { role: string; text: string; proposal?: boolean }
+    if (m.role === 'friend' && m.proposal) goal = null
     else if (m.role === 'user' && goal === null) goal = m.text
   }
   return { intent: 'build_map', reply: 'Here is a starter map. Open the first card when you are ready.', goal: (goal ?? message).slice(0, 200) }
+}
+
+/** The first node title of a box, from the board outline's lines. */
+function firstInBox(prompt: string, box: string): string | undefined {
+  for (const line of prompt.split('\n')) {
+    if (!line.startsWith('{"box":')) continue
+    const b = JSON.parse(line) as { box: string | null; nodes: string[] }
+    if (b.box === box) return b.nodes[0]
+  }
+  return undefined
 }
 
 /** A check on `node` when the material states PLANTED_ERROR, with the page or slide whose marker comes before it. */

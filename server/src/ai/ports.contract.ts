@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { AiJobOutcome } from '../../../src/shared/ai'
 import type { BoardSnapshot, Id } from '../../../src/shared/types'
-import { AI_TABLE_LIMITS, type AiCaller, type AiJobFinish, type AiJobStatus, type AiPorts, type FileChunk, type MessageAction, type OutlineKey } from './ports'
+import { AI_TABLE_LIMITS, type AiBoard, type AiCaller, type AiJobFinish, type AiJobStatus, type AiPorts, type FileChunk, type MessageAction, type OutlineKey } from './ports'
 
 /**
  * What a C-4 implementation must already hold before the contract tests run.
@@ -26,6 +26,9 @@ export interface PortsHarness {
   readJob(jobId: Id): Promise<{ status: AiJobStatus; result: AiJobFinish | null; outcome: AiJobOutcome | null } | null>
 }
 
+// The optional progress fields depend on the caller's own rows, which the harness doesn't seed.
+const boardPart = ({ id, version, snapshot }: AiBoard) => ({ id, version, snapshot })
+
 const outcome: AiJobOutcome = { decision: 'accepted_partial', proposedNodes: 5, acceptedNodes: 3 }
 const finished: AiJobFinish = { status: 'done', provider: 'anthropic', model: 'fake-1', tokensIn: 120, tokensOut: 80, costUsd: 0.001, latencyMs: 900 }
 const outlineKey: OutlineKey = { fileHash: 'a'.repeat(64), promptVersion: 'outline-v1+pdfjs-4', model: 'fake-1' }
@@ -36,7 +39,7 @@ export function describePortsContract(name: string, setup: () => Promise<PortsHa
     describe('boards', () => {
       it('returns the latest board to its owner', async () => {
         const h = await setup()
-        expect(await h.ports.boards.get(h.owner, h.board.id)).toEqual(h.board)
+        expect(boardPart(await h.ports.boards.get(h.owner, h.board.id))).toEqual(h.board)
       })
 
       it('lets a viewer read but not run a job that proposes changes', async () => {
@@ -55,7 +58,7 @@ export function describePortsContract(name: string, setup: () => Promise<PortsHa
         const h = await setup()
         const first = await h.ports.boards.get(h.owner, h.board.id)
         first.snapshot.nodes.length = 0
-        expect(await h.ports.boards.get(h.owner, h.board.id)).toEqual(h.board)
+        expect(boardPart(await h.ports.boards.get(h.owner, h.board.id))).toEqual(h.board)
       })
     })
 

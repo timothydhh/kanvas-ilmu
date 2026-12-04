@@ -1,0 +1,143 @@
+{
+  "name": "friend-flow-c",
+  "kind": "friend_flow",
+  "description": "Study Friend Flow C (C2.3, FR7 to FR10) on the demo NLP board: what to study next from path order and private mastery, explaining and comparing from chat, quizzes that update mastery, and an upload mid-chat merged with the starter map. Each turn checks the actions, the chips and the proposal's ops.",
+  "cases": [
+    {
+      "id": "en-next-from-the-start",
+      "note": "No progress yet: the first node on the path, with chips to open its brief or take a quiz.",
+      "turns": [{ "say": "What should I do next?", "expect": { "actions": [{ "kind": "focus", "target": { "nodeId": "n1" } }], "chips": 2, "proposal": null } }]
+    },
+    {
+      "id": "id-next-after-progress",
+      "progress": { "n1": "mastered", "n2": "mastered", "n3": "mastered" },
+      "turns": [{ "say": "apa selanjutnya?", "expect": { "actions": [{ "kind": "focus", "target": { "nodeId": "n4" } }], "proposal": null } }]
+    },
+    {
+      "id": "en-next-continues-learning",
+      "progress": { "n1": "mastered", "n7": "review", "n9": "learning" },
+      "turns": [{ "say": "What should I study next?", "expect": { "actions": [{ "kind": "focus", "target": { "nodeId": "n9" } }] } }]
+    },
+    {
+      "id": "en-next-tracking-off",
+      "note": "LX15: with tracking off, statuses play no part.",
+      "progress": { "n1": "mastered" },
+      "tracking": false,
+      "turns": [{ "say": "What should I do next?", "expect": { "actions": [{ "kind": "focus", "target": { "nodeId": "n1" } }] } }]
+    },
+    {
+      "id": "en-next-empty-board",
+      "board": "empty",
+      "turns": [{ "say": "What should I do next?", "expect": { "actions": [], "chips": 0, "proposal": null } }]
+    },
+    {
+      "id": "en-next-then-open-brief",
+      "turns": [
+        { "say": "What should I do next?", "expect": { "chips": 2 } },
+        { "say": "Open the brief", "expect": { "actions": [{ "kind": "open_brief", "nodeId": "n1" }], "proposal": null } }
+      ]
+    },
+    {
+      "id": "en-explain-selected-simpler",
+      "turns": [{ "say": "Explain this simpler", "select": { "nodeIds": ["n8"], "clusterIds": [] }, "expect": { "proposal": { "add_node": 1, "add_edge": 1 } } }]
+    },
+    {
+      "id": "id-explain-named-deeper",
+      "turns": [{ "say": "Jelaskan Attention lebih dalam", "expect": { "proposal": { "add_node": 2, "add_edge": 2 } } }]
+    },
+    {
+      "id": "en-explain-nothing-selected",
+      "turns": [{ "say": "Explain this simpler", "expect": { "actions": [], "proposal": null } }]
+    },
+    {
+      "id": "en-example-after-next",
+      "turns": [
+        { "say": "What should I do next?" },
+        { "say": "Give me an example", "expect": { "proposal": { "add_node": 1, "add_edge": 1 } } }
+      ]
+    },
+    {
+      "id": "en-difference-between-two",
+      "turns": [
+        {
+          "say": "I don't get the difference between Recurrent Networks and Attention",
+          "expect": { "actions": [{ "kind": "highlight", "nodeIds": ["n7", "n8"] }], "proposal": { "add_node": 1, "add_edge": 1 } }
+        }
+      ]
+    },
+    {
+      "id": "en-quiz-box-right-answer",
+      "turns": [
+        { "say": "Quiz me on this box", "select": { "nodeIds": [], "clusterIds": ["c1"] }, "expect": { "chips": 3, "proposal": null } },
+        { "say": "Tokens", "expect": { "actions": [{ "kind": "set_mastery", "nodeId": "n1", "status": "mastered" }], "chips": 2 } },
+        { "say": "No, they usually keep them", "expect": { "actions": [{ "kind": "set_mastery", "nodeId": "n2", "status": "mastered" }] } }
+      ]
+    },
+    {
+      "id": "id-quiz-wrong-answer",
+      "turns": [
+        { "say": "Kuis aku tentang Attention", "expect": { "chips": 2 } },
+        { "say": "b", "expect": { "actions": [{ "kind": "set_mastery", "nodeId": "n8", "status": "learning" }], "chips": 0 } }
+      ]
+    },
+    {
+      "id": "en-quiz-wrong-on-understood",
+      "progress": { "n1": "mastered" },
+      "turns": [
+        { "say": "Quiz me on Tokenization" },
+        { "say": "Images", "expect": { "actions": [{ "kind": "set_mastery", "nodeId": "n1", "status": "review" }] } }
+      ]
+    },
+    {
+      "id": "en-quiz-tracking-off",
+      "tracking": false,
+      "turns": [
+        { "say": "Quiz me on this box", "select": { "nodeIds": [], "clusterIds": ["c1"] } },
+        { "say": "Tokens", "expect": { "actions": [] } }
+      ]
+    },
+    {
+      "id": "en-upload-attach-as-sources",
+      "files": [{ "name": "notes.md", "text": "# NLP lecture notes\n\nTokenization splits text into tokens.\n\nAttention lets a model weigh every token." }],
+      "turns": [
+        { "say": "Here are my lecture notes", "attach": ["notes.md"], "expect": { "chips": 3, "proposal": true } },
+        { "say": "Attach as sources", "expect": { "proposal": { "update_node": 2 } } }
+      ]
+    },
+    {
+      "id": "en-upload-replace-after-accept",
+      "files": [{ "name": "notes.md", "text": "# NLP lecture notes\n\nTokenization splits text into tokens." }],
+      "turns": [
+        { "say": "Here are my lecture notes", "attach": ["notes.md"], "accept": true, "expect": { "proposal": true } },
+        { "say": "Replace the starter map", "expect": { "proposal": { "delete_cluster": 4 }, "warning": "This proposal deletes 4 boxes" } }
+      ]
+    },
+    {
+      "id": "en-upload-replace-too-early",
+      "files": [{ "name": "notes.md", "text": "# NLP lecture notes\n\nTokenization splits text into tokens." }],
+      "turns": [
+        { "say": "Here are my lecture notes", "attach": ["notes.md"] },
+        { "say": "Replace the starter map", "expect": { "proposal": null } }
+      ]
+    },
+    {
+      "id": "id-upload-keep-both",
+      "files": [{ "name": "catatan.txt", "text": "Catatan kuliah NLP\n\nTokenization memecah teks menjadi token." }],
+      "turns": [
+        { "say": "Ini catatan kuliahku", "attach": ["catatan.txt"], "expect": { "chips": 3, "proposal": true } },
+        { "say": "Simpan keduanya", "expect": { "proposal": null } }
+      ]
+    },
+    {
+      "id": "en-upload-unreadable",
+      "files": [{ "name": "slides.zip", "mimeType": "application/zip", "text": "PK" }],
+      "turns": [{ "say": "Here are my slides", "attach": ["slides.zip"], "expect": { "proposal": null, "warning": "Can't read slides.zip" } }]
+    },
+    {
+      "id": "en-upload-empty-board",
+      "board": "empty",
+      "files": [{ "name": "notes.md", "text": "# Cells\n\nMitochondria make energy." }],
+      "turns": [{ "say": "Make a map from these notes", "attach": ["notes.md"], "expect": { "chips": 0, "proposal": true } }]
+    }
+  ]
+}

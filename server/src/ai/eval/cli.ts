@@ -6,6 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { EvalSet } from './evalSet'
 import { formatFindResult, isFindSetFile, loadFindSet, runFindSet } from './findSet'
+import { formatFlowResult, isFlowSetFile, loadFlowSet, runFlowSet, type FlowSet } from './flowSet'
 import { formatFriendResult, isFriendSetFile, loadFriendSet, runFriendSet, type FriendSet } from './friendSet'
 import { parseEvalArgs } from './options'
 import { filesSet, formatComparison, formatResult, loadEvalSet, runEvalSet, type ModelTally } from './run'
@@ -13,7 +14,7 @@ import { filesSet, formatComparison, formatResult, loadEvalSet, runEvalSet, type
 const SETS_DIR = fileURLToPath(new URL('../../../../evals/sets/', import.meta.url))
 const ENV_FILE = fileURLToPath(new URL('../../../.env', import.meta.url))
 
-type Loaded = { kind: 'jobs'; set: EvalSet } | { kind: 'friend'; set: FriendSet }
+type Loaded = { kind: 'jobs'; set: EvalSet } | { kind: 'friend'; set: FriendSet } | { kind: 'flow'; set: FlowSet }
 
 async function main(args: string[]) {
   // A real model's key lives in server/.env.
@@ -42,7 +43,9 @@ async function main(args: string[]) {
   // Everything is loaded before the first model call, so a bad set file costs nothing.
   const loaded: Loaded[] = files
     .filter((f) => !isFindSetFile(f))
-    .map((f): Loaded => (isFriendSetFile(f) ? { kind: 'friend', set: loadFriendSet(f) } : { kind: 'jobs', set: loadEvalSet(f) }))
+    .map((f): Loaded =>
+      isFriendSetFile(f) ? { kind: 'friend', set: loadFriendSet(f) } : isFlowSetFile(f) ? { kind: 'flow', set: loadFlowSet(f) } : { kind: 'jobs', set: loadEvalSet(f) },
+    )
   if (options.filesDir) loaded.push({ kind: 'jobs', set: filesSet(options.filesDir) })
 
   if (options.banner) console.log(`${options.banner}\n`)
@@ -65,6 +68,11 @@ async function main(args: string[]) {
         // Friend sets run whole conversations: goal, questions, starter map.
         const result = await runFriendSet(entry.set, model, { stop })
         console.log(`${formatFriendResult(result)}\n`)
+        record(result.cases)
+      } else if (entry.kind === 'flow') {
+        // Flow C sets run scripted conversations and check each turn's actions and proposal.
+        const result = await runFlowSet(entry.set, model, { stop })
+        console.log(`${formatFlowResult(result)}\n`)
         record(result.cases)
       } else {
         const result = await runEvalSet(entry.set, model, { stop })
