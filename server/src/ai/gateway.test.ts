@@ -66,7 +66,7 @@ describe('gateway config', () => {
 
 describe('effort per task', () => {
   /** Adapters that record each call as task@effort, one per effort they were built with. */
-  function effortRouter(effortByTask: GatewayConfig['effortByTask'], streams = true) {
+  function effortRouter(effortByTask: GatewayConfig['effortByTask'], streams = true, vision = false) {
     const calls: string[] = []
     const built: ModelAdapter[] = []
     const factory: AdapterFactory = ({ model, effort }) => {
@@ -74,6 +74,7 @@ describe('effort per task', () => {
       const adapter: ModelAdapter = {
         provider: 'anthropic',
         model,
+        ...(vision ? { vision: true } : {}),
         async generate<T>(r: StructuredRequest<T>) {
           calls.push(`${r.task}@${effort}`)
           return { output: {} as T, usage }
@@ -116,6 +117,11 @@ describe('effort per task', () => {
     }
     const { router } = effortRouter({ outline: 'low' }, false)
     expect((await router.forJob(caller, mapJob)).streamJson).toBeUndefined()
+  })
+
+  it("keeps the adapter's vision, so an image is still read when tasks have their own effort", async () => {
+    expect((await effortRouter({ outline: 'low' }, true, true).router.forJob(caller, mapJob)).vision).toBe(true)
+    expect((await effortRouter({ outline: 'low' }).router.forJob(caller, mapJob)).vision).toBeUndefined()
   })
 })
 
