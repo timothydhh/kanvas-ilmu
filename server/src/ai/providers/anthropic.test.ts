@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { ExpandDraftSchema } from '../draft'
 import { ModelError, usageOfError } from '../model'
+import { png, TINY_PNG_BASE64 } from '../vision/testImages'
 import { AnthropicAdapter, usageOf } from './anthropic'
 
 const KEY = 'sk-ant-test-secret'
@@ -220,5 +221,53 @@ describe('usageOf', () => {
     expect(cached.costUsd).toBeCloseTo(4 * 1.25 + 0.2)
     expect(usageOf('claude-haiku-5-5', { input_tokens: 200_000, output_tokens: 0 }).costUsd).toBeCloseTo(0.1)
     expect(usageOf('some-new-model', { input_tokens: 10, output_tokens: 10 })).not.toHaveProperty('costUsd')
+  })
+})
+
+describe('AnthropicAdapter with images (C2.4)', () => {
+  const image = { mediaType: 'image/png' as const, data: TINY_PNG_BASE64 }
+  const withImage = (images = [image], content = 'Material: the image above.') => ({
+    ...request(),
+    task: 'read_image',
+    messages: [{ role: 'user' as const, content, images }],
+  })
+  const imageBlock = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: TINY_PNG_BASE64 } }
+
+  it('says it reads images', () => {
+    expect(adapter(stub(() => message('{}')).fetch).vision).toBe(true)
+  })
+
+  it('sends each image as a base64 block before the turn text, in generate and in streamJson', async () => {
+    const one = stub(() => message(JSON.stringify(expand)))
+    await adapter(one.fetch).generate(withImage())
+    expect(one.calls[0].body.messages).toEqual([{ role: 'user', content: [imageBlock, { type: 'text', text: 'Material: the image above.' }] }])
+
+    const streamed = stub(() => sse([JSON.stringify(expand)]))
+    await drain(adapter(streamed.fetch).streamJson(withImage([image, image])))
+    expect(streamed.calls[0].body.messages).toEqual([{ role: 'user', content: [imageBlock, imageBlock, { type: 'text', text: 'Material: the image above.' }] }])
+  })
+
+  it('leaves out an empty text block, which the API refuses, and keeps text-only turns as plain strings', async () => {
+    const { fetch, calls } = stub(() => message(JSON.stringify(expand)))
+    await adapter(fetch).generate({ ...withImage([image], ''), messages: [{ role: 'user', content: 'Before' }, { role: 'assistant', content: 'Ok' }, { role: 'user', content: '', images: [image] }] })
+    expect(calls[0].body.messages).toEqual([
+      { role: 'user', content: 'Before' },
+      { role: 'assistant', content: 'Ok' },
+      { role: 'user', content: [imageBlock] },
+    ])
+  })
+
+  it('refuses an image over the limits as input_unreadable before anything is sent', async () => {
+    const tooWide = { mediaType: 'image/png' as const, data: Buffer.from(png(8001, 600)).toString('base64') }
+    const tooMany = Array.from({ length: 21 }, () => image)
+    for (const images of [[tooWide], tooMany]) {
+      const { fetch, calls } = stub(() => message(JSON.stringify(expand)))
+      const err = await adapter(fetch).generate(withImage(images)).catch((e: unknown) => e)
+      expect(err).toBeInstanceOf(ModelError)
+      expect(err).toMatchObject({ code: 'input_unreadable', retryable: false })
+      const streamErr = await drain(adapter(fetch).streamJson(withImage(images))).catch((e: unknown) => e)
+      expect(streamErr).toMatchObject({ code: 'input_unreadable', retryable: false })
+      expect(calls).toHaveLength(0)
+    }
   })
 })
