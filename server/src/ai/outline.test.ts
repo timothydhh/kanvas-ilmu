@@ -39,14 +39,14 @@ function setup() {
   return { ports, fake: new FakeModelAdapter() }
 }
 
-function appFor(ports: MemoryAiPorts, model: ModelAdapter, logError: (message: string, err: unknown) => void = () => {}) {
+function appFor(ports: MemoryAiPorts, model: ModelAdapter, logError: (message: string, err: unknown) => void = () => {}, now = () => new Date('2026-12-03T08:00:00Z')) {
   let n = 0
   const app = new Hono<AiEnv>()
   app.use('*', async (c, next) => {
     c.set('user', { id: OWNER })
     await next()
   })
-  app.route('/ai', createAiRoutes(ports, { model, newId: (prefix) => `${prefix}-${++n}`, now: () => new Date('2026-12-03T08:00:00Z'), logError }))
+  app.route('/ai', createAiRoutes(ports, { model, newId: (prefix) => `${prefix}-${++n}`, now, logError }))
   return app
 }
 
@@ -177,5 +177,19 @@ describe('POST /ai/jobs: outline cache for file inputs', () => {
     }
     expect(fake.calls).toHaveLength(4)
     expect(put).not.toHaveBeenCalled()
+  })
+
+  it('keeps no outline from a read the time limit cut short, so the next read can get further', async () => {
+    const { ports, fake } = setup()
+    // Each look at the clock moves it 20 s, so only page 1 starts within the 30 s limit.
+    let t = Date.parse('2026-12-03T08:00:00Z')
+    const evs = await run(appFor(ports, fake, () => {}, () => new Date((t += 20_000))))
+    expect(evs).toContainEqual({ type: 'warning', message: 'cells.pdf took too long to read in full, so this map covers page 1 of 2.' })
+    expect(evs[evs.length - 1].type).toBe('done')
+    expect(await ports.outlineCache.get(outlineCacheKey(HASH, 'fake'))).toBeNull()
+
+    await run(appFor(ports, fake))
+    expect(fake.calls).toHaveLength(2)
+    expect(await ports.outlineCache.get(outlineCacheKey(HASH, 'fake'))).not.toBeNull()
   })
 })

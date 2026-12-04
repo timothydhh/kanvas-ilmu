@@ -10,7 +10,9 @@ import { HttpError } from './errors'
 import { memoryStorage } from './files/storage'
 import { encryptProviderKey, parseSecret } from './keys/crypto'
 import { jobProvider, monthlyUsage } from './quota/quota'
-import { DEFAULT_MODEL } from './ai/gateway'
+import { createModelRouter, DEFAULT_MODEL, JOB_KINDS, PROVIDERS, type AdapterFactory, type GatewayConfig } from './ai/gateway'
+import { MemoryAiPorts } from './ai/memoryPorts'
+import type { AiJobRequest } from '../../src/shared/ai'
 
 /** `/ai/*` mounted in the real app (B1.6): auth, quota, NDJSON, on the Postgres C-4 ports. */
 
@@ -203,6 +205,25 @@ describe('jobProvider (mirrors the gateway router)', () => {
     expect(jobProvider(config, { kind: 'expand_node' })).toBe('openai')
     expect(jobProvider(config, { kind: 'generate_map' })).toBe(DEFAULT_MODEL.provider)
     expect(jobProvider(config, { kind: 'import_markdown' })).toBeNull()
+  })
+
+  it('agrees with the router on every kind, with and without a picked model', async () => {
+    const full: GatewayConfig = { ...config, byKind: { ...config.byKind, chat: { provider: 'gemini', model: 'g' } }, platformKeys: Object.fromEntries(PROVIDERS.map((p) => [p, 'k'])) }
+    let built: string | null = null
+    const adapters = Object.fromEntries(PROVIDERS.map((p): [string, AdapterFactory] => [p, ({ model }) => ((built = p), new FakeModelAdapter({ model }))]))
+    const router = createModelRouter({ config: full, keys: new MemoryAiPorts().keys, adapters })
+    for (const kind of JOB_KINDS) {
+      for (const model of [undefined, { provider: 'gemini' as const, model: 'g' }]) {
+        built = null
+        // The router reads only the kind and the model, so the rest of the request can be left out here.
+        await router.forJob({ id: 'u1' }, { kind, model } as AiJobRequest)
+        expect([kind, model?.provider, jobProvider(full, { kind, model })]).toEqual([kind, model?.provider, built])
+      }
+    }
+  })
+
+  it('finds no provider in a body without a known kind', () => {
+    for (const body of [undefined, null, 'x', {}, { kind: 'summarize' }]) expect(jobProvider(config, body)).toBeNull()
   })
 })
 

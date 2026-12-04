@@ -19,6 +19,7 @@ export interface JobDeps {
   ports: AiPorts
   model: ModelAdapter
   newId?: (prefix: string) => Id
+  /** The clock: batch times, and the time limit on reading a file. */
   now?: () => Date
   /** Ops per `ops` event. */
   chunkSize?: number
@@ -126,7 +127,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
 
     const warnings: string[] = []
     // A Friend starter map comes from chat, not a file, so it has no pages to ground in.
-    const ingested = turn?.material ? { material: turn.material, shown: [] } : await ingest(job, warnings, signal)
+    const ingested = turn?.material ? { material: turn.material, shown: [] } : await ingest(job, warnings, signal, () => now().getTime())
     yield progress('ingest')
     if (request.baseVersion < board.version) warnings.push('The board changed since you asked; this proposal is based on the latest version.')
 
@@ -187,7 +188,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
       // Warnings known now go first, so they show while the map builds; the dialog says "Outlining" meanwhile.
       for (const message of warnings) yield { type: 'warning', message }
       yield progress('outline')
-      const { material, shown } = ingested!
+      const { material, shown, timedOut } = ingested!
       const logError = deps.logError ?? ((message: string, err: unknown) => console.error(message, err))
       const boxes = outlineOps({
         model,
@@ -199,7 +200,8 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
           targetClusterId: request.kind === 'generate_map' ? request.targetClusterId : undefined,
           ...(job.file ? { grounding: { fileId: job.file.id, shown: new Set(shown) } } : {}),
         },
-        cache: fileHash ? { port: ports.outlineCache, key: outlineCacheKey(fileHash, model.model), logError } : undefined,
+        // A read the time limit cut short may get further next time, so a new outline from it isn't kept.
+        cache: fileHash ? { port: ports.outlineCache, key: outlineCacheKey(fileHash, model.model), logError, store: !timedOut } : undefined,
         charge,
         signal,
       })
@@ -234,8 +236,8 @@ interface OutlineRun {
   model: ModelAdapter
   material: OutlineMaterial
   place: PlaceBoxesOptions
-  /** Only for a file: its outline is cached by its bytes (C1.9). */
-  cache?: { port: OutlineCachePort; key: OutlineKey; logError: (message: string, err: unknown) => void }
+  /** Only for a file: its outline is cached by its bytes (C1.9). `store` is false when a new answer mustn't be kept. */
+  cache?: { port: OutlineCachePort; key: OutlineKey; logError: (message: string, err: unknown) => void; store: boolean }
   charge: (usage: ModelUsage) => void
   signal: AbortSignal | undefined
 }
@@ -279,7 +281,7 @@ async function* outlineOps(o: OutlineRun): AsyncGenerator<Op[], string[], void> 
     const { usage, complete, leftOut, boxes, warnings } = map!
     o.charge(usage)
     // Only a whole, clean answer is worth serving again; a cut or partly broken one is asked for afresh next time.
-    if (o.cache && complete && !leftOut) await storeOutline(o.cache.port, o.cache.key, { boxes }, o.cache.logError)
+    if (o.cache?.store && complete && !leftOut) await storeOutline(o.cache.port, o.cache.key, { boxes }, o.cache.logError)
     return retried ? [RETRIED, ...warnings] : warnings
   }
   // Retryable: another try from the student can still get a usable answer, at their choice.
@@ -324,7 +326,12 @@ function addUsage(a: ModelUsage, b: ModelUsage): ModelUsage {
 }
 
 /** `shown`: the pages or slides whose text is in the material, for grounding. */
-async function ingest({ request, file }: PreparedJob, warnings: string[], signal: AbortSignal | undefined): Promise<{ material: OutlineMaterial; shown: number[] } | null> {
+async function ingest(
+  { request, file }: PreparedJob,
+  warnings: string[],
+  signal: AbortSignal | undefined,
+  now: () => number,
+): Promise<{ material: OutlineMaterial; shown: number[]; timedOut?: boolean } | null> {
   if (request.kind !== 'generate_map') return null
   const input = request.input
   if (input.kind === 'topic') return { material: { topic: input.topic }, shown: [] }
@@ -333,9 +340,9 @@ async function ingest({ request, file }: PreparedJob, warnings: string[], signal
   if (!file) throw new StreamError('input_unreadable', "Can't read this file.")
   // Small files are read inline for now; long ones are cut to the prompt budget with a warning.
   try {
-    const { material, shown, warning } = await fileMaterial(file, { signal })
+    const { material, shown, warning, timedOut } = await fileMaterial(file, { signal, now })
     if (warning) warnings.push(warning)
-    return { material, shown }
+    return { material, shown, timedOut }
   } catch (err) {
     if (err instanceof ExtractError) throw new StreamError('input_unreadable', err.message)
     throw err

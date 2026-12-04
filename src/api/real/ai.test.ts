@@ -89,10 +89,10 @@ describe('real AI client: request', () => {
     expect(init.signal).toBe(ac.signal)
   })
 
-  it('sends no Authorization header when signed out', async () => {
+  it('ends with a sign-in error and sends nothing when signed out', async () => {
     const { ai, calls } = setup(() => ndjson(bodyOf(line(job), line(done))), async () => null)
-    await collect(ai.run(request))
-    expect(calls[0].init.headers).not.toHaveProperty('Authorization')
+    expect(await collect(ai.run(request))).toEqual([{ type: 'error', code: 'internal', message: 'Sign in to continue.', retryable: false }])
+    expect(calls).toHaveLength(0)
   })
 })
 
@@ -397,6 +397,12 @@ describe('real AI client: reportOutcome', () => {
   it('rejects with unauthorized when getToken fails', async () => {
     const { ai, calls } = setup(() => new Response(null, { status: 204 }), () => Promise.reject(new Error('refresh failed')))
     await expect(ai.reportOutcome('job-1', outcome)).rejects.toMatchObject({ kind: 'api_error', code: 'unauthorized', retryable: false })
+    expect(calls).toHaveLength(0)
+  })
+
+  it('rejects with unauthorized and sends nothing when signed out', async () => {
+    const { ai, calls } = setup(() => new Response(null, { status: 204 }), () => null)
+    await expect(ai.reportOutcome('job-1', outcome)).rejects.toEqual({ kind: 'api_error', code: 'unauthorized', message: 'Sign in to continue.', retryable: false })
     expect(calls).toHaveLength(0)
   })
 

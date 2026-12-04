@@ -20,11 +20,17 @@ export interface FileMaterial {
  */
 export async function fileMaterial(
   file: AiFile,
-  options: { maxChars?: number; signal?: AbortSignal } = {},
-): Promise<{ material: FileMaterial; shown: number[]; warning?: string }> {
+  options: { maxChars?: number; signal?: AbortSignal; now?: () => number } = {},
+): Promise<{
+  material: FileMaterial
+  shown: number[]
+  warning?: string
+  /** The time limit cut the read short, so a map from it shouldn't be cached: another read may get further. */
+  timedOut?: boolean
+}> {
   const max = options.maxChars ?? MATERIAL_MAX_CHARS
   // Reading stops at the budget, so a long PDF costs only the pages that fit.
-  const extraction = await extractText(file, { limits: { maxChars: max }, signal: options.signal })
+  const extraction = await extractText(file, { limits: { maxChars: max }, signal: options.signal, now: options.now })
   const { unit } = extraction
   const parts: string[] = []
   // The pages the model sees, so grounding can drop any other page it names.
@@ -57,9 +63,8 @@ export async function fileMaterial(
 
   const material: FileMaterial = unit ? { text: parts.join('\n\n'), pages: unit } : { text: parts.join('\n\n') }
   if (!cut && !extraction.truncated) return { material, shown }
-  const covered =
-    unit && lastPage !== null
-      ? `${unit}s 1 to ${lastPage}${extraction.pageCount ? ` of ${extraction.pageCount}` : ''}`
-      : 'only its first part'
+  const of = extraction.pageCount ? ` of ${extraction.pageCount}` : ''
+  const covered = unit && lastPage !== null ? (lastPage === 1 ? `${unit} 1${of}` : `${unit}s 1 to ${lastPage}${of}`) : 'only its first part'
+  if (extraction.timedOut) return { material, shown, timedOut: true, warning: `${file.name} took too long to read in full, so this map covers ${covered}.` }
   return { material, shown, warning: `${file.name} is long, so this map covers ${covered}.` }
 }

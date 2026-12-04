@@ -46,27 +46,28 @@ function formatOf(file: AiFile): Format {
 /** The text of an uploaded file, page by page. Throws ExtractError for files that can't be read. */
 export async function extractText(file: AiFile, options: ExtractOptions = {}): Promise<Extraction> {
   const limits = { ...EXTRACT_LIMITS, ...options.limits }
-  const pages = new PageCollector(limits)
+  const pages = new PageCollector(limits, options.now)
   const format = formatOf(file)
   switch (format) {
     case 'pdf': {
       const pageCount = await extractPdf(file, pages, options.signal)
-      return { pages: pages.pages, unit: 'page', pageCount, truncated: pages.truncated }
+      if (pages.timedOut && !pages.pages.length) throw new ExtractError('too_large', `${file.name} took too long to open. Try a smaller file, or split it into parts.`)
+      return { pages: pages.pages, unit: 'page', pageCount, truncated: pages.truncated, timedOut: pages.timedOut }
     }
     case 'pptx': {
       const pageCount = extractPptx(file, pages, limits, options.signal)
-      return { pages: pages.pages, unit: 'slide', pageCount, truncated: pages.truncated }
+      return { pages: pages.pages, unit: 'slide', pageCount, truncated: pages.truncated, timedOut: pages.timedOut }
     }
     case 'docx':
       extractDocx(file, pages, limits)
-      return { pages: pages.pages, unit: null, pageCount: null, truncated: pages.truncated }
+      return { pages: pages.pages, unit: null, pageCount: null, truncated: pages.truncated, timedOut: pages.timedOut }
     case 'text': {
       // A character is at most 4 bytes, so this prefix still holds more than maxChars characters.
       const bytes = file.bytes.subarray(0, limits.maxChars * 4)
       // Spaces are left alone: indentation is how a Markdown outline nests.
       const text = new TextDecoder().decode(bytes).replace(/\r\n?/g, '\n').replace(/\x00/g, '').replace(/\n{3,}/g, '\n\n')
       pages.add(null, text.trim())
-      return { pages: pages.pages, unit: null, pageCount: null, truncated: pages.truncated }
+      return { pages: pages.pages, unit: null, pageCount: null, truncated: pages.truncated, timedOut: pages.timedOut }
     }
     case 'ppt':
       throw new ExtractError('unsupported', `${file.name} is an old PowerPoint file. Save it as .pptx and upload it again.`)
