@@ -11,11 +11,13 @@ import type { AiBoard, AiCaller, AiConversation, AiFile, AiJobFinish, AiPorts, O
 import { EXPAND_SYSTEM, expandMessages, outlineMessages, outlineSystem, retryNote, type OutlineMaterial } from './prompts'
 import type { ExtractedPage } from './extract/index'
 import { ExtractError, fileMaterial } from './extract/material'
+import { isImageFile } from './extract/index'
 import { fileHashOf, outlineCacheKey, readCachedOutline, storeOutline } from './outline'
 import { keepReadPages, nodePassages } from './passages'
 import { BoxMapSchema } from './stream/boxes'
 import { placeBoxes, type PlaceBoxesOptions } from './stream/placeBoxes'
 import { capture, streamMap, type StreamedMap } from './stream/streamMap'
+import { imageMaterial } from './vision/read'
 
 export interface JobDeps {
   ports: AiPorts
@@ -106,6 +108,8 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
 
   // Hashed once: it keys the outline cache and goes on the job record.
   const fileHash = job.file ? fileHashOf(job.file.bytes) : undefined
+  // An image's text is itself a model's reading, which a second try may get right, so its outline isn't cached.
+  const fromImage = job.file ? isImageFile(job.file) : false
   // Created here rather than in prepareJob, so a request refused before the stream leaves no empty conversation.
   const conversation = request.kind === 'chat' ? await openConversation(caller, request, job.conversation, ports) : undefined
   const { id: jobId } = await ports.jobs.start(caller, {
@@ -134,7 +138,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     }
 
     const warnings: string[] = []
-    const ingested = turn?.work ? friendMaterial(turn.work, warnings) : await ingest(job, warnings, signal, () => now().getTime())
+    const ingested = turn?.work ? friendMaterial(turn.work, warnings) : await ingest(job, { model, charge }, warnings, signal, () => now().getTime())
     yield progress('ingest')
     // Runs alongside the outline, so the first node isn't kept waiting. It never throws.
     const keeping = job.file && ingested?.pages ? keepReadPages(ports.chunks, caller, job.file.id, ingested.pages, logError) : undefined
@@ -233,7 +237,7 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
           ...(job.file ? { grounding: { fileId: job.file.id, shown: new Set(shown) } } : {}),
         },
         // A read the time limit cut short may get further next time, so a new outline from it isn't kept.
-        cache: fileHash ? { port: ports.outlineCache, key: outlineCacheKey(fileHash, model.model), logError, store: !timedOut } : undefined,
+        cache: fileHash && !fromImage ? { port: ports.outlineCache, key: outlineCacheKey(fileHash, model.model), logError, store: !timedOut } : undefined,
         charge,
         signal,
       })
@@ -371,6 +375,7 @@ function friendMaterial(work: FriendWork, warnings: string[]): { material: Outli
 /** `shown`: the pages or slides whose text is in the material, for grounding. */
 async function ingest(
   { request, file }: PreparedJob,
+  reader: ImageReader,
   warnings: string[],
   signal: AbortSignal | undefined,
   now: () => number,
@@ -381,12 +386,33 @@ async function ingest(
   if (input.kind === 'text') return { material: { text: input.text }, shown: [] }
   if (input.kind === 'url') throw new StreamError('input_unreadable', 'Reading web pages is not available yet.')
   if (!file) throw new StreamError('input_unreadable', "Can't read this file.")
+  if (isImageFile(file)) return readImageFile(file, reader, warnings, signal)
   // Small files are read inline for now; long ones are cut to the prompt budget with a warning.
   try {
     const { material, shown, pages, warning, timedOut } = await fileMaterial(file, { signal, now })
     if (warning) warnings.push(warning)
     return { material, shown, pages, timedOut }
   } catch (err) {
+    if (err instanceof ExtractError) throw new StreamError('input_unreadable', err.message)
+    throw err
+  }
+}
+
+interface ImageReader {
+  model: ModelAdapter
+  charge: (usage: ModelUsage) => void
+}
+
+/** An uploaded image, read by the job's model (C2.4). The read is charged even when what it found can't be used. */
+async function readImageFile(file: AiFile, reader: ImageReader, warnings: string[], signal: AbortSignal | undefined) {
+  try {
+    const read = await imageMaterial(file, reader.model, signal)
+    reader.charge(read.usage)
+    warnings.push(...read.warnings)
+    return { material: read.material, shown: read.shown }
+  } catch (err) {
+    const used = usageOfError(err)
+    if (used) reader.charge(used)
     if (err instanceof ExtractError) throw new StreamError('input_unreadable', err.message)
     throw err
   }

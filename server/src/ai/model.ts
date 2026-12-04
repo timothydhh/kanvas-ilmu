@@ -5,6 +5,20 @@ import type { Provider } from './ports'
 export interface ModelMessage {
   role: 'user' | 'assistant'
   content: string
+  /**
+   * Pictures sent with this turn, ahead of its text (C2.4). User turns only, and only to an adapter with `vision`:
+   * one without it may drop them silently, so check `vision` first. `vision/image.ts` builds these and holds the limits.
+   */
+  images?: ModelImage[]
+}
+
+/** The formats every vision model we use accepts. Anything else is converted by the student or refused. */
+export type ImageMediaType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
+
+export interface ModelImage {
+  mediaType: ImageMediaType
+  /** The image's bytes in base64, on one line. */
+  data: string
 }
 
 export interface StructuredRequest<T> {
@@ -40,6 +54,8 @@ export interface ModelAdapter {
   /** null for adapters that call no provider, like the fake. */
   readonly provider: Provider | null
   readonly model: string
+  /** Whether the model reads `images`. Absent means it doesn't, so image input is refused before any call. */
+  readonly vision?: boolean
   generate<T>(request: StructuredRequest<T>): Promise<ModelResult<T>>
   /**
    * The output's JSON text as the model writes it (C1.5). The schema shapes the output but the adapter does not
@@ -56,7 +72,8 @@ export async function* jsonText(model: ModelAdapter, request: StructuredRequest<
   return { usage, complete: true }
 }
 
-export type ModelErrorCode = 'provider_error' | 'provider_auth' | 'invalid_output'
+/** `input_unreadable`: an input the model can't take, such as an image over the provider's limits. Refused before the call. */
+export type ModelErrorCode = 'provider_error' | 'provider_auth' | 'invalid_output' | 'input_unreadable'
 
 /** What adapters throw for provider failures. Maps one to one onto C-3 `error` events. */
 export class ModelError extends Error {

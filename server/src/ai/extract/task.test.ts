@@ -6,6 +6,7 @@ import { CHUNK_MAX } from './chunk'
 import { EXTRACTOR_VERSION } from './index'
 import { EXTRACT_FILE_TASK, enqueueExtractFile, handleExtractFile, type ChunkSink, type ExtractFileResult } from './task'
 import { makePdf, makePptx, MIME } from './testFiles'
+import { jpeg } from '../vision/testImages'
 
 const owner: AiCaller = { id: 'u-owner' }
 
@@ -81,8 +82,18 @@ describe('extract_file task', () => {
     const { ports, sink, deps } = setup()
     ports.addFile({ id: 'f-img', name: 'board.png', mimeType: MIME.png, bytes: new Uint8Array([137, 80, 78, 71]), readers: [owner.id] })
     const result = await handleExtractFile({ caller: owner, payload: { fileId: 'f-img' } }, deps)
-    expect(result).toEqual({ status: 'failed', fileId: 'f-img', extractor: EXTRACTOR_VERSION, reason: 'unsupported', message: "board.png is an image. Reading text from images isn't available yet." })
+    expect(result).toEqual({ status: 'failed', fileId: 'f-img', extractor: EXTRACTOR_VERSION, reason: 'unsupported', message: 'board.png is an image. Its text is read by the AI when you make a map from it, not ahead of time.' })
     expect(sink.saved.get('f-img')).toEqual(result)
+  })
+
+  it('never reads a valid image: that needs a model call, so it stores no chunks and spends nothing (C2.4)', async () => {
+    // The handler has no model to call: a map from the image reads it, the background task never does.
+    const { ports, sink, deps } = setup()
+    ports.addFile({ id: 'f-quiz', name: 'quiz.jpg', mimeType: 'image/jpeg', bytes: jpeg(1200, 900), readers: [owner.id] })
+    const result = await handleExtractFile({ caller: owner, payload: { fileId: 'f-quiz' } }, deps)
+    expect(result).toMatchObject({ status: 'failed', reason: 'unsupported' })
+    expect(result).not.toHaveProperty('chunks')
+    expect(sink.saved.get('f-quiz')).toEqual(result)
   })
 
   it('saves a file the files port refuses for good as failed, so the queue does not retry it', async () => {

@@ -43,6 +43,11 @@ function formatOf(file: AiFile): Format {
   return (ext && FORMAT_BY_EXTENSION[ext]) || 'unknown'
 }
 
+/** An image by its type or name. Its text is read by a vision model (`vision/read.ts`), never by `extractText`. */
+export function isImageFile(file: AiFile): boolean {
+  return formatOf(file) === 'image'
+}
+
 /** The text of an uploaded file, page by page. Throws ExtractError for files that can't be read. */
 export async function extractText(file: AiFile, options: ExtractOptions = {}): Promise<Extraction> {
   const limits = { ...EXTRACT_LIMITS, ...options.limits }
@@ -72,7 +77,9 @@ export async function extractText(file: AiFile, options: ExtractOptions = {}): P
     case 'ppt':
       throw new ExtractError('unsupported', `${file.name} is an old PowerPoint file. Save it as .pptx and upload it again.`)
     case 'image':
-      throw new ExtractError('unsupported', `${file.name} is an image. Reading text from images isn't available yet.`)
+      // Reading an image costs a model call. That happens only when a map is made from it (C2.4), never here,
+      // so the background `extract_file` task stores nothing for an image and spends nothing on it.
+      throw new ExtractError('unsupported', `${file.name} is an image. Its text is read by the AI when you make a map from it, not ahead of time.`)
     case 'unknown':
       throw new ExtractError('unsupported', `Can't read ${file.name}: this file type isn't supported.`)
   }
