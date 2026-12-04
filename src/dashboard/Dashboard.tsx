@@ -20,6 +20,7 @@ import { useBoardIndex } from './useBoardIndex'
 import { ProjectPreview } from './ProjectPreview'
 import { applyTemplate, BLANK, TEMPLATES, templateBatch } from './templates'
 import './dashboard.css'
+import { navigate } from '../app/router'
 
 type View = { kind: 'folder'; id: Id | null } | { kind: 'archive' } | { kind: 'trash' } | { kind: 'shared' }
 type Drag = { type: 'folder' | 'project'; id: Id } | null
@@ -233,7 +234,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
         <p className="nav-hint">{t('dashboard.folder.dropHint')}</p>
         <div className="side-foot">
           <ThemeToggle />
-          <span>{session?.user.email}</span>
+          <button type="button" className="ui-btn" title={t('profile.open')} onClick={() => navigate('/profile')}>{session?.user.email}</button>
           <button type="button" className="ui-btn" disabled={busy} onClick={() => void signOut()}>{t('auth.signOut')}</button>
         </div>
       </aside>
