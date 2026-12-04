@@ -55,7 +55,8 @@ export async function keepReadPages(chunks: ChunksPort, caller: AiCaller, fileId
   }
 }
 
-async function readChunks(chunks: ChunksPort, caller: AiCaller, fileId: Id, logError?: LogError): Promise<FileChunk[]> {
+/** The file's stored chunks, or none when it has none or can't be read. Never throws. */
+export async function readChunks(chunks: ChunksPort, caller: AiCaller, fileId: Id, logError?: LogError): Promise<FileChunk[]> {
   try {
     return (await chunks.list(caller, fileId))?.chunks ?? []
   } catch (err) {

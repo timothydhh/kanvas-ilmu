@@ -42,7 +42,7 @@ describe('gateway config', () => {
   })
 
   it('reads models, keys and effort from env, with Opus 5.5 at medium effort as the default', () => {
-    expect(gatewayConfigFromEnv({})).toEqual({ default: DEFAULT_MODEL, byKind: {}, platformKeys: {}, effort: 'medium', effortByTask: {} })
+    expect(gatewayConfigFromEnv({})).toEqual({ default: DEFAULT_MODEL, byKind: {}, platformKeys: {}, effort: 'medium', effortByTask: {}, checkModels: { anthropic: 'claude-haiku-5-5' } })
     const config = gatewayConfigFromEnv({
       AI_MODEL: 'anthropic:claude-sonnet-5-5',
       AI_MODEL_EXPAND_NODE: 'anthropic:claude-haiku-5-5',
@@ -57,7 +57,11 @@ describe('gateway config', () => {
       platformKeys: { anthropic: 'k1', openai: 'k2' },
       effort: 'high',
       effortByTask: { outline: 'low' },
+      checkModels: { anthropic: 'claude-haiku-5-5' },
     })
+    expect(gatewayConfigFromEnv({ AI_MODEL_CHECK: 'openai:gpt-mini' }).checkModels).toEqual({ anthropic: 'claude-haiku-5-5', openai: 'gpt-mini' })
+    expect(gatewayConfigFromEnv({ AI_MODEL_CHECK: 'off' }).checkModels).toEqual({})
+    expect(() => gatewayConfigFromEnv({ AI_MODEL_CHECK: 'haiku' })).toThrow()
     expect(() => gatewayConfigFromEnv({ AI_EFFORT: 'extreme' })).toThrow()
     expect(() => gatewayConfigFromEnv({ AI_EFFORT_FRIEND: 'quick' })).toThrow('AI_EFFORT_FRIEND must be one of low, medium, high, xhigh, max')
     expect(() => gatewayConfigFromEnv({ AI_MODEL_CHAT: 'claude' })).toThrow()
@@ -177,6 +181,31 @@ describe('model router', () => {
     const { router: r, built } = router({ platformKeys: {} })
     expect(await r.forJob(caller, { kind: 'import_markdown', boardId: 'b1', baseVersion: 0, markdown: '# A' })).toBe(NO_MODEL)
     expect(built).toEqual([])
+  })
+})
+
+describe('fact-check model', () => {
+  const checks = { anthropic: 'claude-haiku-5-5' }
+
+  it('gives a job a cheaper checker on the same key, built at low effort', async () => {
+    const { router: r, built } = router({ checkModels: checks }, { u1: 'own-key' })
+    const adapter = await r.forJob(caller, mapJob)
+    expect(adapter.model).toBe('claude-opus-5-5')
+    expect(adapter.checker?.model).toBe('claude-haiku-5-5')
+    expect(built).toEqual([
+      { model: 'claude-opus-5-5', apiKey: 'own-key' },
+      { model: 'claude-haiku-5-5', apiKey: 'own-key' },
+    ])
+    // The wrapper still calls the job's model.
+    const out = await adapter.generate({ task: 'friend', system: 's', messages: [{ role: 'user', content: 'hi' }], schema: z.unknown() })
+    expect(out.usage.model).toBe('claude-opus-5-5')
+  })
+
+  it('gives none when the job already runs on the check model, or the provider has none', async () => {
+    const onHaiku = await router({ checkModels: checks, byKind: { expand_node: { provider: 'anthropic', model: 'claude-haiku-5-5' } } }).router.forJob(caller, expandJob)
+    expect(onHaiku.checker).toBeUndefined()
+    expect((await router({ checkModels: {} }).router.forJob(caller, mapJob)).checker).toBeUndefined()
+    expect((await router().router.forJob(caller, mapJob)).checker).toBeUndefined()
   })
 })
 
