@@ -63,3 +63,20 @@
   background: linear-gradient(135deg, transparent 50%, var(--border-strong) 50%, var(--border-strong) 62%, transparent 62%, transparent 74%, var(--border-strong) 74%, var(--border-strong) 86%, transparent 86%);
   border-bottom-right-radius: 14px;
 }
+
+.doc-ai-toggle.is-on { background: color-mix(in srgb, var(--accent, var(--indigo)) 16%, transparent); color: var(--accent, var(--indigo)); }
+.doc-ai-bar {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 10px; border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--surface-2) 40%, transparent);
+}
+.doc-ai-form { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 220px; }
+.doc-ai-input {
+  flex: 1; font: inherit; font-size: 13px; color: var(--text);
+  padding: 7px 10px; border-radius: 9px; border: 1px solid var(--border-strong); background: var(--surface);
+  outline: none;
+}
+.doc-ai-input:focus { border-color: var(--accent, var(--indigo)); }
+.doc-ai-go { padding: 6px 12px; font-size: 13px; }
+.doc-ai-brief { padding: 6px 12px; font-size: 13px; }
+.doc-ai-note { font-size: 12px; color: var(--muted); }
