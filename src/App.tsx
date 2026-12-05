@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
+import knotLogo from './assets/knot-logo.svg'
 import { screenToWorld, SEMANTIC_ZOOM_THRESHOLD } from './camera'
 import { isTyping, useCanvasCamera, type Bounds } from './useCanvasCamera'
 import RadialWheel, { type WheelTarget } from './RadialWheel'
@@ -1390,8 +1391,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
 
         <header className="hud-top">
           <div className="brand panel">
-            <span className="brand-mark" />
-            KNOT
+            <img className="brand-logo" src={knotLogo} alt="KNOT" />
           </div>
           <button className="coverage panel" onClick={() => setShowCoverage((v) => !v)}>
             <svg width="34" height="34" viewBox="0 0 36 36" className="ring">

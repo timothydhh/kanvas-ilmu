@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
+import knotLogo from '../assets/knot-logo.svg'
 import { useT } from '../i18n/useT'
 import type { StringKey } from '../i18n'
 import { useAuth } from '../auth/AuthProvider'
@@ -230,7 +231,7 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
   return (
     <div className="dash">
       <aside className="dash-side">
-        <div className="brand">KNOT</div>
+        <div className="brand"><img className="brand-logo" src={knotLogo} alt="KNOT" /></div>
         <nav aria-label={t('dashboard.nav.label')}>
           <div
             className={`nav-row${view.kind === 'folder' && view.id === null ? ' active' : ''}${hint?.id === 'root' ? ' drop-inside' : ''}`}
