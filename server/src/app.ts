@@ -6,6 +6,8 @@ import { secureHeaders } from 'hono/secure-headers'
 import { requireUser, supabaseVerifier } from './auth'
 import type { AuthUser, VerifyToken } from './auth'
 import { registerBoardRoutes } from './boards/routes'
+import { memoryAvatars, supabaseAvatars, type AvatarStore } from './profiles/avatars'
+import { registerProfileRoutes } from './profiles/routes'
 import { registerProjectRoutes } from './projects/routes'
 import { registerSharingRoutes } from './sharing/routes'
 import { registerFileRoutes } from './files/routes'
@@ -45,6 +47,8 @@ export interface AppDeps {
   queue?: Queue | null
   /** For quota tests. */
   now?: () => Date
+  /** Profile photos (U17). Defaults to the public Supabase bucket `avatars` when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; in-memory in development; null = off. */
+  avatars?: AvatarStore | null
 }
 
 /** Supabase Storage when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; in-memory in development; null otherwise. */
@@ -109,6 +113,15 @@ export function createApp(config: Config, deps: AppDeps = {}) {
   registerBoardRoutes(app, auth, sql, storage ? queue : null)
   registerProjectRoutes(app, auth, sql, storage)
   registerSharingRoutes(app, auth, sql, config.APP_ORIGIN)
+  const avatars =
+    deps.avatars !== undefined
+      ? deps.avatars
+      : config.SUPABASE_URL && config.SUPABASE_SERVICE_ROLE_KEY
+        ? supabaseAvatars({ url: config.SUPABASE_URL, serviceKey: config.SUPABASE_SERVICE_ROLE_KEY })
+        : config.NODE_ENV === 'development'
+          ? memoryAvatars()
+          : null
+  registerProfileRoutes(app, auth, sql, avatars)
   registerFileRoutes(app, auth, sql, storage, config.MAX_FILE_BYTES)
 
   // AI (B1.6): Track C's routes behind auth and the quota hook, on the real C-4 ports (B0.10).
