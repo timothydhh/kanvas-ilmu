@@ -421,7 +421,7 @@ The money saved per call is small (Haiku is already cheap); the bigger wins are 
 | --- | --- | --- |
 | AI allowance unit | Token balance shown to users; tokens the AI writes count 3× (output costs 5× input) | **AI jobs per month** (§7.1, §8.1). A job already has a capped cost (max seen $0.0032), so the 3× weighting is not needed while we meter jobs. If plans are ever shown in tokens, use the 3× rule |
 | Minimum group for learning-gap figures | ≥ 20–30 students per figure in reports sold to universities | **≥ 5** for in-product panels (§10.4). Open question 11.12-3: use ≥ 20–30 for anything sold to a university, where small classes are easier to re-identify |
-| Break-even | ~35 paying users (running costs) and ~100 with Rp3M/month marketing, assuming every free user spends the full free allowance | **§8.6 working (32 / 78)** is the expected case. The canvas (11.10) shows EDO's rounded-up, conservative figures; both are kept and say which case they are |
+| Break-even | ~35 paying users (running costs) and ~100 with Rp3M/month marketing, assuming every free user spends the full free allowance | **§8.6 working (32 / 78)** is the expected case, and **§8.7 (≈ 26 / 71)** the case with the deck cache. The canvas (11.10) shows EDO's rounded-up, conservative figures; all are kept and say which case they are |
 
 ### 11.2 Problem, alternatives and solution
 
