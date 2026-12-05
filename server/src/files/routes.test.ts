@@ -188,3 +188,47 @@ describe('GET /files/:id/pages (#186)', () => {
     expect(await (await pagesOf(ANA, png.id)).json()).toEqual([])
   })
 })
+
+describe('text extraction on upload (C1.2, #125)', () => {
+  it('queues extract_file for a document, so its chunks are stored once the task runs; images and failures are skipped', async () => {
+    const { createQueue } = await import('../queue/queue')
+    const { createPgAiPorts } = await import('../aiPorts/pgPorts')
+    const { registerExtractFileJob } = await import('../aiPorts/extractJob')
+    const queue = createQueue(t.sql)
+    const ports = createPgAiPorts({ sql: t.sql, storage, queue, maxFileBytes: 2000 })
+    registerExtractFileJob(queue, ports)
+    const withQueue = createApp(config, { verifyToken, sql: t.sql, storage, queue })
+    const send = (file: File) => {
+      const form = new FormData()
+      form.append('file', file)
+      return withQueue.request(`/projects/${projectId}/files`, { method: 'POST', headers: { Authorization: `Bearer ${ANA}` }, body: form })
+    }
+
+    const doc = await send(new File(['# Photosynthesis\n\nLight reactions make ATP and NADPH in the thylakoid.'], 'notes.md', { type: 'text/markdown' }))
+    expect(doc.status).toBe(201)
+    const { id } = (await doc.json()) as FileRef
+    expect(await ports.chunks.list({ id: ANA }, id)).toBeNull()
+    while (await queue.runOnce()) { /* run the queued extraction */ }
+    const chunks = await ports.chunks.list({ id: ANA }, id)
+    expect(chunks?.chunks.map((c) => c.text).join(' ')).toContain('thylakoid')
+
+    // An image gets no extraction task.
+    const before = (await t.sql.query<{ n: number }>(`select count(*)::int as n from queue_jobs`)).rows[0].n
+    expect((await send(new File([new Uint8Array(10)], 'photo.png', { type: 'image/png' }))).status).toBe(201)
+    expect((await t.sql.query<{ n: number }>(`select count(*)::int as n from queue_jobs`)).rows[0].n).toBe(before)
+  })
+
+  it("doesn't fail the upload when queuing fails", async () => {
+    const broken = { enqueue: async () => { throw new Error('queue down') }, handle() {}, runOnce: async () => false, start() {}, stop: async () => {} }
+    const errors = console.error
+    console.error = () => {}
+    try {
+      const form = new FormData()
+      form.append('file', new File(['plain notes'], 'notes.txt', { type: 'text/plain' }))
+      const res = await createApp(config, { verifyToken, sql: t.sql, storage, queue: broken }).request(`/projects/${projectId}/files`, { method: 'POST', headers: { Authorization: `Bearer ${ANA}` }, body: form })
+      expect(res.status).toBe(201)
+    } finally {
+      console.error = errors
+    }
+  })
+})

@@ -35,7 +35,14 @@ const GRID_SIZE = 28
 
 export function isTyping(): boolean {
   const el = document.activeElement as HTMLElement | null
-  return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)
+  if (!el) return false
+  if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable) return true
+  // Focus inside a floating panel that carries its own buttons (chat window,
+  // node brief, coverage, toolbar, …) must not reach canvas shortcuts —
+  // otherwise Cmd+A, Space, Shift and Escape fire on the board behind it.
+  // On a live board Cmd+A twice would delete every node for everyone (C1).
+  // Every such panel carries the shared `panel` class; canvas nodes do not.
+  return !!el.closest('.panel')
 }
 
 /**

@@ -11,7 +11,7 @@
  *   - Results are copies: the AI module may mutate them freely.
  */
 
-import type { AiErrorCode, AiJobKind, AiJobOutcome, AiStreamEvent, FriendAction, ModelChoice } from '../../../src/shared/ai'
+import type { AiCitation, AiErrorCode, AiJobKind, AiJobOutcome, AiStreamEvent, FactCheckVerdict, FriendAction, ModelChoice } from '../../../src/shared/ai'
 import type { BoardSnapshot, Id, IsoDate, MasteryStatus } from '../../../src/shared/types'
 
 /** The signed-in user a call runs for. */
@@ -168,8 +168,14 @@ export type StoredChoices = { kind: 'choices' } & Pick<Extract<AiStreamEvent, { 
  */
 export type StoredFriendState = { kind: 'friend_state'; state: Record<string, unknown> }
 
+/** What an answer rests on, as its `sources` event sent it, so a reloaded chat shows the chips again (U14, #205). */
+export type StoredSources = { kind: 'sources'; sources: AiCitation[] }
+
+/** The answer's fact-check, as its `fact_check` event sent it, so a reloaded chat shows the badge again (U14, #205). */
+export type StoredCheck = { kind: 'fact_check'; verdict: FactCheckVerdict; note?: string }
+
 /** What `messages.actions` holds, in the order it was sent. */
-export type MessageAction = FriendAction | StoredChoices | StoredFriendState
+export type MessageAction = FriendAction | StoredChoices | StoredFriendState | StoredSources | StoredCheck
 
 export interface AiMessage {
   id: Id
@@ -208,6 +214,12 @@ export interface ConversationsPort {
   /** The latest `limit` messages, oldest first, in append order even when appended in the same instant. */
   recentMessages(caller: AiCaller, conversationId: Id, limit: number): Promise<AiMessage[]>
   setSummary(caller: AiCaller, conversationId: Id, summary: string): Promise<void>
+  /**
+   * Adds actions to the end of a stored message's `actions`, e.g. a fact-check that finished after Friend stored
+   * its answer (#205). Only on the caller's own conversations; otherwise HttpError('not_found'). Optional so the
+   * in-memory fake can follow later.
+   */
+  addActions?(caller: AiCaller, messageId: Id, actions: MessageAction[]): Promise<AiMessage>
 }
 
 // Outline cache (`ai_outline_cache`, C1.9): regenerating the same file costs no model call

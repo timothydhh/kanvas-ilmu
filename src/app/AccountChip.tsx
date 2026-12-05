@@ -19,7 +19,7 @@ export function AccountChip({ onBack, onAskAi }: { onBack: () => void; onAskAi?:
       {onAskAi && <button type="button" onClick={onAskAi}>✨ {t('ai.open')}</button>}
       <SaveIndicator status={status} />
       <ThemeToggle compact />
-      <button type="button" title={t('profile.open')} onClick={() => navigate('/profile')}>{session.user.email}</button>
+      <button type="button" className="account-email" title={t('profile.open')} onClick={() => navigate('/profile')}>{session.user.email}</button>
       <button type="button" disabled={busy} onClick={() => void signOut()}>{t('auth.signOut')}</button>
     </div>
   )

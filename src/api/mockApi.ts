@@ -304,7 +304,7 @@ export function createMockApi(opts: MockApiOptions = {}): MockApi {
       const workspaceId = newId('ws')
       db.workspaces.push({ id: workspaceId, name: 'Personal', ownerId: id })
       if (opts.seedDemo) {
-        createProject(db.users[id], { workspaceId, folderId: null, name: 'Welcome to Kanvas', type: 'study' }, sampleBoard)
+        createProject(db.users[id], { workspaceId, folderId: null, name: 'Welcome to KNOT', type: 'study' }, sampleBoard)
       }
     }
     for (const list of Object.values(db.members)) for (const m of list) if (m.pending && m.userId === id) { m.pending = false; m.name = db.users[id].name }
