@@ -1672,7 +1672,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         {briefNode && (
           <NodeBrief
             node={briefNode}
-            cluster={graph.clusters.find((c) => c.id === briefNode.clusterId)!}
+            cluster={graph.clusters.find((c) => c.id === briefNode.clusterId)}
+            onPatchText={(patch) => run([{ op: 'update_node', id: briefNode.id, patch }])}
+            onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai', { detail: { nodes: [{ id: briefNode.id, title: briefNode.title }] } }))}
             status={effectiveStatus(briefNode)}
             layerLabel={layerLabel}
             connections={briefConnections}
