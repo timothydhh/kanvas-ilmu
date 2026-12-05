@@ -26,6 +26,7 @@ import { ContextMenu, useContextMenu, type MenuItem } from './ui/ContextMenu'
 import { can } from './settings/permissions'
 import { ShareDialog } from './settings/ShareDialog'
 import type { Project } from './shared/api'
+import { clampBoxMove, isBoxDragId, shiftChildren, boxDragId, clusterIdOf } from './canvas/boxDrag'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
 import { SourcesPopup } from './canvas/SourcesPopup'
@@ -48,9 +49,11 @@ import { PLACE_TOOLS, TOOL_BY_KEY, type Tool } from './canvas/tools'
 import { ExpandCard } from './ui/ExpandCard'
 import type { Rect } from './ui/expandMath'
 import {
-  addConnectedNode, addSiblingNode, branchOut, connectNodes, copyNodes, groupIntoBox, LINK_LABELS, newNoteAt, nodesInRect, pasteNodes, snapPosition, deleteNodes, BOX_THEMES, deleteBox, type Clipboard, deleteNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
+  addConnectedNode, addSiblingNode, branchOut, connectNodes, copyNodes, groupIntoBox, LINK_LABELS, newNoteAt, nodesInRect, pasteNodes, snapPosition, deleteNodes, BOX_THEMES, deleteBox, type Clipboard, deleteNode, newBoxAt, newNodeAt, newMediaNodeAt, recolorBox, renameBox, renameNode,
   type Built,
 } from './canvas/boardActions'
+import { selectAllAction } from './canvas/selectAll'
+import { MEDIA_KINDS, mediaKindOf, mediaMeta, placeholderPageUrl } from './canvas/mediaNode'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
 import type {
   ViewCluster,
@@ -183,6 +186,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [editing, setEditing] = useState<{ kind: 'node' | 'box'; id: string } | null>(null)
   /** Live positions while a node is dragged. Committed as one move_nodes batch on release. */
   const [dragPos, setDragPos] = useState<ReadonlyMap<string, { x: number; y: number }>>(new Map())
+  /** While a box is dragged: its live top-left, so it and its children move together before the commit. */
+  const [boxDragPos, setBoxDragPos] = useState<{ id: string; x: number; y: number } | null>(null)
+  /** Accumulated raw delta + the box's child node ids, for a box drag. */
+  const boxDrag = useRef<{ id: string; x: number; y: number; childIds: string[] } | null>(null)
   const graph = useMemo(() => toViewGraph(snapshot, progress, team, comments, dragPos), [snapshot, progress, team, comments, dragPos])
   // A3.4 (PM7): canvas filters. The active filter marks matching nodes; the rest fade (stay in place).
   const [activeFilter, setActiveFilter] = useState<CanvasFilterId | null>(null)
@@ -199,6 +206,17 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   // Share / invite friends from inside the canvas (reuses the dashboard ShareDialog).
   const [shareOpen, setShareOpen] = useState(false)
   const canShare = !!(project && sharing)
+  // Retractable left toolbar (sleeker canvas). Persisted so it stays how you left it.
+  const [toolbarCollapsed, setToolbarCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem('knot.toolbarCollapsed') === '1' } catch { return false }
+  })
+  const toggleToolbar = useCallback(() => {
+    setToolbarCollapsed((v) => {
+      const next = !v
+      try { localStorage.setItem('knot.toolbarCollapsed', next ? '1' : '0') } catch { /* private mode: ignore */ }
+      return next
+    })
+  }, [])
   // U2: `D` toggles each node's takeaway under its title, even when zoomed out.
   const [showTakeaways, setShowTakeaways] = useState(false)
   // U5: the coverage panel can be dragged. null = its default centred spot.
@@ -246,8 +264,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
     [briefIdForAbort],
   )
-  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen })
-  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen }
+  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, boxDragPos })
+  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, boxDragPos }
 
   const camera = useCanvasCamera({
     initial: { x: 40, y: 60, scale: 0.5 },
@@ -257,14 +275,32 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       if (id) openLookRef.current(id)
     },
     onItemDrag: (id, dx, dy) => {
+      // Box drag: move the box and every node inside it together (Figma-style frame move).
+      if (isBoxDragId(id)) {
+        const bd = boxDrag.current
+        if (!bd) return
+        const box = live.current.graph.clusters.find((c) => c.id === bd.id)
+        if (!box) return
+        const moved = clampBoxMove({ x: bd.x, y: bd.y, w: box.w, h: box.h }, dx, dy, WORLD)
+        bd.x = moved.x
+        bd.y = moved.y
+        setBoxDragPos({ id: bd.id, x: moved.x, y: moved.y })
+        // Shift the children by the same amount, live, through the node drag map.
+        const bases = bd.childIds.flatMap((cid) => {
+          const base = live.current.dragPos.get(cid) ?? live.current.graph.nodes.find((n) => n.id === cid)
+          return base ? [{ id: cid, x: base.x, y: base.y }] : []
+        })
+        setDragPos(shiftChildren(bases, moved.shiftX, moved.shiftY))
+        return
+      }
       // Accumulate the raw, unsnapped positions in a ref. Snapping reads these, so a slow drag isn't
       // repeatedly pulled back onto the same guide line by its own previous shift.
       const ids = live.current.selection.includes(id) ? live.current.selection : [id]
       const raw = dragRaw.current
       for (const k of ids) {
         const cur = raw.get(k) ?? live.current.graph.nodes.find((n) => n.id === k)
-        // U5: no tight canvas box — a node can move across the whole world frame (just keep it on-canvas).
-        if (cur) raw.set(k, { x: clamp(cur.x + dx, 0, WORLD.w - NODE_W), y: clamp(cur.y + dy, 0, WORLD.h - NODE_H) })
+        // Borderless canvas: a node can roam the whole contract coordinate range, not a tight box.
+        if (cur) raw.set(k, { x: clamp(cur.x + dx, WORLD.minX, WORLD.maxX - NODE_W), y: clamp(cur.y + dy, WORLD.minY, WORLD.maxY - NODE_H) })
       }
       // Snap the dragged node to other nodes; shift the whole selection by the same amount.
       const movedNode = raw.get(id)
@@ -283,7 +319,30 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       setDragPos(shown)
       setGuides(g)
     },
-    onItemDragEnd: (_id, moved) => {
+    onItemDragEnd: (id, moved) => {
+      // Box drag: commit the box's new position and its children's, as one undo step.
+      if (isBoxDragId(id)) {
+        const bd = boxDrag.current
+        boxDrag.current = null
+        const pos = live.current.boxDragPos
+        if (moved && bd && pos) {
+          const box = snapshot0.current.clusters.find((c) => c.id === clusterIdOf(id))
+          const ops: Op[] = []
+          if (box && (pos.x !== box.x || pos.y !== box.y)) ops.push({ op: 'update_cluster', id: bd.id, patch: { x: pos.x, y: pos.y } })
+          const moves = [...live.current.dragPos].flatMap(([nid, p]) => {
+            const node = snapshot0.current.nodes.find((n) => n.id === nid)
+            return node && (p.x !== node.x || p.y !== node.y) ? [{ id: nid, x: p.x, y: p.y }] : []
+          })
+          if (moves.length) ops.push({ op: 'move_nodes', moves })
+          if (ops.length) {
+            const r = store.commit(ops)
+            if (!r.ok) showToastRef.current(`Couldn't move the box: ${r.errors[0]?.message}`)
+          }
+        }
+        setBoxDragPos(null)
+        setDragPos(new Map())
+        return
+      }
       // One move_nodes batch for everything that moved, so the whole drag is one undo step.
       const moves = [...live.current.dragPos].flatMap(([nid, p]) => {
         const node = snapshot0.current.nodes.find((n) => n.id === nid)
@@ -476,7 +535,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         // Several nodes selected: the same actions apply to all of them, each as one batch.
         const ids = live.current.selection
         const items: MenuItem[] = []
-        if (canEdit) items.push({ id: 'group', label: `Group ${ids.length} nodes into a box`, onSelect: () => created(groupIntoBox(board, ids), 'box', true) })
+        if (canEdit) items.push({ id: 'group', label: `Group ${ids.length} nodes into a box`, shortcut: 'Cmd G', onSelect: () => created(groupIntoBox(board, ids), 'box', true) })
         ;(['learning', 'mastered', 'review'] as const).forEach((s, i) =>
           items.push({ id: `mark-${s}`, label: `Mark ${ids.length} as ${STATUS_LABEL[s].toLowerCase()}`, separatorBefore: i === 0 && items.length > 0, onSelect: () => ids.forEach((id) => setNodeStatus(id, s)) }),
         )
@@ -523,6 +582,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             { id: 'new-node', label: 'New node here', onSelect: () => created(newNodeAt(board, t.at.x, t.at.y), 'node', true) },
             { id: 'rename', label: 'Rename box', onSelect: () => setEditing({ kind: 'box', id: box.id }) },
           )
+          MEDIA_KINDS.forEach((m) => {
+            const meta = mediaMeta(m)
+            items.push({ id: `new-${m}`, label: `${meta.icon} New ${meta.label.toLowerCase()} here`, onSelect: () => created(newMediaNodeAt(board, t.at.x, t.at.y, meta), 'node', true) })
+          })
           BOX_THEMES.filter((th) => th !== box.theme).forEach((th, i) =>
             items.push({ id: `color-${th}`, label: `Color: ${th}`, separatorBefore: i === 0, onSelect: () => run(recolorBox(box.id, th)) }),
           )
@@ -539,14 +602,22 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           { id: 'new-node', label: 'New node here', onSelect: () => created(newNodeAt(board, t.at.x, t.at.y), 'node', true) },
           { id: 'new-box', label: 'New box here', onSelect: () => created(newBoxAt(board, t.at.x, t.at.y), 'box', true) },
         )
+        MEDIA_KINDS.forEach((m, i) => {
+          const meta = mediaMeta(m)
+          items.push({ id: `new-${m}`, label: `${meta.icon} New ${meta.label.toLowerCase()} here`, separatorBefore: i === 0, onSelect: () => created(newMediaNodeAt(board, t.at.x, t.at.y, meta), 'node', true) })
+        })
         if (clipboard) items.push({ id: 'paste', label: `Paste ${clipboard.nodes.length} node${clipboard.nodes.length > 1 ? 's' : ''} here`, shortcut: 'Cmd V', onSelect: () => pasteClipboard(t.at) })
       }
       if (canEdit) items.push({ id: 'layout', label: 'Auto-layout board', separatorBefore: items.length > 0, onSelect: () => void autoLayout() })
-      items.push({ id: 'fit-all', label: 'Fit to screen', separatorBefore: items.length > 0, onSelect: () => board.clusters.length && fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) })
+      items.push({ id: 'fit-all', label: 'Fit to screen', shortcut: 'Cmd 0', separatorBefore: items.length > 0, onSelect: () => board.clusters.length && fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) })
+      if (canEdit && board.nodes.length) {
+        items.push({ id: 'select-all', label: 'Select all nodes', shortcut: 'Cmd A', separatorBefore: true, onSelect: () => { const n = selectAllNodesRef.current(); if (n) showToast(`Selected all ${n} nodes`) } })
+        items.push({ id: 'delete-all', label: 'Delete all nodes', shortcut: 'Cmd A, Cmd A', danger: true, onSelect: () => deleteAllNodesRef.current() })
+      }
       return items
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [store, canEdit, setNodeStatus, created, run, fitBounds],
+    [store, canEdit, setNodeStatus, created, run, fitBounds, showToast],
   )
   const copySelection = useCallback(() => {
     const ids = live.current.selection
@@ -597,6 +668,36 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     if (ops.length === 0) return showToast('Already tidy')
     run(ops, () => window.setTimeout(() => { if (live.current.graph.clusters.length) fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) }, 80), 'Rearranged. Press Ctrl+Z to undo.')
   }, [store, run, showToast, fitBounds])
+
+  // Figma/Canva: Cmd/Ctrl+A selects every node. Returns how many were selected.
+  const selectAllNodes = useCallback(() => {
+    const ids = live.current.graph.nodes.map((n) => n.id)
+    if (!ids.length) return 0
+    setSelectedNodeId(ids[ids.length - 1])
+    setMulti(ids.length > 1 ? ids : [])
+    return ids.length
+  }, [])
+
+  // Delete every node on the board in one undo step (Cmd/Ctrl+A again, or the palette).
+  const deleteAllNodes = useCallback(() => {
+    const ids = live.current.graph.nodes.map((n) => n.id)
+    if (!ids.length) return showToast('Nothing to delete')
+    run(deleteNodes(ids), () => { setSelectedNodeId(null); setMulti([]) }, `Deleted all ${ids.length} nodes. Press Ctrl+Z to undo.`)
+  }, [run, showToast])
+
+  // Figma/Canva: Cmd/Ctrl+G groups the selection into a box.
+  const groupSelection = useCallback(() => {
+    const ids = live.current.selection
+    if (ids.length < 1) return showToast('Select nodes first, then Cmd+G to group them')
+    created(groupIntoBox(store.getSnapshot(), ids), 'box', true)
+  }, [created, store, showToast])
+  // The context-menu builder (a useMemo above) reads these through refs so it
+  // doesn't depend on callbacks defined later in the component body.
+  const selectAllNodesRef = useRef(selectAllNodes)
+  selectAllNodesRef.current = selectAllNodes
+  const deleteAllNodesRef = useRef(deleteAllNodes)
+  deleteAllNodesRef.current = deleteAllNodes
+
 
   const worldAt = (e: { clientX: number; clientY: number }) => screenToWorld(camera.camRef.current, e.clientX, e.clientY)
   // U20-A: broadcast my own cursor over the live channel, throttled to <=20/s.
@@ -971,15 +1072,37 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
-      // Cmd/Ctrl+K opens the palette from anywhere except a sub-canvas, even from a text field.
-      if (mod && !e.altKey && e.key.toLowerCase() === 'k' && !live.current.sub) {
+      // Cmd/Ctrl+K or Cmd/Ctrl+F opens the Spotlight search from anywhere except a sub-canvas, even from a text field.
+      if (mod && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'f') && !live.current.sub) {
         e.preventDefault()
         setPaletteOpen(true)
         return
       }
       if (isTyping() || live.current.sub || live.current.wheel || live.current.look || live.current.paletteOpen) return
       const hasTextSelection = !(window.getSelection()?.isCollapsed ?? true)
-      if (mod && e.key.toLowerCase() === 'c' && live.current.selection.length && !hasTextSelection) {
+      if (mod && e.key.toLowerCase() === 'a' && !e.shiftKey && !hasTextSelection) {
+        // Figma/Canva: select everything. Press again, with all already selected, to delete all.
+        e.preventDefault()
+        const action = selectAllAction({ allIds: live.current.graph.nodes.map((n) => n.id), selected: live.current.selection, canEdit })
+        if (action === 'delete-all') deleteAllNodes()
+        else if (action === 'select-all') {
+          const n = selectAllNodes()
+          if (n) showToastRef.current(canEdit ? `Selected all ${n} nodes · Cmd+A again to delete, or press Delete` : `Selected all ${n} nodes`)
+        }
+      } else if (mod && (e.key === '=' || e.key === '+')) {
+        e.preventDefault()
+        camera.zoomBy(1.25)
+      } else if (mod && e.key === '-') {
+        e.preventDefault()
+        camera.zoomBy(0.8)
+      } else if (mod && e.key === '0') {
+        // Cmd/Ctrl+0: fit the board to the screen (Figma's zoom-to-fit).
+        e.preventDefault()
+        if (live.current.graph.clusters.length) fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 })
+      } else if (mod && e.key.toLowerCase() === 'g' && canEdit && !e.shiftKey) {
+        e.preventDefault()
+        groupSelection()
+      } else if (mod && e.key.toLowerCase() === 'c' && live.current.selection.length && !hasTextSelection) {
         e.preventDefault()
         copySelection()
       } else if (mod && e.key.toLowerCase() === 'v' && clipboard && canEdit) {
@@ -993,7 +1116,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [copySelection, pasteClipboard, duplicateSelection, canEdit])
+  }, [copySelection, pasteClipboard, duplicateSelection, selectAllNodes, deleteAllNodes, groupSelection, camera, fitBounds, canEdit])
   const buildCommands = (): Command[] => {
     const act = (id: string, label: string, run: () => void, hint?: string): Command => ({ id, label, group: 'Action', hint, run })
     const sel = live.current.selectedNodeId
@@ -1014,6 +1137,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       act('undo', 'Undo', () => historyRef.current?.undo(), 'Ctrl+Z'),
       act('redo', 'Redo', () => historyRef.current?.redo(), 'Shift+Ctrl+Z'),
       act('fit', 'Fit to screen', () => graph.clusters.length && fitBounds(clusterBounds(graph.clusters), { pad: 90 })),
+      act('toggle-toolbar', toolbarCollapsed ? 'Show the toolbar' : 'Hide the toolbar', () => toggleToolbar()),
       act('zoom-in', 'Zoom in', () => camera.zoomBy(1.25)),
       act('zoom-out', 'Zoom out', () => camera.zoomBy(0.8)),
       act('continue', 'Continue learning', continueLearning),
@@ -1023,6 +1147,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       ...(sel ? [act('copy', 'Copy selection', () => copySelection(), 'Cmd C')] : []),
       ...(sel && canEdit ? [act('duplicate', 'Duplicate selection', () => duplicateSelection(), 'Cmd D')] : []),
       ...(clipboard && canEdit ? [act('paste', 'Paste', () => pasteClipboard(), 'Cmd V')] : []),
+      ...(canEdit && graph.nodes.length ? [act('select-all', 'Select all nodes', () => { const n = selectAllNodes(); if (n) showToast(`Selected all ${n} nodes`) }, 'Cmd A')] : []),
+      ...(canEdit && graph.nodes.length ? [act('group', 'Group selection into a box', () => groupSelection(), 'Cmd G')] : []),
+      ...(canEdit && graph.nodes.length ? [act('delete-all', 'Delete all nodes', () => deleteAllNodes(), 'Cmd A, Cmd A')] : []),
     ]
     for (const c of graph.clusters) list.push({ id: `box-${c.id}`, label: `Zoom to box: ${c.name}`, group: 'Box', run: () => fitBounds({ x: c.x, y: c.y, w: c.w, h: c.h }, { pad: 120 }) })
     for (const n of graph.nodes) {
@@ -1165,13 +1292,25 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             {boxDraft && <div className="cluster-draft" style={{ left: boxDraft.x, top: boxDraft.y, width: boxDraft.w, height: boxDraft.h }} />}
             {graph.clusters.map((c) => {
               const cov = coverage.perCluster.find((p) => p.cluster.id === c.id)!
+              const bx = boxDragPos?.id === c.id ? boxDragPos.x : c.x
+              const by = boxDragPos?.id === c.id ? boxDragPos.y : c.y
               return (
                 <div
                   key={c.id}
                   data-cluster-id={c.id}
                   onContextMenu={onBoxMenu(c.id)}
-                  className={`cluster ${c.unlocked ? '' : 'is-locked'}`}
-                  style={{ left: c.x, top: c.y, width: c.w, height: c.h, '--c': THEME_COLOR[c.theme] } as CSSProperties}
+                  className={`cluster ${c.unlocked ? '' : 'is-locked'}${canEdit && tool === 'select' ? ' is-draggable' : ''}${boxDragPos?.id === c.id ? ' is-dragging' : ''}`}
+                  style={{ left: bx, top: by, width: c.w, height: c.h, '--c': THEME_COLOR[c.theme] } as CSSProperties}
+                  onPointerDown={(e) => {
+                    // Drag the box (and the nodes inside it) when you press its frame with the Select tool.
+                    // Presses on a node, the name field, or a resize handle are handled by those elements.
+                    if (!canEdit || tool !== 'select') return
+                    const t = e.target as HTMLElement
+                    if (t.closest('[data-node-id]') || t.closest('.cluster-name') || t.closest('input') || t.closest('.cluster-resize')) return
+                    boxDrag.current = { id: c.id, x: c.x, y: c.y, childIds: live.current.graph.nodes.filter((n) => n.clusterId === c.id).map((n) => n.id) }
+                    setBoxDragPos({ id: c.id, x: c.x, y: c.y })
+                    camera.startItemDrag(boxDragId(c.id), e)
+                  }}
                 >
                   <div className="cluster-label">
                     <span className="cluster-dot" />
@@ -1308,6 +1447,16 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     {blockedIds.has(n.id) && <span className="node-blocked" title="Blocked by an unfinished dependency">⛔ Blocked</span>}
                     {detailed && n.comments.length > 0 && <span className="node-comments">💬 {n.comments.length}</span>}
                   </div>
+                  {(() => {
+                    const media = mediaKindOf(n)
+                    if (!media) return null
+                    const ph = placeholderPageUrl(media, mediaMeta(media).label)
+                    return (
+                      <div className="node-media" style={{ aspectRatio: String(ph.aspect) }}>
+                        <img src={ph.url} alt={`${mediaMeta(media).label} placeholder`} draggable={false} loading="lazy" />
+                      </div>
+                    )
+                  })()}
                   {editing?.kind === 'node' && editing.id === n.id ? (
                     <InlineEdit initial={n.title} label="Node title" onCancel={() => { setEditing(null); focusNodeSoon(n.id) }} onCommit={(v) => {
                       setEditing(null)
@@ -1417,6 +1566,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             </span>
           </button>
           <div className="hud-actions">
+            <button className="search-btn panel" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Meta+F Control+F" title="Search nodes, boxes and actions (⌘F)">
+              <span aria-hidden className="search-ico">🔍</span>
+              <span className="search-label">Search</span>
+              <kbd className="search-kbd">⌘F</kbd>
+            </button>
             <OnlineAvatars
               members={onlineMembers}
               meUserId={me.userId}
@@ -1568,7 +1722,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           </div>
         )}
         <Minimap graph={graph} camRef={camera.camRef} onJump={(wx, wy) => focusOn(wx, wy, camera.camRef.current.targetScale)} />
-        <Toolbar tool={tool} onTool={setTool} canEdit={canEdit} onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai'))} />
+        <Toolbar tool={tool} onTool={setTool} canEdit={canEdit} onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai'))} collapsed={toolbarCollapsed} onToggle={toggleToolbar} />
 
         <footer className="hud-bottom">
           <div className="hints panel">
@@ -1591,7 +1745,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         {briefNode && (
           <NodeBrief
             node={briefNode}
-            cluster={graph.clusters.find((c) => c.id === briefNode.clusterId)!}
+            cluster={graph.clusters.find((c) => c.id === briefNode.clusterId)}
+            onPatchText={(patch) => run([{ op: 'update_node', id: briefNode.id, patch }])}
+            onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai', { detail: { nodes: [{ id: briefNode.id, title: briefNode.title }] } }))}
             status={effectiveStatus(briefNode)}
             layerLabel={layerLabel}
             connections={briefConnections}

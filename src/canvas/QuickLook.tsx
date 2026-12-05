@@ -4,6 +4,7 @@ import { Sources } from './Sources'
 import type { KanvasApi } from '../shared/api'
 import type { ViewNode } from '../types'
 import { NodeFieldsEditor } from './NodeFieldsEditor'
+import { mediaKindOf, mediaMeta, placeholderPageUrl } from './mediaNode'
 import './quick-look.css'
 
 /**
@@ -23,6 +24,8 @@ export function QuickLook({ node, boxName, connections, blocked, onJump, onOpenB
   onAskAssistant?: () => void
 }) {
   const status = node.status
+  const media = mediaKindOf(node)
+  const mediaPage = media ? placeholderPageUrl(media, mediaMeta(media).label) : null
   return (
     <article className="quick-look">
       <header>
@@ -35,6 +38,16 @@ export function QuickLook({ node, boxName, connections, blocked, onJump, onOpenB
           <span className="ql-status"><i style={{ background: STATUS_COLOR[status] }} />{STATUS_LABEL[status]}</span>
         </div>
       </header>
+      {mediaPage && (
+        <div className="ql-media" style={{ aspectRatio: String(mediaPage.aspect) }}>
+          <img src={mediaPage.url} alt={`${mediaMeta(media!).label} — ${node.title}`} draggable={false} />
+          <p className="ql-media-note">
+            {media === 'link'
+              ? 'Add a URL in the brief to open the link here.'
+              : `Empty ${mediaMeta(media!).label.toLowerCase()} placeholder. Attach a file to show the real page.`}
+          </p>
+        </div>
+      )}
       {node.takeaway && <p className="ql-takeaway">{node.takeaway}</p>}
       {node.content ? (
         node.content.split(/\n{2,}/).map((para, i) => <p key={i} className="ql-body">{para}</p>)

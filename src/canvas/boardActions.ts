@@ -6,14 +6,16 @@
 import type { Op } from '../shared/ops'
 import type { EdgeLabel } from '../shared/types'
 import type { BoardSnapshot, Cluster, ClusterTheme, GraphEdge, GraphNode, Id, NodeKind } from '../shared/types'
+import { LIMITS } from '../shared/ops'
 import { NODE_H, NODE_W } from '../theme'
 
 export const newId = (): Id => crypto.randomUUID()
 
 const THEMES: ClusterTheme[] = ['emerald', 'indigo', 'amber', 'teal']
-const WORLD_MIN = 40
-const WORLD_MAX_X = 2920
-const WORLD_MAX_Y = 2060
+// Borderless canvas: placement/clamp bounds follow the C-1 contract's world, not a tight box.
+const WORLD_MIN = 0
+const WORLD_MAX_X = LIMITS.world.maxX - NODE_W
+const WORLD_MAX_Y = LIMITS.world.maxY - NODE_H
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
 export interface Built {
@@ -57,6 +59,21 @@ export function newNodeAt(board: BoardSnapshot, x: number, y: number, o: NewNode
 /** A sticky note or a bare text label (kind 'note'), which don't count towards coverage. */
 export const newNoteAt = (board: BoardSnapshot, x: number, y: number, text: boolean): Built =>
   newNodeAt(board, x, y, text ? { kind: 'note', title: 'Text', type: 'Text' } : { kind: 'note', title: 'Note' })
+
+/**
+ * A manual media node (image / pdf / pptx / link) at a world point — created
+ * WITHOUT any AI. It stores as the shared `file`/`link` kind; `type` names the
+ * media so the placeholder and reading window know what to draw. No real file is
+ * attached yet, so it shows a blank page frame until one is (U16).
+ */
+export function newMediaNodeAt(
+  board: BoardSnapshot,
+  x: number,
+  y: number,
+  media: { kind: NodeKind; type: string; label: string },
+): Built {
+  return newNodeAt(board, x, y, { kind: media.kind, type: media.type, title: media.label })
+}
 
 /** An op that grows a box just enough to hold a node placed at (x, y), or none if it already fits. */
 function growBoxOps(board: BoardSnapshot, clusterId: Id | null, x: number, y: number): Op[] {
