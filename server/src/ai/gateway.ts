@@ -39,7 +39,7 @@ export const DEFAULT_MODEL: ModelRef = { provider: 'anthropic', model: 'claude-o
 /** At $0.10 per million input tokens, a fortieth of Opus 5.5, so the check stays well under 30% of a job (U14). */
 export const DEFAULT_CHECK_MODELS: Partial<Record<Provider, string>> = { anthropic: 'claude-haiku-5-5' }
 /** The fact-check reads and labels; it needs little thinking. */
-const CHECK_EFFORT: Effort = 'low'
+export const CHECK_EFFORT: Effort = 'low'
 
 export const DEFAULT_ADAPTERS: Partial<Record<Provider, AdapterFactory>> = {
   anthropic: (o) => new AnthropicAdapter(o),
