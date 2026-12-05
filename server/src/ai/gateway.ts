@@ -157,9 +157,9 @@ export function createModelRouter(deps: {
           : new HttpError('internal', 'AI is not configured on this server')
       }
       const adapter = withTaskEffort(factory, { model: ref.model, apiKey }, config.effort, config.effortByTask ?? {})
-      // Only a cheaper model: on the job's own model the check could cost as much as the map.
+      // The check always runs on the cheap model set for it, also when the job runs on that model: then both are cheap.
       const checkModel = config.checkModels?.[ref.provider]
-      return checkModel && checkModel !== ref.model ? withChecker(adapter, factory({ model: checkModel, apiKey, effort: CHECK_EFFORT })) : adapter
+      return checkModel ? withChecker(adapter, factory({ model: checkModel, apiKey, effort: CHECK_EFFORT })) : adapter
     },
   }
 }
