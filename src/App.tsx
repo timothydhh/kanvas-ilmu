@@ -46,9 +46,10 @@ import { PLACE_TOOLS, TOOL_BY_KEY, type Tool } from './canvas/tools'
 import { ExpandCard } from './ui/ExpandCard'
 import type { Rect } from './ui/expandMath'
 import {
-  addConnectedNode, addSiblingNode, branchOut, connectNodes, copyNodes, groupIntoBox, LINK_LABELS, newNoteAt, nodesInRect, pasteNodes, snapPosition, deleteNodes, BOX_THEMES, deleteBox, type Clipboard, deleteNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
+  addConnectedNode, addSiblingNode, branchOut, connectNodes, copyNodes, groupIntoBox, LINK_LABELS, newNoteAt, nodesInRect, pasteNodes, snapPosition, deleteNodes, BOX_THEMES, deleteBox, type Clipboard, deleteNode, newBoxAt, newNodeAt, newMediaNodeAt, recolorBox, renameBox, renameNode,
   type Built,
 } from './canvas/boardActions'
+import { MEDIA_KINDS, mediaKindOf, mediaMeta, placeholderPageUrl } from './canvas/mediaNode'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
 import type {
   ViewCluster,
@@ -514,6 +515,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             { id: 'new-node', label: 'New node here', onSelect: () => created(newNodeAt(board, t.at.x, t.at.y), 'node', true) },
             { id: 'rename', label: 'Rename box', onSelect: () => setEditing({ kind: 'box', id: box.id }) },
           )
+          MEDIA_KINDS.forEach((m) => {
+            const meta = mediaMeta(m)
+            items.push({ id: `new-${m}`, label: `${meta.icon} New ${meta.label.toLowerCase()} here`, onSelect: () => created(newMediaNodeAt(board, t.at.x, t.at.y, meta), 'node', true) })
+          })
           BOX_THEMES.filter((th) => th !== box.theme).forEach((th, i) =>
             items.push({ id: `color-${th}`, label: `Color: ${th}`, separatorBefore: i === 0, onSelect: () => run(recolorBox(box.id, th)) }),
           )
@@ -530,6 +535,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           { id: 'new-node', label: 'New node here', onSelect: () => created(newNodeAt(board, t.at.x, t.at.y), 'node', true) },
           { id: 'new-box', label: 'New box here', onSelect: () => created(newBoxAt(board, t.at.x, t.at.y), 'box', true) },
         )
+        MEDIA_KINDS.forEach((m, i) => {
+          const meta = mediaMeta(m)
+          items.push({ id: `new-${m}`, label: `${meta.icon} New ${meta.label.toLowerCase()} here`, separatorBefore: i === 0, onSelect: () => created(newMediaNodeAt(board, t.at.x, t.at.y, meta), 'node', true) })
+        })
         if (clipboard) items.push({ id: 'paste', label: `Paste ${clipboard.nodes.length} node${clipboard.nodes.length > 1 ? 's' : ''} here`, shortcut: 'Cmd V', onSelect: () => pasteClipboard(t.at) })
       }
       if (canEdit) items.push({ id: 'layout', label: 'Auto-layout board', separatorBefore: items.length > 0, onSelect: () => void autoLayout() })
@@ -1299,6 +1308,16 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     {blockedIds.has(n.id) && <span className="node-blocked" title="Blocked by an unfinished dependency">⛔ Blocked</span>}
                     {detailed && n.comments.length > 0 && <span className="node-comments">💬 {n.comments.length}</span>}
                   </div>
+                  {(() => {
+                    const media = mediaKindOf(n)
+                    if (!media) return null
+                    const ph = placeholderPageUrl(media, mediaMeta(media).label)
+                    return (
+                      <div className="node-media" style={{ aspectRatio: String(ph.aspect) }}>
+                        <img src={ph.url} alt={`${mediaMeta(media).label} placeholder`} draggable={false} loading="lazy" />
+                      </div>
+                    )
+                  })()}
                   {editing?.kind === 'node' && editing.id === n.id ? (
                     <InlineEdit initial={n.title} label="Node title" onCancel={() => { setEditing(null); focusNodeSoon(n.id) }} onCommit={(v) => {
                       setEditing(null)
