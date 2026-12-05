@@ -62,6 +62,7 @@ import {
 import { selectAllAction } from './canvas/selectAll'
 import { MEDIA_KINDS, mediaKindOf, mediaMeta, placeholderPageUrl } from './canvas/mediaNode'
 import { useNodeImages } from './canvas/useNodeImages'
+import { recordsByNode } from './canvas/commentSync'
 import { fileToDataUrl, IMAGE_ACCEPT, IMAGE_MIME, isImageUrl, withinLimit } from './canvas/nodeImages'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
 import type {
@@ -146,6 +147,8 @@ interface CanvasProps {
   project?: Project
   /** Sharing endpoints (members, invites). When present with a project, the canvas shows a Share button. */
   sharing?: import('./shared/api').KanvasApi['sharing']
+  /** Server-backed node comments (K7, #141). Absent on the mock API, which keeps comments in local state only. */
+  comments?: import('./shared/api').KanvasApi['comments']
   /** An AI proposal to show as ghost cards. Nothing is added until the user accepts. */
   proposal?: { jobId: string; batch: OpBatch; accept?: boolean }
   /** Called once the user has decided on the proposal. */
@@ -165,7 +168,7 @@ type CtxTarget =
  */
 const fallbackRealtime = createMockRealtime(true)
 
-function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal: shellProposal, onProposalResolved: shellResolved, ai, files, realtime, me, project, sharing }: CanvasProps) {
+function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal: shellProposal, onProposalResolved: shellResolved, ai, files, realtime, me, project, sharing, comments: commentsApi }: CanvasProps) {
   const snapshot = useBoardSnapshot(store)
   // Apply teammates' saved edits live (U25-A) + presence & cursors (U20-A).
   const liveBoard = useLiveBoard(store, realtime ?? fallbackRealtime, me)
@@ -176,6 +179,57 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   )
   const progress = useProgress(progressStore)
   const [comments, setComments] = useState(initialComments)
+  // A2.3: when the API has server-backed comments (K7, #141), load the board's
+  // comments on open so they survive reloads and show other people's threads.
+  // The mock/demo API has no `comments`; the local state above is the fallback.
+  useEffect(() => {
+    if (!commentsApi) return
+    let live = true
+    void commentsApi
+      .list(store.boardId)
+      .then((records) => {
+        if (live) setComments(recordsByNode(records))
+      })
+      .catch(() => {
+        /* keep whatever is in local state if the fetch fails */
+      })
+    return () => {
+      live = false
+    }
+  }, [commentsApi, store.boardId])
+  // A2.3: add / reply / resolve persist through the server when it has the
+  // comments API, re-reading the board's list so every client converges;
+  // otherwise they fall back to a local optimistic update (mock/demo path).
+  const reloadComments = useCallback(() => {
+    if (!commentsApi) return
+    void commentsApi
+      .list(store.boardId)
+      .then((records) => setComments(recordsByNode(records)))
+      .catch(() => {})
+  }, [commentsApi, store.boardId])
+  const addComment = useCallback(
+    (nodeId: string, text: string, parentId?: string) => {
+      if (commentsApi) {
+        void commentsApi.add(store.boardId, { nodeId, text, parentId }).then(reloadComments).catch(() => {})
+        return
+      }
+      setComments((cs) => ({
+        ...cs,
+        [nodeId]: [...(cs[nodeId] ?? []), { id: crypto.randomUUID(), author: 'You', text, parentId, timestamp: new Date().toISOString() }],
+      }))
+    },
+    [commentsApi, store.boardId, reloadComments],
+  )
+  const resolveComment = useCallback(
+    (nodeId: string, id: string) => {
+      if (commentsApi) {
+        void commentsApi.resolve(id, true).then(reloadComments).catch(() => {})
+        return
+      }
+      setComments((cs) => ({ ...cs, [nodeId]: (cs[nodeId] ?? []).map((c) => (c.id === id ? { ...c, resolved: true } : c)) }))
+    },
+    [commentsApi, reloadComments],
+  )
   /** The running expand job from a node brief shortcut, so closing the brief or leaving the board can cancel it. */
   const expandCtrl = useRef<AbortController | null>(null)
   const [expanding, setExpanding] = useState(false)
@@ -2154,15 +2208,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             busy={expanding}
             fileApi={files}
             onSpawn={(kind, snippet) => void expandNode(briefNode.id, kind, snippet)}
-            onAddComment={(text) =>
-              setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { id: crypto.randomUUID(), author: 'You', text, timestamp: new Date().toISOString() }] }))
-            }
-            onReplyComment={(parentId, text) =>
-              setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { id: crypto.randomUUID(), author: 'You', text, parentId, timestamp: new Date().toISOString() }] }))
-            }
-            onResolveComment={(id) =>
-              setComments((cs) => ({ ...cs, [briefNode.id]: (cs[briefNode.id] ?? []).map((c) => (c.id === id ? { ...c, resolved: true } : c)) }))
-            }
+            onAddComment={(text) => addComment(briefNode.id, text)}
+            onReplyComment={(parentId, text) => addComment(briefNode.id, text, parentId)}
+            onResolveComment={(id) => resolveComment(briefNode.id, id)}
             onFocusNode={(id) => {
               const n = nodeById.get(id)
               if (!n) return
@@ -2400,6 +2448,7 @@ export function BoardView({ boardId, api, focusNodeId, proposal, onProposalResol
       me={me}
       project={state.project}
       sharing={api.sharing}
+      comments={api.comments}
     />
   )
 }

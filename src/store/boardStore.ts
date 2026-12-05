@@ -27,6 +27,8 @@ export type BoardApi = Pick<KanvasApi, 'boards'> & {
   files?: Pick<KanvasApi['files'], 'get' | 'pages'>
   /** The live channel (K6), when the API has one. Absent on the mock API. */
   realtime?: KanvasApi['realtime']
+  /** Server-backed node comments (K7, #141). When present the discussion panel persists through it; absent on the mock API. */
+  comments?: KanvasApi['comments']
 }
 type Unsubscribe = () => void
 
