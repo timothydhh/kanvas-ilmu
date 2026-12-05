@@ -32,6 +32,15 @@ describe('answerSources', () => {
     expect(answerSources({ snapshot: board, message: 'where does the krebs cycle run?', reply: 'In the matrix.', about: [] })).toEqual([])
   })
 
+  it('counts a node as named when the answer uses the part of its title before its brackets', () => {
+    const calvin: BoardSnapshot = { clusters: [], edges: [], nodes: [node('c', 'Calvin cycle (light-independent reactions)', { sources: [{ fileId: 'f1', page: 2 }] })] }
+    const cited = answerSources({ snapshot: calvin, message: 'What is the Calvin cycle?', reply: 'The Calvin cycle builds sugar from CO2 in the stroma.', about: [] })
+    expect(cited).toEqual([
+      { kind: 'node', nodeId: 'c' },
+      { kind: 'file', fileId: 'f1', page: 2 },
+    ])
+  })
+
   it('adds an attached file, leaves out sources that are not files, and is empty for general knowledge', () => {
     expect(answerSources({ snapshot: board, message: 'what is this note?', reply: 'A note.', about: ['note'], fileId: 'f9' })).toEqual([
       { kind: 'node', nodeId: 'note' },

@@ -1,7 +1,7 @@
 import type { AiCitation } from '../../../../src/shared/ai'
 import type { BoardSnapshot, Id } from '../../../../src/shared/types'
 import type { FriendIntent } from '../friend/prompt'
-import { normalizeText, searchBoard } from '../friend/search'
+import { normalizeText, searchBoard, titleForms } from '../friend/search'
 
 /** Most nodes one answer cites; each may bring its pages along. */
 export const MAX_CITED_NODES = 4
@@ -23,13 +23,14 @@ export interface AnswerBasis {
 
 /**
  * What a Friend answer rests on (U14): the nodes it is about, each followed by the file pages it cites, then an
- * attached file. A node the question matches counts only when the answer names it, so a passing match isn't cited.
+ * attached file. A node the question matches counts only when the answer names it (its title, or the part before or
+ * inside the title's brackets), so a passing match isn't cited.
  * Empty means general knowledge.
  */
 export function answerSources(b: AnswerBasis): AiCitation[] {
   const reply = ` ${words(b.reply)} `
   const named = searchBoard(b.snapshot, b.message, { kinds: ['node'], limit: 5, minScore: 0.5 })
-    .filter((m) => words(m.title).length > 2 && reply.includes(` ${words(m.title)} `))
+    .filter((m) => titleForms(m.title).some((f) => words(f).length > 2 && reply.includes(` ${words(f)} `)))
     .map((m) => m.id)
   const nodes = [...new Set([...b.about, ...named])].flatMap((id) => b.snapshot.nodes.filter((n) => n.id === id)).slice(0, MAX_CITED_NODES)
 

@@ -1,5 +1,6 @@
 import type { AiJobRequest, AssistantRequest, ExpandMode } from '../../../../src/shared/ai'
 import type { BoardSnapshot, GraphNode, Id } from '../../../../src/shared/types'
+import { titleForms } from '../friend/search'
 
 /** The `chat` job's own limit on a message. A longer one is pasted material, so it becomes a map. */
 export const CHAT_MESSAGE_LIMIT = 10_000
@@ -25,6 +26,12 @@ const OUTLINE_LINE = /^\s*(?:#{1,6}\s+\S|[-*+]\s+\S|\d+[.)]\s+\S)/
 const HEADING = /^\s*#{1,6}\s+\S/
 
 const normal = (s: string) => s.toLowerCase().replace(/^(?:the|a|an)\s+/, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+
+/** The node titled `term`: the whole title first, then the part before or inside its brackets. */
+function titled(snapshot: BoardSnapshot, term: string): GraphNode | undefined {
+  const want = normal(term)
+  return snapshot.nodes.find((n) => normal(n.title) === want) ?? snapshot.nodes.find((n) => titleForms(n.title).some((f) => normal(f) === want))
+}
 
 /** The term a question asks about: "What is the Calvin cycle?" gives "the Calvin cycle"; "explain this" gives nothing. */
 export function questionTerm(message: string): string | null | undefined {
@@ -75,8 +82,8 @@ export function routeMessage(req: AssistantRequest, snapshot: BoardSnapshot, con
   if (node && !files.length && (ANALOGY.test(message) || (EXAMPLE.test(message) && GIVE.test(message)))) return expand(expandMode(message))
   const term = questionTerm(message)
   if (term !== undefined && !files.length) {
-    // The selected node, or else a node titled exactly what the question asks about.
-    const about = node ?? (term ? snapshot.nodes.find((n) => normal(n.title) === normal(term)) : undefined)
+    // The selected node, or else a node titled what the question asks about ("Calvin cycle (…)" counts for "Calvin cycle").
+    const about = node ?? (term ? titled(snapshot, term) : undefined)
     if (about) return { rule: 'explain', request: { ...base, kind: 'explain_term', nodeId: about.id, term: term ?? about.title.slice(0, TERM_LIMIT), action: 'explain' } }
   }
   if (node && !files.length && EXPAND.test(message)) return expand('deeper')
