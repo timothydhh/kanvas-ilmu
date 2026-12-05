@@ -239,7 +239,22 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
     files: {
       upload,
       get: (fileId) => call<FileRef>('GET', `/files/${enc(fileId)}`),
-      pages: (fileId) => call<FilePage[]>('GET', `/files/${enc(fileId)}/pages`),
+      // The server answers 202 with [] while it is still drawing a new file's pages; ask again for up to 3 minutes.
+      async pages(fileId) {
+        const deadline = Date.now() + 180_000
+        for (;;) {
+          const t = await token()
+          let res: Response
+          try {
+            res = await fetchImpl(`${root}/files/${enc(fileId)}/pages`, { headers: { Authorization: `Bearer ${t}` } })
+          } catch {
+            throw apiError('offline', "Can't reach the server. Check your connection.")
+          }
+          if (!res.ok) throw await errorFrom(res)
+          if (res.status !== 202 || Date.now() > deadline) return (await res.json()) as FilePage[]
+          await new Promise((r) => setTimeout(r, 4000))
+        }
+      },
     },
     ai,
     realtime: auth.realtime,

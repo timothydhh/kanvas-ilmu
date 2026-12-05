@@ -232,3 +232,24 @@ describe('text extraction on upload (C1.2, #125)', () => {
     }
   })
 })
+
+describe('page images drawn in the background after upload (#186)', () => {
+  it('queues render_pages on a PDF upload, so the pages are stored before anyone asks', async () => {
+    const { createQueue } = await import('../queue/queue')
+    const { registerRenderPagesJob } = await import('./pages')
+    const { makePdf } = await import('../ai/extract/testFiles')
+    const queue = createQueue(t.sql)
+    registerRenderPagesJob(queue, { sql: t.sql, storage })
+    queue.handle('extract_file', async () => {})
+    const appQ = createApp(loadConfig({ NODE_ENV: 'test', MAX_FILE_BYTES: '200000' }), { verifyToken, sql: t.sql, storage, queue })
+    const form = new FormData()
+    form.append('file', new File([makePdf([['One'], ['Two'], ['Three']])], 'three.pdf', { type: 'application/pdf' }))
+    const ref = (await (await appQ.request(`/projects/${projectId}/files`, { method: 'POST', headers: { Authorization: `Bearer ${ANA}` }, body: form })).json()) as FileRef
+    expect(storage.objects.has(`${projectId}/${ref.id}.pages/manifest.json`)).toBe(false)
+    while (await queue.runOnce()) { /* run the queued tasks */ }
+    expect(storage.objects.has(`${projectId}/${ref.id}.pages/manifest.json`)).toBe(true)
+    const res = await appQ.request(`/files/${ref.id}/pages`, { headers: { Authorization: `Bearer ${BO}` } })
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as unknown[]).length).toBe(3)
+  })
+})
