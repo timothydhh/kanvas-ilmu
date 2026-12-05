@@ -108,6 +108,10 @@ export interface SubCanvasItem {
   fileName?: string
   /** U4: 1-based page/slide number within `fileName`. */
   page?: number
+  /** U4: the rendered page/slide image (signed URL from the file API, U16). Absent = show the text card. */
+  imageUrl?: string
+  /** Page aspect ratio (width / height), so the card thumbnail and the popup window match the page. Default 4/3. */
+  aspect?: number
 }
 
 export interface SubCanvasState {

@@ -36,6 +36,27 @@ const KIND_WORD: Record<MaterialKind, string> = { ppt: 'Slide', photo: 'Diagram'
 const STAGES: SubStage[] = ['Input', 'Core Concept', 'Output']
 const THEMES: ClusterTheme[] = ['emerald', 'indigo', 'amber', 'teal']
 
+/** A lightweight placeholder page image (data URL) so slides/diagrams show a page in the demo.
+ *  Real page renders replace this via the file API (U16); the UI uses imageUrl either way. */
+function placeholderPage(kind: MaterialKind, label: string, accent: string): { url: string; aspect: number } | null {
+  if (kind === 'notes') return null // notes stay text cards
+  const aspect = kind === 'ppt' ? 16 / 9 : 4 / 3 // slides are wide, diagrams ~4:3
+  const w = 320
+  const hgt = Math.round(w / aspect)
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hgt}" viewBox="0 0 ${w} ${hgt}">`
+    + `<rect width="100%" height="100%" fill="#ffffff"/>`
+    + `<rect width="100%" height="8" fill="${accent}"/>`
+    + `<rect x="20" y="28" width="${w - 120}" height="18" rx="4" fill="#1f2937"/>`
+    + `<rect x="20" y="60" width="${w - 48}" height="9" rx="3" fill="#cbd5e1"/>`
+    + `<rect x="20" y="78" width="${w - 80}" height="9" rx="3" fill="#cbd5e1"/>`
+    + `<rect x="20" y="96" width="${w - 120}" height="9" rx="3" fill="#cbd5e1"/>`
+    + `<text x="20" y="${hgt - 16}" font-family="system-ui" font-size="12" fill="${accent}">${label}</text>`
+    + `</svg>`
+  return { url: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`, aspect }
+}
+
+const ACCENT_HEX: Record<ClusterTheme, string> = { emerald: '#059669', amber: '#d97706', indigo: '#4f46e5', teal: '#0d9488' }
+
 /** Deterministic material for one node. Each node gets its own set of cards. */
 export function buildSubItems(node: { id: string; title: string; takeaway: string }, kind: MaterialKind): SubCanvasItem[] {
   const h = hash(node.id + kind)
@@ -43,6 +64,8 @@ export function buildSubItems(node: { id: string; title: string; takeaway: strin
   return Array.from({ length: count }, (_, i) => {
     const template = TEMPLATES[kind][i]
     const stage = STAGES[Math.min(2, Math.floor((i * 3) / count))]
+    const accent = THEMES[(h + i) % THEMES.length]
+    const page = placeholderPage(kind, `${KIND_WORD[kind]} ${i + 1}`, ACCENT_HEX[accent])
     return {
       id: `${node.id}-${kind}-${i}`,
       order: i,
@@ -50,11 +73,13 @@ export function buildSubItems(node: { id: string; title: string; takeaway: strin
       badge: `${KIND_WORD[kind]} ${i + 1} • ${template}`,
       title: `${template}: ${node.title}`,
       desc: i === 0 ? node.takeaway : `${template} for ${node.title}, ${stage.toLowerCase()} stage.`,
-      accent: THEMES[(h + i) % THEMES.length],
+      accent,
       x: 0,
       y: 0,
       sourceNodeId: node.id,
       sourceTitle: node.title,
+      ...(kind !== 'notes' ? { fileName: `${node.title}.${kind === 'ppt' ? 'pptx' : 'pdf'}`, page: i + 1 } : {}),
+      ...(page ? { imageUrl: page.url, aspect: page.aspect } : {}),
     }
   })
 }

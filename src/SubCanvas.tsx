@@ -156,11 +156,16 @@ export default function SubCanvas({ sub, setSub, onExit, onPin }: Props) {
           {sub.items.map((it) => (
             <div
               key={it.id}
-              className={`sub-card theme-${it.accent}`}
+              className={`sub-card theme-${it.accent}${it.imageUrl ? ' has-page' : ''}`}
               style={{ left: it.x, top: it.y, width: CARD_W, minHeight: CARD_H }}
               onPointerDown={(e) => camera.startItemDrag(it.id, e)}
               onDoubleClick={() => setLightbox(it)}
             >
+              {it.imageUrl && (
+                <div className="sub-page" style={{ aspectRatio: String(it.aspect ?? 4 / 3) }}>
+                  <img src={it.imageUrl} alt={`${it.title} — page ${it.page ?? ''}`} loading="lazy" draggable={false} />
+                </div>
+              )}
               <span className="sub-badge">{it.badge}</span>
               <h3>{it.title}</h3>
               <p>{it.desc}</p>
@@ -213,12 +218,22 @@ export default function SubCanvas({ sub, setSub, onExit, onPin }: Props) {
 
       {lightbox && (
         <div className="modal-backdrop" onClick={() => setLightbox(null)}>
-          <div className={`lightbox panel theme-${lightbox.accent}`} onClick={(e) => e.stopPropagation()}>
+          <div
+            className={`lightbox panel theme-${lightbox.accent}${lightbox.imageUrl ? ' lightbox-page' : ''}`}
+            onClick={(e) => e.stopPropagation()}
+            style={lightbox.imageUrl ? { width: `min(90vw, ${Math.round(72 * (lightbox.aspect ?? 4 / 3))}vh)` } : undefined}
+          >
+            {lightbox.imageUrl && (
+              <div className="lightbox-page-img" style={{ aspectRatio: String(lightbox.aspect ?? 4 / 3) }}>
+                <img src={lightbox.imageUrl} alt={`${lightbox.title} — page ${lightbox.page ?? ''}`} draggable={false} />
+              </div>
+            )}
             <span className="sub-badge">{lightbox.badge}</span>
             <h2>{lightbox.title}</h2>
-            <p>{lightbox.desc}</p>
+            {!lightbox.imageUrl && <p>{lightbox.desc}</p>}
             <div className="lightbox-meta">
               <span className="chip">{lightbox.stage}</span>
+              {lightbox.fileName && <span className="muted">{lightbox.fileName}{lightbox.page ? ` · p.${lightbox.page}` : ''}</span>}
               <span className="muted">From: {lightbox.sourceTitle}</span>
             </div>
             <div className="lightbox-actions">
