@@ -23,8 +23,8 @@ export type BoardApi = Pick<KanvasApi, 'boards'> & {
   sharing?: KanvasApi['sharing']
   /** When present, the node brief's AI shortcuts call it, and the note window's Ask-AI uses `assistant`. */
   ai?: Pick<KanvasApi['ai'], 'run' | 'reportOutcome'> & Partial<Pick<KanvasApi['ai'], 'assistant'>>
-  /** When present, node sources can open the file at its page. */
-  files?: Pick<KanvasApi['files'], 'get'>
+  /** When present, node sources can open the file at its page, and slide cards show the real pages (`pages`, #186). */
+  files?: Pick<KanvasApi['files'], 'get' | 'pages'>
   /** The live channel (K6), when the API has one. Absent on the mock API. */
   realtime?: KanvasApi['realtime']
 }
