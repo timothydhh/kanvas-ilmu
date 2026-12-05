@@ -6,17 +6,18 @@ import { HttpError } from '../errors'
 import { checkAnswer, citedFile, noteAnswer, pagesOf, type SeenAnswer } from './check/answerCheck'
 import { factCheck } from './check/factCheck'
 import { dropKnownTitles } from './context'
-import { ExpandDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft } from './draft'
+import { ExpandDraftSchema, ExpandMaterialDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft } from './draft'
 import { focusOnProposal, friendTurn, openConversation, usageEvent, type FriendWork } from './friend/engine'
 import { ModelError, usageOfError, type ModelAdapter, type ModelUsage, type StructuredRequest } from './model'
 import type { AiBoard, AiCaller, AiConversation, AiFile, AiJobFinish, AiPorts, OutlineCachePort, OutlineKey } from './ports'
-import { EXPAND_SYSTEM, expandMessages, outlineMessages, outlineSystem, retryNote, type OutlineMaterial } from './prompts'
+import { expandMessages, expandSystem, outlineMessages, outlineSystem, retryNote, type OutlineMaterial } from './prompts'
 import type { ExtractedPage } from './extract/index'
 import { ExtractError, fileMaterial } from './extract/material'
 import { isImageFile } from './extract/index'
 import { fileHashOf, outlineCacheKey, readCachedOutline, storeOutline } from './outline'
 import { keepReadPages, nodePassages, readChunks } from './passages'
 import { BoxMapSchema } from './stream/boxes'
+import { CheckNotes } from './stream/checks'
 import { placeBoxes, type PlaceBoxesOptions } from './stream/placeBoxes'
 import { capture, streamMap, type StreamedMap } from './stream/streamMap'
 import { explainTerm } from './term/answer'
@@ -254,13 +255,19 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
       const node = board.snapshot.nodes.find((n) => n.id === expand.nodeId) as GraphNode
       const chunks = await nodePassages(ports.chunks, caller, board.snapshot, node, { selection: expand.selection, logError })
       const messages = expandMessages(board.snapshot, node, expand.mode, { selection: expand.selection, chunks })
-      const call = { task: 'expand', system: EXPAND_SYSTEM, messages, schema: ExpandDraftSchema, signal }
+      // Passages are the student's material, so with them expand keeps it primary and flags what may be wrong (C2.5).
+      const material = chunks.length > 0
+      const schema: StructuredRequest<ExpandDraft>['schema'] = material ? ExpandMaterialDraftSchema : ExpandDraftSchema
+      const call = { task: 'expand', system: expandSystem(material), messages, schema, signal }
       // A draft whose every node repeats a title already here is retried like an unusable outline.
       const usable = (output: ExpandDraft): Usable<ExpandDraft> =>
         dropKnownTitles(output.nodes, board.snapshot, node.id).kept.length ? { ok: true, value: output } : { ok: false, problems: ['Every new node repeated a title the message already lists.'] }
       const res = await generateWithRetry(model, call, usable, charge)
       if (res.retried) warnings.push(RETRIED)
-      yield* sendWhole(placeExpandDraft(res.value, node, expand.mode, newId, { snapshot: board.snapshot, warnings }))
+      const notes = new CheckNotes({ newId, room: () => true })
+      const placed = placeExpandDraft(res.value, node, expand.mode, newId, { snapshot: board.snapshot, warnings, origin: { by: turn ? 'friend' : 'ai', material }, notes })
+      warnings.push(...notes.finish())
+      yield* sendWhole(placed)
     } else if (request.kind === 'import_markdown') {
       const imported = markdownToDraft(request.markdown)
       if (!imported.draft.nodes.length) throw new StreamError('input_unreadable', 'No bullet points to import. Headings become boxes and the bullets under them become nodes.')

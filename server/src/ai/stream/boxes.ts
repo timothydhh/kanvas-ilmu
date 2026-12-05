@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { DRAFT_EDGE_LABELS, key, MAX_DRAFT_NODES, pages, takeaway, title } from '../draft'
+import { CheckSchema, DRAFT_EDGE_LABELS, key, MAX_CHECKS, MAX_DRAFT_NODES, pages, takeaway, title } from '../draft'
 import { JsonItems } from './jsonItems'
 
 /** Most boxes one streamed map may add; later ones are left out. */
@@ -7,30 +7,8 @@ export const MAX_STREAM_BOXES = 20
 
 const link = z.strictObject({ to: key, label: z.enum(DRAFT_EDGE_LABELS) })
 
-/** Most discrepancy checks one map may add (LX27); later ones are left out. */
-export const MAX_CHECKS = 3
-
-/** How the material and the model disagree (LX27). */
-export const CHECK_CASES = ['likely_error', 'interpretation', 'missing_context'] as const
-export type CheckCase = (typeof CHECK_CASES)[number]
-
-const checkText = (max: number) => z.string().trim().min(1).max(max)
-
-/**
- * A point where the model believes the material is wrong, disputed or missing context (LX27). Flat, with optional
- * fields only, so it converts to OpenAI's strict mode. The node keeps the material's version; this becomes a note.
- */
-export const CheckSchema = z.strictObject({
-  node: key.describe('Key of the node in this map that the point is about.'),
-  case: z
-    .enum(CHECK_CASES)
-    .describe('likely_error: you are confident the material has a factual mistake. interpretation: sources define or explain it differently. missing_context: it may be right in a context the material leaves out.'),
-  says: checkText(300).describe('What the material says, briefly.'),
-  alternative: checkText(300).describe('What you believe instead, or for missing_context the question to ask the student.'),
-  page: z.number().int().describe('The [page N] or [slide N] number where the material says it.').optional(),
-  reference: checkText(200).describe('Your own source for the alternative, such as a textbook or standard, if you can name one.').optional(),
-})
-export type Check = z.infer<typeof CheckSchema>
+// The check schema lives in draft.ts, so expand can use it too without an import cycle.
+export { CHECK_CASES, CheckSchema, MAX_CHECKS, type Check, type CheckCase } from '../draft'
 
 /**
  * One box of a streamed map (C1.5), written whole before the next. Each node carries its own links, so every
