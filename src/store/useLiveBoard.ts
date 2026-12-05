@@ -12,6 +12,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import type { BoardChannel, PresenceInfo, PresenceSelf, RealtimeApi } from '../shared/realtime'
+import { OP_SCHEMA_VERSION, type OpBatch } from '../shared/ops'
 import type { BoardStore } from './boardStore'
 
 export interface LiveBoardState {
@@ -35,7 +36,27 @@ export function useLiveBoard(store: BoardStore | null, realtime: RealtimeApi | u
       onCursor: ({ userId, pos }) => setCursors((prev) => ({ ...prev, [userId]: pos ?? undefined })),
     })
     channelRef.current = channel
+
+    // Mock path only: the real server broadcasts saved batches itself, but the
+    // in-memory/cross-tab mock has no server, so this client broadcasts its own
+    // committed batches to peers once they confirm. Detected by `broadcastOps`.
+    const broadcastOps = (realtime as { broadcastOps?: (boardId: string, e: { batch: OpBatch; version: number }) => void }).broadcastOps
+    const offCommit = broadcastOps
+      ? store.onCommit((c) => {
+          // After the local commit flushes, the store's version is the batch's server version.
+          void store.flush().then(() => {
+            const batch: OpBatch = {
+              batchId: c.batchId, schemaVersion: OP_SCHEMA_VERSION, boardId: store.boardId,
+              author: { type: 'user', id: me.userId }, ops: c.ops, state: 'applied',
+              baseVersion: store.getVersion() - 1, createdAt: new Date().toISOString(),
+            }
+            broadcastOps(store.boardId, { batch, version: store.getVersion() })
+          })
+        })
+      : undefined
+
     return () => {
+      offCommit?.()
       channel.leave()
       channelRef.current = null
       setPresence([])
