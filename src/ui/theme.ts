@@ -19,12 +19,13 @@ export function resolveTheme(pref: ThemePreference, systemPrefersDark: boolean):
 
 const listeners = new Set<() => void>()
 let preference: ThemePreference = 'system'
+let resolved: ResolvedTheme = 'dark'
 
 const media = () => (typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null)
 
 function apply() {
+  resolved = resolveTheme(preference, media()?.matches ?? true)
   if (typeof document === 'undefined') return
-  const resolved = resolveTheme(preference, media()?.matches ?? true)
   document.documentElement.dataset.theme = resolved
   document.documentElement.style.colorScheme = resolved
 }
@@ -39,7 +40,7 @@ export function initTheme(): void {
   apply()
   // Following the system: react when the OS switches between light and dark.
   media()?.addEventListener?.('change', () => {
-    if (preference === 'system') apply()
+    if (preference === 'system') { apply(); listeners.forEach((cb) => cb()) }
   })
 }
 
@@ -58,6 +59,11 @@ export function getThemePreference(): ThemePreference {
   return preference
 }
 
+/** The theme actually in effect right now (`system` resolved against the OS). */
+export function getResolvedTheme(): ResolvedTheme {
+  return resolved
+}
+
 function subscribe(cb: () => void) {
   listeners.add(cb)
   return () => void listeners.delete(cb)
@@ -66,4 +72,9 @@ function subscribe(cb: () => void) {
 /** `[preference, setPreference]` for a toggle. */
 export function useThemePreference(): [ThemePreference, (p: ThemePreference) => void] {
   return [useSyncExternalStore(subscribe, getThemePreference), setThemePreference]
+}
+
+/** The theme in effect right now — use to show a sun (light) or moon (dark) in the switch. */
+export function useResolvedTheme(): ResolvedTheme {
+  return useSyncExternalStore(subscribe, getResolvedTheme, () => 'dark')
 }

@@ -295,9 +295,12 @@ kbd {
   pointer-events: none;
 }
 .hud-top > *, .hud-bottom > * { pointer-events: auto; }
-.hud-top { top: 16px; }
+/* Leave room on the right for the fixed account cluster (theme switch + menu, z 25). */
+.hud-top { top: 16px; right: 140px; }
 .hud-bottom { bottom: 16px; }
 .hud-actions { margin-left: auto; display: flex; gap: 10px; align-items: center; }
+/* Scoot the progress ring a little to the right of the brand so it doesn't crowd the logo. */
+.hud-top .coverage { margin-left: 6px; }
 .share-btn { display: inline-flex; align-items: center; gap: 7px; }
 .share-btn .share-btn-label { font-weight: 700; }
 @media (max-width: 920px) { .share-btn .share-btn-label { display: none; } }
