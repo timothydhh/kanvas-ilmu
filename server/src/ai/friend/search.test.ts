@@ -3,7 +3,7 @@ import { demoBoard } from '../../../../src/shared/fixtures/demoBoard'
 import { sampleBoard } from '../../../../src/shared/fixtures/sampleBoard'
 import type { BoardSnapshot, GraphNode } from '../../../../src/shared/types'
 import { fisikaBoard } from '../eval/fisikaBoard'
-import { buildSearchIndex, normalizeText, parseQuery, searchBoard, searchIndex, termMatch, tokenize, withinOneEdit } from './search'
+import { buildSearchIndex, normalizeText, parseQuery, searchBoard, searchIndex, termMatch, titleForms, tokenize, withinOneEdit } from './search'
 
 const ids = (board: BoardSnapshot, query: string, limit = 5) => searchBoard(board, query, { limit }).map((m) => m.id)
 const top = (board: BoardSnapshot, query: string) => searchBoard(board, query, { limit: 1 })[0]
@@ -193,3 +193,11 @@ function bigBoard(count: number): BoardSnapshot {
   )
   return { clusters, nodes, edges: [] }
 }
+
+describe('titleForms', () => {
+  it('gives the title, and the parts before and inside closing brackets', () => {
+    expect(titleForms('Calvin cycle (light-independent reactions)')).toEqual(['Calvin cycle (light-independent reactions)', 'Calvin cycle', 'light-independent reactions'])
+    expect(titleForms('  Glycolysis ')).toEqual(['Glycolysis'])
+    expect(titleForms('(Draft) Notes')).toEqual(['(Draft) Notes'])
+  })
+})

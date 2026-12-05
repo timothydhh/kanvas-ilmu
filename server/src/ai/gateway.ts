@@ -39,7 +39,7 @@ export const DEFAULT_MODEL: ModelRef = { provider: 'anthropic', model: 'claude-o
 /** At $0.10 per million input tokens, a fortieth of Opus 5.5, so the check stays well under 30% of a job (U14). */
 export const DEFAULT_CHECK_MODELS: Partial<Record<Provider, string>> = { anthropic: 'claude-haiku-5-5' }
 /** The fact-check reads and labels; it needs little thinking. */
-const CHECK_EFFORT: Effort = 'low'
+export const CHECK_EFFORT: Effort = 'low'
 
 export const DEFAULT_ADAPTERS: Partial<Record<Provider, AdapterFactory>> = {
   anthropic: (o) => new AnthropicAdapter(o),
@@ -157,9 +157,9 @@ export function createModelRouter(deps: {
           : new HttpError('internal', 'AI is not configured on this server')
       }
       const adapter = withTaskEffort(factory, { model: ref.model, apiKey }, config.effort, config.effortByTask ?? {})
-      // Only a cheaper model: on the job's own model the check could cost as much as the map.
+      // The check always runs on the cheap model set for it, also when the job runs on that model: then both are cheap.
       const checkModel = config.checkModels?.[ref.provider]
-      return checkModel && checkModel !== ref.model ? withChecker(adapter, factory({ model: checkModel, apiKey, effort: CHECK_EFFORT })) : adapter
+      return checkModel ? withChecker(adapter, factory({ model: checkModel, apiKey, effort: CHECK_EFFORT })) : adapter
     },
   }
 }

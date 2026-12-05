@@ -1,0 +1,46 @@
+{
+  "name": "Demo step 3: Calvin cycle (U11, U14)",
+  "kind": "demo",
+  "description": "The demo script's chat session on a 3-page biology PDF: attach it and get a map whose nodes all cite a page, fact-checked; accept it; ask what the Calvin cycle is and get page chips and a badge; get quizzed and graded. Fails when the fact-check adds more than 30% to the map's cost. Needs a real model (about $0.005 on Haiku).",
+  "file": {
+    "name": "photosynthesis.pdf",
+    "pages": [
+      "Biology 101 - Week 6: Photosynthesis\n\nPhotosynthesis turns light energy into chemical energy stored in sugar.\nIn plants it happens in the chloroplasts of leaf cells.\nThe overall equation: 6 CO2 + 6 H2O + light -> C6H12O6 + 6 O2.\n\nPhotosynthesis has two stages:\n1. The light-dependent reactions, in the thylakoid membranes.\n2. The Calvin cycle (light-independent reactions), in the stroma.\n\nLight-dependent reactions\nChlorophyll in photosystem II absorbs light and excites electrons.\nWater is split to replace those electrons, releasing O2 as a by-product.\nThe electron transport chain pumps protons into the thylakoid space,\nand ATP synthase uses the proton gradient to make ATP.\nPhotosystem I re-energizes the electrons, which reduce NADP+ to NADPH.\nThe ATP and NADPH carry energy to the Calvin cycle.",
+      "The Calvin cycle\n\nThe Calvin cycle takes place in the stroma of the chloroplast.\nIt uses ATP and NADPH from the light-dependent reactions to build sugar\nfrom carbon dioxide. It has three phases.\n\n1. Carbon fixation: the enzyme RuBisCO attaches CO2 to ribulose\n   bisphosphate (RuBP), a 5-carbon sugar. The 6-carbon product splits\n   at once into two molecules of 3-phosphoglycerate (3-PGA).\n2. Reduction: ATP and NADPH convert 3-PGA into glyceraldehyde\n   3-phosphate (G3P), a 3-carbon sugar.\n3. Regeneration: most G3P is used, with more ATP, to rebuild RuBP\n   so the cycle can continue.\n\nThree turns of the cycle fix three CO2 and give one G3P that leaves\nthe cycle. Two G3P can be combined into one glucose molecule.\nFor three CO2 the cycle uses 9 ATP and 6 NADPH.\nRuBisCO is thought to be the most abundant protein on Earth.",
+      "Limits and adaptations\n\nThe rate of photosynthesis depends on light intensity, CO2\nconcentration and temperature. The slowest of these limits the rate.\n\nPhotorespiration: RuBisCO can also bind O2 instead of CO2. This wastes\nenergy and releases CO2, and it gets worse in hot, dry conditions\nwhen stomata close and O2 builds up in the leaf.\n\nC4 plants (such as maize and sugarcane) first fix CO2 into a 4-carbon\ncompound in mesophyll cells, then release it to RuBisCO in bundle\nsheath cells, keeping CO2 high and photorespiration low.\nCAM plants (such as cacti and pineapple) open their stomata at night,\nstore CO2 as organic acids, and run the Calvin cycle during the day."
+    ]
+  },
+  "maxCheckShare": 0.3,
+  "turns": [
+    {
+      "say": "Make me a map of this",
+      "attach": true,
+      "accept": true,
+      "expect": {
+        "route": "file_on_empty_board",
+        "sourced": true,
+        "factCheck": true
+      }
+    },
+    {
+      "say": "What is the Calvin cycle?",
+      "expect": {
+        "route": "explain",
+        "fileSources": true,
+        "factCheck": true
+      }
+    },
+    {
+      "say": "Quiz me on the Calvin cycle",
+      "expect": {
+        "choices": true
+      }
+    },
+    {
+      "pick": "rubisco|carbon fixation|co2|rubp|stroma|g3p|atp and nadph",
+      "expect": {
+        "action": "set_mastery"
+      }
+    }
+  ]
+}

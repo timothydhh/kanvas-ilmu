@@ -4,6 +4,7 @@
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { formatDemoResult, isDemoSetFile, loadDemoSet, runDemoSet, type DemoSet } from './demoSet'
 import type { EvalSet } from './evalSet'
 import { formatFactCheckResult, isFactCheckSetFile, loadFactCheckSet, runFactCheckSet, type FactCheckSet } from './factCheckSet'
 import { formatFindResult, isFindSetFile, loadFindSet, runFindSet } from './findSet'
@@ -19,7 +20,7 @@ const SETS_DIR = fileURLToPath(new URL('../../../../evals/sets/', import.meta.ur
 const ASSISTANT_DIR = fileURLToPath(new URL('../../../../evals/assistant/', import.meta.url))
 const ENV_FILE = fileURLToPath(new URL('../../../.env', import.meta.url))
 
-type Loaded = { kind: 'jobs'; set: EvalSet } | { kind: 'friend'; set: FriendSet } | { kind: 'flow'; set: FlowSet } | { kind: 'factcheck'; set: FactCheckSet }
+type Loaded = { kind: 'jobs'; set: EvalSet } | { kind: 'friend'; set: FriendSet } | { kind: 'flow'; set: FlowSet } | { kind: 'factcheck'; set: FactCheckSet } | { kind: 'demo'; set: DemoSet }
 
 async function main(args: string[]) {
   // A real model's key lives in server/.env.
@@ -60,15 +61,21 @@ async function main(args: string[]) {
   const loaded: Loaded[] = files
     .filter((f) => !isFindSetFile(f) && !isRouteSetFile(f))
     .map((f): Loaded =>
-      isFriendSetFile(f)
-        ? { kind: 'friend', set: loadFriendSet(f) }
-        : isFlowSetFile(f)
-          ? { kind: 'flow', set: loadFlowSet(f) }
-          : isFactCheckSetFile(f)
-            ? { kind: 'factcheck', set: loadFactCheckSet(f) }
-            : { kind: 'jobs', set: loadEvalSet(f) },
+      isDemoSetFile(f)
+        ? { kind: 'demo', set: loadDemoSet(f) }
+        : isFriendSetFile(f)
+          ? { kind: 'friend', set: loadFriendSet(f) }
+          : isFlowSetFile(f)
+            ? { kind: 'flow', set: loadFlowSet(f) }
+            : isFactCheckSetFile(f)
+              ? { kind: 'factcheck', set: loadFactCheckSet(f) }
+              : { kind: 'jobs', set: loadEvalSet(f) },
     )
   if (options.filesDir) loaded.push({ kind: 'jobs', set: filesSet(options.filesDir) })
+  // The fake model can't read the file or answer about it, so a demo set on it would only report misses.
+  if (!options.budget && loaded.some((l) => l.kind === 'demo')) {
+    throw new Error('Demo sets need a real model, e.g. npm run eval -- ../evals/demo/calvin.json --model anthropic:claude-haiku-5-5')
+  }
 
   if (options.banner) console.log(`${options.banner}\n`)
   const stop = () => options.budget?.reached ?? false
@@ -96,6 +103,13 @@ async function main(args: string[]) {
         const result = await runFlowSet(entry.set, model, { stop })
         console.log(`${formatFlowResult(result)}\n`)
         record(result.cases)
+      } else if (entry.kind === 'demo') {
+        // Demo sets (U11, U14) script a chat-window session on a PDF, fact-checked on the server's check model.
+        const result = await runDemoSet(entry.set, model, options.checkerFor(model), { stop })
+        console.log(`${formatDemoResult(result)}\n`)
+        record(result.turns)
+        // A check that costs too much fails the set even when every turn passed.
+        if (result.turns.every((t) => t.pass) && !result.skipped && !result.pass) failed++
       } else if (entry.kind === 'factcheck') {
         // Fact-check sets (U14) run the check alone, on the model named: the cheap one the server uses for it.
         const result = await runFactCheckSet(entry.set, model, { stop })
