@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parsePreference, resolveTheme } from './theme'
+import { getResolvedTheme, parsePreference, resolveTheme, setThemePreference } from './theme'
 
 describe('parsePreference', () => {
   it('accepts the three choices and defaults to system', () => {
@@ -16,5 +16,14 @@ describe('resolveTheme', () => {
     expect(resolveTheme('system', false)).toBe('light')
     expect(resolveTheme('light', true)).toBe('light')
     expect(resolveTheme('dark', false)).toBe('dark')
+  })
+})
+
+describe('getResolvedTheme (what the sun/moon switch reads)', () => {
+  it('tracks an explicit light/dark preference', () => {
+    setThemePreference('light')
+    expect(getResolvedTheme()).toBe('light')
+    setThemePreference('dark')
+    expect(getResolvedTheme()).toBe('dark')
   })
 })
