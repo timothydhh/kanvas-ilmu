@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useT } from '../i18n/useT'
+import knotLogoFull from '../assets/knot-logo-full.svg'
 import { ThemeToggle } from '../ui/ThemeToggle'
 import { useAuth } from './AuthProvider'
 import './auth.css'
@@ -21,6 +22,7 @@ export function LoginScreen() {
     <main className="login">
       <div className="login-theme"><ThemeToggle compact /></div>
       <div className="login-card">
+        <img className="login-logo" src={knotLogoFull} alt="KNOT" />
         <div className="login-tabs" role="tablist">
           <button type="button" role="tab" aria-selected={!up} className={up ? '' : 'on'} onClick={() => setMode('signIn')}>{t('auth.tab.signIn')}</button>
           <button type="button" role="tab" aria-selected={up} className={up ? 'on' : ''} onClick={() => setMode('signUp')}>{t('auth.tab.signUp')}</button>

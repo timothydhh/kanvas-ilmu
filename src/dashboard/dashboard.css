@@ -4,6 +4,7 @@
   background: var(--panel); border-right: 1px solid var(--border); backdrop-filter: blur(10px);
 }
 .brand { font-weight: 700; font-size: 16px; padding: 0 10px 8px; }
+.brand .brand-logo { height: 26px; width: auto; display: block; }
 .dash-side ul { list-style: none; margin: 0; padding: 0; }
 .nav-row { border-radius: 8px; border: 1px solid transparent; }
 .nav-row button { width: 100%; text-align: left; padding: 7px 10px; background: none; border: 0; cursor: pointer; border-radius: 8px; color: var(--text); font-size: 13px; }
