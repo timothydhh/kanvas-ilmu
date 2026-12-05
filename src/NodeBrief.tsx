@@ -17,8 +17,13 @@ export interface Connection {
 }
 
 interface Props {
+  /** Save the node's own text; `null` clears a field. */
+  onPatchText?: (patch: { takeaway?: string | null; content?: string | null }) => void
+  /** Open the assistant with this node selected. */
+  onAskAi?: () => void
   node: ViewNode
-  cluster: ViewCluster
+  /** The node's box; absent for a loose node (one not in any box). */
+  cluster?: ViewCluster
   status: MasteryStatus
   layerLabel: string
   connections: Connection[]
@@ -82,7 +87,7 @@ export default function NodeBrief(props: Props) {
     <aside className="brief panel" onPointerDown={(e) => e.stopPropagation()}>
       <header className="brief-head">
         <div>
-          <div className="brief-cluster" style={{ color: THEME_COLOR[cluster.theme] }}>{cluster.name}</div>
+          <div className="brief-cluster" style={cluster ? { color: THEME_COLOR[cluster.theme] } : undefined}>{cluster ? cluster.name : 'Loose node'}</div>
           <h2>{node.title}</h2>
           <span className="chip chip-kind">{node.kind}</span>
           {node.type && <span className="chip">{node.type}</span>}
@@ -92,11 +97,49 @@ export default function NodeBrief(props: Props) {
       </header>
 
       <div className="brief-body">
-        <p className="brief-takeaway">{node.takeaway}</p>
-        <p className="selectable-text" onMouseUp={onTextMouseUp} onMouseDown={() => setSel(null)}>
-          {node.content}
-        </p>
-        <p className="muted small">Highlight any phrase above to spawn a targeted node.</p>
+        {props.canEdit && props.onPatchText ? (
+          <>
+            <textarea
+              key={`t-${node.id}`}
+              className="brief-edit brief-edit-takeaway"
+              placeholder="Key takeaway (one line)"
+              defaultValue={node.takeaway ?? ''}
+              rows={2}
+              onBlur={(e) => {
+                const v = e.currentTarget.value.trim()
+                if (v !== (node.takeaway ?? '')) props.onPatchText!({ takeaway: v || null })
+              }}
+            />
+            <textarea
+              key={`c-${node.id}`}
+              className="brief-edit brief-edit-content"
+              placeholder="Write the content of this node…"
+              defaultValue={node.content ?? ''}
+              rows={8}
+              onBlur={(e) => {
+                const v = e.currentTarget.value.trim()
+                if (v !== (node.content ?? '')) props.onPatchText!({ content: v || null })
+              }}
+            />
+          </>
+        ) : (
+          <>
+            {node.takeaway && <p className="brief-takeaway">{node.takeaway}</p>}
+            {node.content ? (
+              <>
+                <p className="selectable-text" onMouseUp={onTextMouseUp} onMouseDown={() => setSel(null)}>
+                  {node.content}
+                </p>
+                <p className="muted small">Highlight any phrase above to spawn a targeted node.</p>
+              </>
+            ) : (
+              <p className="muted small">No content yet.</p>
+            )}
+          </>
+        )}
+        {props.onAskAi && (
+          <button type="button" className="btn brief-ask-ai" onClick={props.onAskAi}>✦ Ask AI about this node</button>
+        )}
         {node.sources && node.sources.length > 0 && <Sources api={props.fileApi} sources={node.sources} />}
 
         <NodeFieldsEditor

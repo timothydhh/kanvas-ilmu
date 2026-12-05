@@ -669,3 +669,13 @@ kbd {
 .timeline-bar.kind-milestone { background: var(--amber, #f59e0b); }
 .timeline-bar.is-dragging { cursor: grabbing; opacity: 0.85; }
 .timeline-bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Node brief: write your own takeaway and content */
+.brief-edit {
+  width: 100%; box-sizing: border-box; resize: vertical; margin: 0 0 8px;
+  padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); color: var(--text); font: inherit; font-size: 13px; line-height: 1.5;
+}
+.brief-edit:focus { outline: none; border-color: var(--indigo); }
+.brief-edit-takeaway { font-weight: 600; }
+.brief-ask-ai { margin: 4px 0 12px; }
