@@ -6,7 +6,7 @@ afterEach(() => setLocale('en'))
 
 describe('t', () => {
   it('returns English text and fills params', () => {
-    expect(t('auth.title')).toBe('Sign in to Kanvas')
+    expect(t('auth.title')).toBe('Sign in to KNOT')
     expect(t('auth.signedInAs', { email: 'a@b.co' })).toBe('Signed in as a@b.co')
   })
   it('picks plural forms from count', () => {
