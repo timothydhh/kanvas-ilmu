@@ -68,6 +68,15 @@ export function normalizeText(text: string): string {
     .replace(/['’`]/g, '') // "Newton's" is one word, not "newton" + "s"
 }
 
+/**
+ * The names a node title answers to: the title, and for "Calvin cycle (light-independent reactions)" also the
+ * part before the brackets and the part inside them.
+ */
+export function titleForms(title: string): string[] {
+  const m = /^(.*\S)\s*\(([^()]+)\)\s*$/.exec(title.trim())
+  return m ? [title.trim(), m[1].trim(), m[2].trim()] : [title.trim()]
+}
+
 interface Tokens {
   /** In reading order, stop words removed, so phrases still line up. */
   words: string[]

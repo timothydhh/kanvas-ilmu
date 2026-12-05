@@ -41,6 +41,15 @@ describe('routeMessage', () => {
     expect(route({ message: 'What is ATP?' }).rule).toBe('chat')
   })
 
+  it('finds a node by the part of its title before or inside brackets, preferring a whole-title match', () => {
+    const titled = { ...empty, nodes: [node('c', 'Calvin cycle (light-independent reactions)'), node('p', 'Photorespiration')] }
+    expect(route({ message: 'What is the Calvin cycle?' }, titled).request).toMatchObject({ kind: 'explain_term', nodeId: 'c', term: 'the Calvin cycle' })
+    expect(route({ message: 'what are light-independent reactions?' }, titled).request).toMatchObject({ kind: 'explain_term', nodeId: 'c' })
+    const both = { ...empty, nodes: [node('c', 'Calvin cycle (light-independent reactions)'), node('exact', 'Calvin cycle')] }
+    expect(route({ message: 'What is the Calvin cycle?' }, both).request).toMatchObject({ nodeId: 'exact' })
+    expect(route({ message: 'What is a cycle?' }, titled).rule).toBe('chat')
+  })
+
   it('imports a pasted outline and maps very long pasted text', () => {
     const outline = '# Cells\n- Nucleus\n- Ribosome\n## Membranes\n- Lipids'
     expect(route({ message: outline }).request).toEqual({ ...base, kind: 'import_markdown', markdown: outline })

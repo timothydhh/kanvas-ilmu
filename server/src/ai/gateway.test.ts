@@ -201,9 +201,13 @@ describe('fact-check model', () => {
     expect(out.usage.model).toBe('claude-opus-5-5')
   })
 
-  it('gives none when the job already runs on the check model, or the provider has none', async () => {
+  it('checks a job that runs on the check model itself, so a Haiku-only server still fact-checks', async () => {
     const onHaiku = await router({ checkModels: checks, byKind: { expand_node: { provider: 'anthropic', model: 'claude-haiku-5-5' } } }).router.forJob(caller, expandJob)
-    expect(onHaiku.checker).toBeUndefined()
+    expect(onHaiku.model).toBe('claude-haiku-5-5')
+    expect(onHaiku.checker?.model).toBe('claude-haiku-5-5')
+  })
+
+  it('gives none when the provider has no check model', async () => {
     expect((await router({ checkModels: {} }).router.forJob(caller, mapJob)).checker).toBeUndefined()
     expect((await router().router.forJob(caller, mapJob)).checker).toBeUndefined()
   })

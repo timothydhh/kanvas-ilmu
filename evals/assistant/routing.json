@@ -20,6 +20,8 @@
     { "id": "what-next", "board": "fisika", "message": "what should I study next?", "expect": "chat" },
     { "id": "what-next-selected", "board": "fisika", "selected": ["f1"], "message": "what's next?", "expect": "chat" },
     { "id": "pasted-link", "note": "Maps from a URL aren't read yet, so Friend answers", "board": "empty", "message": "https://en.wikipedia.org/wiki/Photosynthesis", "expect": "chat" },
-    { "id": "topic-map", "note": "Friend's build_map intent starts generate_map with the topic", "board": "empty", "message": "make a map about photosynthesis", "expect": "chat" }
+    { "id": "topic-map", "note": "Friend's build_map intent starts generate_map with the topic", "board": "empty", "message": "make a map about photosynthesis", "expect": "chat" },
+    { "id": "explain-bracket-title-id", "note": "f18 is titled \"Kesetaraan Massa-Energi (E = mc²)\": the part before the brackets names it", "board": "fisika", "message": "apa itu kesetaraan massa-energi?", "expect": "explain_term", "node": "f18" },
+    { "id": "explain-bracket-title-inside", "note": "The part inside the brackets names f18 too", "board": "fisika", "message": "what is E = mc²?", "expect": "explain_term", "node": "f18" }
   ]
 }
