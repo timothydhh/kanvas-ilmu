@@ -14,7 +14,7 @@ const roleLabel = (r: Role): StringKey => (r === 'owner' ? 'share.owner' : (`sha
 
 /** Members, roles, email invites and invite links (C1 UI). Only the owner can change anything. */
 export function ShareDialog({ api, project, onClose, onChanged }: {
-  api: KanvasApi
+  api: Pick<KanvasApi, 'sharing'>
   project: Project
   onClose: () => void
   onChanged: () => void

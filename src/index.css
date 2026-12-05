@@ -3,27 +3,32 @@
   --bg-2: #0f1629;
   --surface: #141c33;
   --surface-2: #1a2440;
-  --panel: rgba(16, 23, 42, 0.72);
-  --border: rgba(148, 163, 184, 0.14);
-  --border-strong: rgba(148, 163, 184, 0.28);
-  --text: #e7ebf5;
+  --panel: rgba(16, 23, 42, 0.68);
+  --border: rgba(148, 163, 184, 0.12);
+  --border-strong: rgba(148, 163, 184, 0.24);
+  --text: #f0f2f7;
   --muted: #8a93a8;
-  --emerald: #34d399;
-  --amber: #fbbf24;
+  /* Apple system blue is the single accent for interactive controls. */
+  --accent: #0a84ff;
+  --accent-hover: #409cff;
+  --accent-fg: #ffffff;
+  --emerald: #30d158;
+  --amber: #ffd60a;
   --indigo: #818cf8;
   --teal: #2dd4bf;
-  --rose: #fb7185;
-  --st-new: #94a3b8;
+  --rose: #ff453a;
+  --st-new: #98a2b3;
   --btn-hover: #22305a;
-  --chip-bg: rgba(129, 140, 248, 0.14);
-  --chip-fg: #c7d2fe;
-  --grid-dot: rgba(148, 163, 184, 0.16);
+  --chip-bg: rgba(10, 132, 255, 0.16);
+  --chip-fg: #cfe3ff;
+  --grid-dot: rgba(148, 163, 184, 0.14);
   --pill-bg: rgba(15, 23, 42, 0.6);
   --edge: #475569;
   --card-1: #19223d;
   --card-2: #141b31;
-  --card-shadow: 0 12px 28px rgba(2, 6, 23, 0.55);
-  --card-shadow-lg: 0 16px 36px rgba(2, 6, 23, 0.6);
+  /* Softer, more diffuse shadows (Apple material depth). */
+  --card-shadow: 0 10px 30px -8px rgba(2, 6, 23, 0.5);
+  --card-shadow-lg: 0 24px 60px -16px rgba(2, 6, 23, 0.6);
   --text-soft: #aeb6c8;
   --text-body: #c9d0df;
   --track: rgba(148, 163, 184, 0.17);
@@ -33,17 +38,21 @@
   --wheel-hub-1: #1d2747;
   --wheel-hub-2: #0f1629;
   --help-bg: rgba(15, 23, 42, 0.7);
-  --takeaway-bg: rgba(52, 211, 153, 0.08);
-  --takeaway-border: rgba(52, 211, 153, 0.25);
+  --takeaway-bg: rgba(48, 209, 88, 0.08);
+  --takeaway-border: rgba(48, 209, 88, 0.25);
   --takeaway-fg: #a7f3d0;
   --popover: #0b1122;
   --lane-bg: rgba(148, 163, 184, 0.04);
-  --backdrop: rgba(5, 8, 20, 0.6);
-  --radius: 14px;
-  --shadow: 0 10px 30px rgba(2, 6, 23, 0.45);
-  font-family: 'Inter', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --backdrop: rgba(5, 8, 20, 0.55);
+  --radius: 16px;
+  --shadow: 0 12px 40px -12px rgba(2, 6, 23, 0.5);
+  /* SF Pro on Apple devices, with graceful fallbacks elsewhere. */
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'SF Pro Display', 'Inter', system-ui, 'Segoe UI', Roboto, sans-serif;
   color: var(--text);
+  letter-spacing: -0.01em;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  font-feature-settings: 'cv11', 'ss01';
 }
 
 * { box-sizing: border-box; }
@@ -51,8 +60,8 @@ html, body, #root { height: 100%; margin: 0; }
 body {
   overflow: hidden;
   background:
-    radial-gradient(1200px 800px at 15% 10%, rgba(99, 102, 241, 0.12), transparent 60%),
-    radial-gradient(1000px 700px at 85% 90%, rgba(45, 212, 191, 0.08), transparent 60%),
+    radial-gradient(1200px 800px at 15% 10%, rgba(10, 132, 255, 0.10), transparent 60%),
+    radial-gradient(1000px 700px at 85% 90%, rgba(45, 212, 191, 0.06), transparent 60%),
     var(--bg);
 }
 button { font: inherit; color: inherit; }
@@ -73,49 +82,56 @@ kbd {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  backdrop-filter: blur(14px) saturate(1.3);
-  -webkit-backdrop-filter: blur(14px) saturate(1.3);
+  backdrop-filter: blur(24px) saturate(1.7);
+  -webkit-backdrop-filter: blur(24px) saturate(1.7);
   box-shadow: var(--shadow);
 }
 .btn {
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 8px 14px;
-  border-radius: 10px;
+  padding: 8px 15px;
+  border-radius: 11px;
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
   cursor: pointer;
   font-size: 13px; font-weight: 500;
-  transition: background 0.15s, border-color 0.15s, transform 0.1s;
+  transition: background 0.18s ease, border-color 0.18s ease, transform 0.08s ease, box-shadow 0.18s ease;
 }
 .btn:hover { background: var(--btn-hover); border-color: var(--border-strong); }
-.btn:active { transform: translateY(1px); }
+.btn:active { transform: scale(0.97); }
 .btn-primary {
-  background: linear-gradient(135deg, #10b981, #0d9488);
+  background: var(--accent);
   border-color: transparent;
-  color: #fff; font-weight: 600;
+  color: var(--accent-fg); font-weight: 600;
+  box-shadow: 0 4px 14px -4px color-mix(in srgb, var(--accent) 60%, transparent);
 }
-.btn-primary:hover { background: linear-gradient(135deg, #34d399, #14b8a6); }
+.btn-primary:hover { background: var(--accent-hover); }
 .icon-btn {
   width: 32px; height: 32px; border-radius: 10px;
   border: 1px solid var(--border); background: transparent;
   cursor: pointer; color: var(--muted);
+  transition: background 0.15s ease, color 0.15s ease, transform 0.08s ease;
 }
 .icon-btn:hover { color: var(--text); background: var(--surface-2); }
+.icon-btn:active { transform: scale(0.94); }
 .chip {
   display: inline-block;
   font-size: 11px; font-weight: 600; letter-spacing: 0.02em;
   padding: 3px 8px; border-radius: 999px;
   background: var(--chip-bg); color: var(--chip-fg);
 }
-.segmented { display: inline-flex; padding: 4px; gap: 2px; }
+.segmented { display: inline-flex; padding: 3px; gap: 2px; border-radius: 12px; }
 .segmented button {
   border: none; background: transparent; cursor: pointer;
-  padding: 7px 12px; border-radius: 9px;
-  font-size: 13px; color: var(--muted);
-  transition: background 0.15s, color 0.15s;
+  padding: 6px 13px; border-radius: 9px;
+  font-size: 13px; font-weight: 500; color: var(--muted);
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease, transform 0.08s ease;
 }
 .segmented button:hover { color: var(--text); }
-.segmented button.is-active { background: var(--surface-2); color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.segmented button:active { transform: scale(0.97); }
+.segmented button.is-active {
+  background: var(--surface-2); color: var(--text);
+  box-shadow: 0 1px 3px rgba(2, 6, 23, 0.35), inset 0 0 0 1px var(--border);
+}
 
 /* ---------- layout ---------- */
 .app, .main-view, .sub-view { position: fixed; inset: 0; }
@@ -210,7 +226,7 @@ kbd {
   box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, var(--card-shadow);
   cursor: pointer;
   user-select: none;
-  transition: border-color 0.15s, box-shadow 0.2s, transform 0.15s;
+  transition: border-color 0.15s ease, box-shadow 0.2s ease, transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
 }
 .node::before {
   content: ''; position: absolute; left: 0; top: 14px; bottom: 14px; width: 3px;
@@ -219,8 +235,8 @@ kbd {
 .node:hover { border-color: var(--border-strong); transform: translateY(-2px); }
 .node.is-selected {
   z-index: 5;
-  border-color: var(--emerald);
-  box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.18), var(--card-shadow-lg);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 22%, transparent), var(--card-shadow-lg);
 }
 .node-head { display: flex; align-items: center; gap: 7px; margin-bottom: 6px; }
 .node-status {
@@ -268,6 +284,9 @@ kbd {
 .hud-top { top: 16px; }
 .hud-bottom { bottom: 16px; }
 .hud-actions { margin-left: auto; display: flex; gap: 10px; align-items: center; }
+.share-btn { display: inline-flex; align-items: center; gap: 7px; }
+.share-btn .share-btn-label { font-weight: 700; }
+@media (max-width: 920px) { .share-btn .share-btn-label { display: none; } }
 .search-btn {
   display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; cursor: pointer;
   border: 0; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600;
@@ -544,13 +563,26 @@ kbd {
   background: var(--surface-2); border: 1px solid var(--border);
 }
 .sub-page img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sub-page { position: relative; }
+.sub-page-preview {
+  position: absolute; top: 6px; right: 6px; z-index: 1;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+  padding: 2px 6px; border-radius: 6px; color: #fff; background: rgba(2, 6, 23, 0.6);
+  backdrop-filter: blur(4px);
+}
 .sub-card.has-page h3 { margin-top: 2px; }
 .lightbox-page { padding: 16px; }
 .lightbox-page-img {
+  position: relative;
   width: 100%; margin-bottom: 12px; border-radius: 8px; overflow: hidden;
   background: var(--surface-2); border: 1px solid var(--border);
 }
 .lightbox-page-img img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.lightbox-preview-note {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  font-size: 12px; font-weight: 600; text-align: center; color: #fff;
+  padding: 7px 12px; background: rgba(2, 6, 23, 0.66); backdrop-filter: blur(6px);
+}
 .lightbox-caption { font-size: 13px; line-height: 1.5; color: var(--text-soft); margin: 0 0 4px; }
 
 /* ---------- in-place editing ---------- */

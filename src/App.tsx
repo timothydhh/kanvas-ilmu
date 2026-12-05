@@ -25,6 +25,11 @@ import { createHistory } from './store/history'
 import { ContextMenu, useContextMenu, type MenuItem } from './ui/ContextMenu'
 import { can } from './settings/permissions'
 import { resolveOverlaps } from './canvas/overlap'
+import { ShareDialog } from './settings/ShareDialog'
+import type { Project } from './shared/api'
+import { useSections } from './canvas/useSections'
+import { SectionSidebar } from './canvas/SectionSidebar'
+import { normalizeRect, isDrawnSection, sectionBounds, type Section } from './canvas/sections'
 import { clampBoxMove, isBoxDragId, shiftChildren, boxDragId, clusterIdOf } from './canvas/boxDrag'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
@@ -132,6 +137,10 @@ interface CanvasProps {
   realtime?: import('./shared/realtime').RealtimeApi
   /** The viewer's own presence identity (U20-A). */
   me: import('./shared/realtime').PresenceSelf
+  /** The project this board belongs to (for the Share dialog). Absent on the standalone demo. */
+  project?: Project
+  /** Sharing endpoints (members, invites). When present with a project, the canvas shows a Share button. */
+  sharing?: import('./shared/api').KanvasApi['sharing']
   /** An AI proposal to show as ghost cards. Nothing is added until the user accepts. */
   proposal?: { jobId: string; batch: OpBatch; accept?: boolean }
   /** Called once the user has decided on the proposal. */
@@ -151,7 +160,7 @@ type CtxTarget =
  */
 const fallbackRealtime = createMockRealtime(true)
 
-function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal: shellProposal, onProposalResolved: shellResolved, ai, files, realtime, me }: CanvasProps) {
+function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal: shellProposal, onProposalResolved: shellResolved, ai, files, realtime, me, project, sharing }: CanvasProps) {
   const snapshot = useBoardSnapshot(store)
   // Apply teammates' saved edits live (U25-A) + presence & cursors (U20-A).
   const liveBoard = useLiveBoard(store, realtime ?? fallbackRealtime, me)
@@ -200,6 +209,15 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [showCoverage, setShowCoverage] = useState(false)
   // A3.7: the spaced-repetition review queue panel.
   const [showReview, setShowReview] = useState(false)
+  // Share / invite friends from inside the canvas (reuses the dashboard ShareDialog).
+  const [shareOpen, setShareOpen] = useState(false)
+  const canShare = !!(project && sharing)
+  // Sections: a sidebar of named regions you can jump to. Invisible boxes, visible only while drawn/hovered.
+  const { sections, addSection, renameSection, removeSection } = useSections(store.boardId)
+  const [sectionsCollapsed, setSectionsCollapsed] = useState(true)
+  const [drawingSection, setDrawingSection] = useState(false)
+  const [sectionDraft, setSectionDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const [activeSection, setActiveSection] = useState<string | null>(null)
   // Retractable left toolbar (sleeker canvas). Persisted so it stays how you left it.
   const [toolbarCollapsed, setToolbarCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('knot.toolbarCollapsed') === '1' } catch { return false }
@@ -228,7 +246,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   /** The box being drawn with the Box tool (world coordinates). */
   const [boxDraft, setBoxDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   /** A rectangle drag on the canvas: drawing a box, or a Ctrl/Cmd marquee that selects nodes. */
-  const rectDrag = useRef<{ kind: 'box' | 'marquee'; x: number; y: number } | null>(null)
+  const rectDrag = useRef<{ kind: 'box' | 'marquee' | 'section'; x: number; y: number } | null>(null)
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   /** All selected node ids when more than one is selected (the primary is `selectedNodeId`). */
   const [multi, setMulti] = useState<string[]>([])
@@ -258,8 +276,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
     [briefIdForAbort],
   )
-  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, boxDragPos })
-  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, boxDragPos }
+  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, drawingSection, boxDragPos })
+  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, drawingSection, boxDragPos }
 
   const camera = useCanvasCamera({
     initial: { x: 40, y: 60, scale: 0.5 },
@@ -364,6 +382,12 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
   })
   const { focusOn, fitBounds } = camera
+  // Fly the camera to a section and briefly highlight it.
+  const jumpToSection = useCallback((s: Section) => {
+    fitBounds(sectionBounds(s), { pad: 80 })
+    setActiveSection(s.id)
+    window.setTimeout(() => setActiveSection((a) => (a === s.id ? null : a)), 1600)
+  }, [fitBounds])
   const snapshot0 = useRef(snapshot)
   snapshot0.current = snapshot
 
@@ -1016,6 +1040,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         setTool('select')
         setBoxDraft(null)
         setSelectedBoxId(null)
+        setSectionDraft(null)
+        setDrawingSection(false)
         setMarquee(null)
         rectDrag.current = null
         setLinkSource(null)
@@ -1257,15 +1283,23 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           onPointerDownCapture={(e) => {
             const t = e.target as HTMLElement
             if (e.button !== 0 || t.closest('.toolbar') || t.closest('.node-handle')) return
-            // Box tool: dragging draws a box. Ctrl/Cmd + drag on empty canvas: marquee select. Both replace panning.
-            const kind = tool === 'box' && canEdit ? 'box' : tool === 'select' && (e.ctrlKey || e.metaKey) && !t.closest('[data-node-id]') ? 'marquee' : null
+            // Drawing a section (from the sidebar's Add) takes priority: drag a region to name it.
+            // Box tool: dragging draws a box. Ctrl/Cmd + drag on empty canvas: marquee select. Each replaces panning.
+            const kind = live.current.drawingSection
+              ? 'section'
+              : tool === 'box' && canEdit
+                ? 'box'
+                : tool === 'select' && (e.ctrlKey || e.metaKey) && !t.closest('[data-node-id]')
+                  ? 'marquee'
+                  : null
             if (!kind) return
             e.stopPropagation()
             e.currentTarget.setPointerCapture(e.pointerId)
             const w = worldAt(e)
             rectDrag.current = { kind, ...w }
-            const set = kind === 'box' ? setBoxDraft : setMarquee
-            set({ x: w.x, y: w.y, w: 0, h: 0 })
+            if (kind === 'box') setBoxDraft({ x: w.x, y: w.y, w: 0, h: 0 })
+            else if (kind === 'marquee') setMarquee({ x: w.x, y: w.y, w: 0, h: 0 })
+            else setSectionDraft({ x: w.x, y: w.y, w: 0, h: 0 })
           }}
           onPointerMoveCapture={(e) => {
             broadcastCursor(e)
@@ -1273,8 +1307,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             if (!s) return
             e.stopPropagation()
             const w = worldAt(e)
-            const r = { x: Math.min(s.x, w.x), y: Math.min(s.y, w.y), w: Math.abs(w.x - s.x), h: Math.abs(w.y - s.y) }
+            const r = normalizeRect(s, w)
             if (s.kind === 'box') setBoxDraft(r)
+            else if (s.kind === 'section') setSectionDraft(r)
             else setMarquee(r)
           }}
           onPointerUpCapture={(e) => {
@@ -1282,6 +1317,18 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             if (!s) return
             e.stopPropagation()
             rectDrag.current = null
+            if (s.kind === 'section') {
+              const r = sectionDraft
+              setSectionDraft(null)
+              setDrawingSection(false)
+              if (r && isDrawnSection(r)) {
+                const created = addSection(r, `Section ${sections.length + 1}`)
+                setActiveSection(created.id)
+              } else {
+                showToast('Section too small — drag a larger area')
+              }
+              return
+            }
             if (s.kind === 'marquee') {
               const r = marquee
               setMarquee(null)
@@ -1339,6 +1386,21 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             {guides.v.map((x) => <div key={`v${x}`} className="snap-guide v" style={{ left: x }} />)}
             {guides.h.map((y) => <div key={`h${y}`} className="snap-guide h" style={{ top: y }} />)}
             {boxDraft && <div className="cluster-draft" style={{ left: boxDraft.x, top: boxDraft.y, width: boxDraft.w, height: boxDraft.h }} />}
+            {sectionDraft && (
+              <div className="section-draft" style={{ left: sectionDraft.x, top: sectionDraft.y, width: sectionDraft.w, height: sectionDraft.h }}>
+                <span className="section-draft-label">New section</span>
+              </div>
+            )}
+            {sections.map((s) => (
+              <div
+                key={s.id}
+                className={`section-region${activeSection === s.id ? ' is-active' : ''}`}
+                style={{ left: s.x, top: s.y, width: s.w, height: s.h }}
+                aria-hidden
+              >
+                <span className="section-region-label">{s.name}</span>
+              </div>
+            ))}
             {graph.clusters.map((c) => {
               const cov = coverage.perCluster.find((p) => p.cluster.id === c.id)!
               const bx = boxDragPos?.id === c.id ? boxDragPos.x : c.x
@@ -1645,6 +1707,12 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                 if (c) focusOn(c.x, c.y, camera.camRef.current.targetScale)
               }}
             />
+            {canShare && (
+              <button className="btn share-btn panel" onClick={() => setShareOpen(true)} title="Invite friends to this canvas">
+                <span aria-hidden>👥</span>
+                <span className="share-btn-label">Share</span>
+              </button>
+            )}
             <div className="segmented panel" role="group" aria-label="Board view">
               <button className={boardView === 'canvas' ? 'is-active' : ''} onClick={() => setBoardView('canvas')}>Canvas</button>
               <button className={boardView === 'board' ? 'is-active' : ''} onClick={() => setBoardView('board')}>Board</button>
@@ -1782,6 +1850,19 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         )}
         <Minimap graph={graph} camRef={camera.camRef} onJump={(wx, wy) => focusOn(wx, wy, camera.camRef.current.targetScale)} />
         <Toolbar tool={tool} onTool={setTool} canEdit={canEdit} onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai'))} collapsed={toolbarCollapsed} onToggle={toggleToolbar} />
+        <SectionSidebar
+          sections={sections}
+          canEdit={canEdit}
+          collapsed={sectionsCollapsed}
+          drawing={drawingSection}
+          activeId={activeSection}
+          onToggle={() => setSectionsCollapsed((v) => !v)}
+          onJump={jumpToSection}
+          onStartDraw={() => { setDrawingSection(true); setSectionsCollapsed(false); showToast('Drag a region on the canvas to make a section') }}
+          onRename={renameSection}
+          onRemove={removeSection}
+          onHover={setActiveSection}
+        />
 
         <footer className="hud-bottom">
           <div className="hints panel">
@@ -1888,6 +1969,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       {sourcesView && (
         <SourcesPopup title={sourcesView.title} sources={sourcesView.sources} api={files} onClose={() => setSourcesView(null)} />
       )}
+      {shareOpen && project && sharing && (
+        <ShareDialog api={{ sharing }} project={project} onClose={() => setShareOpen(false)} onChanged={() => { /* member list refreshes inside the dialog */ }} />
+      )}
       {paletteOpen && (
         <CommandPalette
           items={buildCommands()}
@@ -1942,7 +2026,7 @@ interface BoardViewProps {
  */
 export function BoardView({ boardId, api, focusNodeId, proposal, onProposalResolved, me = { userId: 'me', displayName: 'You' } }: BoardViewProps) {
   const [state, setState] = useState<
-    { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; store: BoardStore; progress: ProgressStore; canEdit: boolean }
+    { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; store: BoardStore; progress: ProgressStore; canEdit: boolean; project?: Project }
   >({ status: 'loading' })
 
   useEffect(() => {
@@ -1954,16 +2038,18 @@ export function BoardView({ boardId, api, focusNodeId, proposal, onProposalResol
         store = s
         // Role from the project when the API has one (the standalone demo has none and can edit).
         let canEdit = true
+        let project: Project | undefined
         if (api.projects) {
           try {
-            canEdit = can((await api.projects.get(projectId)).role, 'edit')
+            project = await api.projects.get(projectId)
+            canEdit = can(project.role, 'edit')
           } catch {
             canEdit = false
           }
         }
         if (cancelled) return s.dispose()
         setActiveBoardStore(s)
-        setState({ status: 'ready', store: s, progress: createProgressStore(api, boardId, progress), canEdit })
+        setState({ status: 'ready', store: s, progress: createProgressStore(api, boardId, progress), canEdit, project })
       })
       .catch((err: unknown) => {
         if (!cancelled) setState({ status: 'error', message: err instanceof Error ? err.message : (err as { message?: string })?.message ?? 'Could not load the board' })
@@ -1994,6 +2080,8 @@ export function BoardView({ boardId, api, focusNodeId, proposal, onProposalResol
       files={api.files}
       realtime={api.realtime}
       me={me}
+      project={state.project}
+      sharing={api.sharing}
     />
   )
 }

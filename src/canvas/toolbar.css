@@ -11,17 +11,17 @@
 }
 .toolbar-tab:hover { color: var(--text); }
 .toolbar-tab .tab-chevron { font-size: 11px; line-height: 1; }
-.toolbar-tab .tab-active { font-size: 15px; line-height: 1; color: var(--emerald); }
-.toolbar-tab:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; }
+.toolbar-tab .tab-active { font-size: 15px; line-height: 1; color: var(--accent); }
+.toolbar-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .toolbar button {
   position: relative; width: 38px; height: 38px; display: grid; place-items: center; border: 0; border-radius: 10px;
   background: none; color: var(--text); font-size: 17px; cursor: pointer;
   transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
 }
 .toolbar button:hover:not(:disabled) { background: var(--surface-2); }
-.toolbar button.on { background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--emerald); color: var(--emerald); }
+.toolbar button.on { background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 0 0 0 1px var(--accent); color: var(--accent); }
 .toolbar button:disabled { opacity: 0.35; cursor: not-allowed; }
-.toolbar button:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; }
+.toolbar button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .toolbar kbd { position: absolute; right: 3px; bottom: 2px; font-size: 8px; padding: 0 2px; border: 0; background: none; color: var(--muted); }
 .toolbar hr { width: 22px; margin: 4px auto; border: 0; border-top: 1px solid var(--border); }
 @media (prefers-reduced-motion: reduce) { .toolbar { transition: none; } }
@@ -29,6 +29,30 @@
 .viewport.tool-box, .viewport.tool-node, .viewport.tool-sticky, .viewport.tool-text { cursor: crosshair; }
 .viewport.tool-hand { cursor: grab; }
 .cluster-draft { position: absolute; border: 1.5px dashed var(--emerald); border-radius: 40px; background: color-mix(in srgb, var(--emerald) 8%, transparent); pointer-events: none; }
+
+/* Sections: invisible regions, visible only while drawing or when highlighted from the sidebar. */
+.section-draft {
+  position: absolute; pointer-events: none; border-radius: 18px;
+  border: 1.5px dashed var(--indigo); background: color-mix(in srgb, var(--indigo) 8%, transparent);
+}
+.section-draft-label {
+  position: absolute; top: 6px; left: 10px; font-size: 12px; font-weight: 700; color: var(--indigo);
+}
+.section-region {
+  position: absolute; pointer-events: none; border-radius: 18px;
+  border: 1.5px dashed transparent; background: transparent;
+  transition: border-color 0.2s ease, background 0.2s ease, opacity 0.2s ease;
+}
+.section-region-label {
+  position: absolute; top: 6px; left: 12px; font-size: 12px; font-weight: 700; letter-spacing: 0.02em;
+  color: var(--muted); opacity: 0; transition: opacity 0.2s ease;
+}
+/* Invisible by default; a faint hint on canvas hover so you know a region is there. */
+.viewport:hover .section-region { border-color: color-mix(in srgb, var(--indigo) 18%, transparent); }
+.viewport:hover .section-region-label { opacity: 0.55; }
+/* Fully visible when you jump to / hover it from the sidebar. */
+.section-region.is-active { border-color: var(--indigo); background: color-mix(in srgb, var(--indigo) 7%, transparent); }
+.section-region.is-active .section-region-label { opacity: 1; color: var(--indigo); }
 .node.is-sticky { background: color-mix(in srgb, var(--amber) 22%, var(--card-1)); min-height: 64px; transform: rotate(-0.6deg); }
 .node.is-text { background: none; border-color: transparent; box-shadow: none; min-height: 0; }
 .node.is-text .node-title { font-size: 20px; }
