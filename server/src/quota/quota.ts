@@ -28,7 +28,7 @@ export interface QuotaUsage {
 export async function monthlyUsage(sql: Sql, userId: string, now = new Date()): Promise<QuotaUsage> {
   const { rows } = await sql.query<{ jobs: number; cost: string | null }>(
     `select count(*)::int as jobs, sum(cost_usd)::text as cost from ai_jobs
-      where user_id = $1 and kind <> 'import_markdown'
+      where user_id = $1 and kind <> 'import_markdown' and not discounted
         and created_at >= date_trunc('month', $2::timestamptz at time zone 'utc') at time zone 'utc'`,
     [userId, now.toISOString()],
   )
