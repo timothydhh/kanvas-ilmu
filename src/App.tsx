@@ -1915,7 +1915,12 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             node={briefNode}
             cluster={graph.clusters.find((c) => c.id === briefNode.clusterId)}
             onPatchText={(patch) => run([{ op: 'update_node', id: briefNode.id, patch }])}
-            onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai', { detail: { nodes: [{ id: briefNode.id, title: briefNode.title }] } }))}
+            onAskAi={() => {
+              // The chat window opens where the brief is; close the brief so it isn't hidden underneath.
+              const ask = { id: briefNode.id, title: briefNode.title }
+              setBriefNodeId(null)
+              window.dispatchEvent(new CustomEvent('kanvas:ask-ai', { detail: { nodes: [ask] } }))
+            }}
             status={effectiveStatus(briefNode)}
             layerLabel={layerLabel}
             connections={briefConnections}

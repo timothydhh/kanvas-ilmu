@@ -30,13 +30,17 @@
 .login-msg { min-height: 20px; margin: 10px 0 0; font-size: 13px; color: var(--muted); }
 .login-error { color: var(--rose); }
 
+/* Sits on a second row under the board header (which holds Search, the online avatars, Share and the view
+   switch), so it never covers them. Below the node brief (z 30) so an open brief stays on top. */
 .account-chip {
-  position: fixed; left: 50%; top: 22px; transform: translateX(-50%); z-index: 50;
+  position: fixed; left: 50%; top: 76px; transform: translateX(-50%); z-index: 25;
+  max-width: calc(100vw - 760px); min-width: 0; overflow: hidden;
   display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 12px;
   border-radius: 999px; background: var(--panel); border: 1px solid var(--border-strong);
   font-size: 12px; color: var(--muted); backdrop-filter: blur(10px);
 }
 .account-chip button {
+  white-space: nowrap; flex: none;
   padding: 4px 10px; border-radius: 999px; cursor: pointer;
   border: 1px solid var(--border-strong); background: var(--surface-2); font-size: 12px;
 }
@@ -47,3 +51,6 @@
 .login-tabs { display: flex; gap: 4px; padding: 4px; margin-bottom: 18px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border-strong); }
 .login-tabs button { flex: 1; padding: 7px 0; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font-weight: 600; cursor: pointer; transition: background 200ms cubic-bezier(.2, .8, .2, 1), color 200ms; }
 .login-tabs button.on { background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
+
+.account-chip .account-email { flex: 0 1 auto; min-width: 40px; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+@media (max-width: 1200px) { .account-chip { max-width: calc(100vw - 420px); } }

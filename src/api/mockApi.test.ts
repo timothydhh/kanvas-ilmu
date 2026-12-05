@@ -240,7 +240,7 @@ describe('seed', () => {
     await api.auth.signInWithGoogle()
     const [ws] = await api.workspaces.list()
     const projects: Project[] = await api.projects.list(ws.id)
-    expect(projects.map((p) => p.name)).toEqual(['Welcome to Kanvas'])
+    expect(projects.map((p) => p.name)).toEqual(['Welcome to KNOT'])
     const [b] = await api.boards.list(projects[0].id)
     expect((await api.boards.get(b.id)).snapshot.nodes.length).toBeGreaterThan(0)
   })
