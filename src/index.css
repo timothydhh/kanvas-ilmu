@@ -568,3 +568,14 @@ kbd {
 .peer-photo { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; background: rgba(255, 255, 255, 0.3); }
 .peer-photo-fallback { display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600; }
 .peer-name { font-weight: 500; }
+
+/* U26: comment threads, replies, @mentions, resolve */
+.comment-thread { margin-bottom: 10px; }
+.comment-reply { margin-left: 16px; border-left: 2px solid var(--border); background: transparent; }
+.comment-reply-form { margin-left: 16px; }
+.comment-resolve {
+  margin-left: 8px; border: none; background: transparent; color: var(--muted);
+  font-size: 11px; cursor: pointer; padding: 1px 6px; border-radius: 6px;
+}
+.comment-resolve:hover { background: var(--track); color: var(--text); }
+.mention { color: var(--indigo); font-weight: 600; }

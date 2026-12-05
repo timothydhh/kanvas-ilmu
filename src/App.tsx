@@ -1510,7 +1510,13 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             fileApi={files}
             onSpawn={(kind, snippet) => void expandNode(briefNode.id, kind, snippet)}
             onAddComment={(text) =>
-              setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { author: 'You', text }] }))
+              setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { id: crypto.randomUUID(), author: 'You', text, timestamp: new Date().toISOString() }] }))
+            }
+            onReplyComment={(parentId, text) =>
+              setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { id: crypto.randomUUID(), author: 'You', text, parentId, timestamp: new Date().toISOString() }] }))
+            }
+            onResolveComment={(id) =>
+              setComments((cs) => ({ ...cs, [briefNode.id]: (cs[briefNode.id] ?? []).map((c) => (c.id === id ? { ...c, resolved: true } : c)) }))
             }
             onFocusNode={(id) => {
               const n = nodeById.get(id)
