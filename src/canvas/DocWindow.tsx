@@ -22,6 +22,8 @@ interface Props {
   onSave: (markdown: string | null) => void
   /** Ask AI to generate or rewrite the document from an instruction + the current text. Returns new Markdown, or null if it couldn't. */
   onAskAi?: (instruction: string, currentMarkdown: string) => Promise<string | null>
+  /** Open the AI explanation pop-up — a deeper explanation of the node, shown separately (never overwrites these notes). */
+  onExplain?: () => void
   /** Summarize the current text into the node's key takeaway (the AI writes it and it's saved). */
   onBriefTakeaway?: (currentMarkdown: string) => Promise<void>
 }
@@ -40,7 +42,7 @@ const COMMANDS: Cmd[] = [
   { id: 'quote', label: 'Quote', icon: '❝', title: 'Quote', run: (e) => e('formatBlock', 'BLOCKQUOTE') },
 ]
 
-export function DocWindow({ title, content, canEdit, onClose, onSave, onAskAi, onBriefTakeaway }: Props) {
+export function DocWindow({ title, content, canEdit, onClose, onSave, onAskAi, onExplain, onBriefTakeaway }: Props) {
   const editor = useRef<HTMLDivElement>(null)
   // Window position (centred-ish) and size; draggable by the header, resizable by the corner.
   const [pos, setPos] = useState(() => ({ x: Math.max(24, window.innerWidth / 2 - 300), y: Math.max(64, window.innerHeight / 2 - 260) }))
@@ -148,6 +150,9 @@ export function DocWindow({ title, content, canEdit, onClose, onSave, onAskAi, o
       <header className="doc-head" onPointerDown={startDrag}>
         <span className="doc-dot" aria-hidden>📝</span>
         <span className="doc-title">{title}</span>
+        {onExplain && (
+          <button type="button" className="doc-head-explain" title="Explain this node more deeply with AI" onClick={onExplain}>✦ Explain</button>
+        )}
         <button type="button" className="doc-close" aria-label="Close notes" onClick={() => { save(); onClose() }}>✕</button>
       </header>
 
@@ -169,8 +174,8 @@ export function DocWindow({ title, content, canEdit, onClose, onSave, onAskAi, o
             </button>
           ))}
           {(onAskAi || onBriefTakeaway) && (
-            <button type="button" className={`doc-tool doc-ai-toggle${aiOpen ? ' is-on' : ''}`} title="Ask AI to edit or generate text" onClick={() => setAiOpen((v) => !v)}>
-              ✦ AI
+            <button type="button" className={`doc-tool doc-ai-toggle${aiOpen ? ' is-on' : ''}`} title="Ask AI to rewrite these notes, or brief them into the key takeaway" onClick={() => setAiOpen((v) => !v)}>
+              ✦ Edit with AI
             </button>
           )}
         </div>
