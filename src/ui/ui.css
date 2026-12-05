@@ -27,7 +27,9 @@
   background: var(--bg-2); color: var(--text); font: inherit;
 }
 .ui-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 18px; }
-.ui-btn { padding: 8px 14px; border-radius: 10px; cursor: pointer; border: 1px solid var(--border-strong); background: var(--surface-2); font-weight: 600; }
-.ui-btn.primary { background: var(--indigo); border-color: transparent; color: #0a0f1e; }
+.ui-btn { padding: 8px 14px; border-radius: 11px; cursor: pointer; border: 1px solid var(--border-strong); background: var(--surface-2); font-weight: 600; transition: background 0.18s ease, transform 0.08s ease; }
+.ui-btn.primary { background: var(--accent); border-color: transparent; color: var(--accent-fg); }
+.ui-btn:active { transform: scale(0.97); }
+.ui-btn.primary:hover { background: var(--accent-hover); }
 .ui-btn:disabled { opacity: 0.55; cursor: default; }
 .ui-dialog :focus-visible, .ui-btn:focus-visible, .ui-icon-btn:focus-visible { outline: 2px solid var(--indigo); outline-offset: 2px; }

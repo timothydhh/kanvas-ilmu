@@ -24,7 +24,7 @@
   border: 1px solid var(--border-strong); background: var(--surface-2); font-weight: 600;
 }
 .login-btn:disabled { opacity: 0.55; cursor: default; }
-.login-primary { background: var(--indigo); border-color: transparent; color: #0a0f1e; }
+.login-primary { background: var(--accent); border-color: transparent; color: var(--accent-fg); }
 .login-or { display: flex; align-items: center; gap: 12px; margin: 18px 0; color: var(--muted); font-size: 12px; }
 .login-or::before, .login-or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 .login-msg { min-height: 20px; margin: 10px 0 0; font-size: 13px; color: var(--muted); }
