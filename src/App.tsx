@@ -35,6 +35,7 @@ import { clampBoxMove, isBoxDragId, shiftChildren, boxDragId, clusterIdOf } from
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
 import { DocWindow } from './canvas/DocWindow'
+import { AiExplainWindow, type ExplainTurn } from './canvas/AiExplainWindow'
 import { SourcesPopup } from './canvas/SourcesPopup'
 import { boxSources } from './canvas/boxSources'
 import { blockedTaskIds, blockersOf } from './canvas/blocked'
@@ -208,6 +209,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [briefNodeId, setBriefNodeId] = useState<string | null>(null)
   /** The node whose notes are open in the floating Notion/Docs-style document window. */
   const [docNodeId, setDocNodeId] = useState<string | null>(null)
+  /** AI explanation pop-up: which node it explains, its thread, and whether a request is in flight. */
+  const [explain, setExplain] = useState<{ nodeId: string; turns: ExplainTurn[] } | null>(null)
+  const [explainBusy, setExplainBusy] = useState(false)
   const [layer, setLayer] = useState<CollabLayer>('personal')
   const [sub, setSub] = useState<SubCanvasState | null>(null)
   const [wheel, setWheel] = useState<WheelState | null>(null)
@@ -587,6 +591,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   pickImageForRef.current = pickImageFor
   const pasteImageUrlForRef = useRef(pasteImageUrlFor)
   pasteImageUrlForRef.current = pasteImageUrlFor
+  // openExplain is defined later (it depends on assistantText); call it through a ref from the menu.
+  const openExplainRef = useRef<(nodeId: string) => void>(() => {})
   const created = useCallback(
     (b: Built | null, kind: 'node' | 'box', edit: boolean) => {
       if (!b) return
@@ -622,6 +628,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           .map((s): MenuItem => ({ id: `mark-${s}`, label: `Mark as ${STATUS_LABEL[s].toLowerCase()}`, onSelect: () => setNodeStatus(n.id, s) }))
         const items: MenuItem[] = [
           { id: 'notes', label: '📝 Open notes', shortcut: 'E', onSelect: () => setDocNodeId(n.id) },
+          ...(ai?.assistant ? [{ id: 'explain', label: '✦ Explain with AI', onSelect: () => openExplainRef.current(n.id) } as MenuItem] : []),
           { id: 'look', label: 'Quick Look', shortcut: 'Space', onSelect: () => openLook(n.id) },
           { id: 'open', label: 'Open brief', onSelect: () => openBrief(n.id) },
           { id: 'sources', label: 'Sources', onSelect: () => setSourcesView({ title: `Sources · ${n.title}`, sources: n.sources ?? [] }) },
@@ -695,7 +702,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       return items
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [store, canEdit, setNodeStatus, created, run, fitBounds, showToast],
+    [store, canEdit, setNodeStatus, created, run, fitBounds, showToast, ai],
   )
   const copySelection = useCallback(() => {
     const ids = live.current.selection
@@ -979,6 +986,92 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
     [ai, store],
   )
+  /**
+   * Build a compact context brief for a node: its own title/type/notes plus its
+   * direct neighbours (via edges) and the box it sits in. Used to ground the AI
+   * explanation so it talks about THIS node, not a generic topic.
+   */
+  const nodeContext = useCallback((nodeId: string): string => {
+    const g = live.current.graph
+    const node = g.nodes.find((n) => n.id === nodeId)
+    if (!node) return ''
+    const box = g.clusters.find((c) => c.id === node.clusterId)
+    const neighbours = g.edges
+      .filter((e) => e.from === nodeId || e.to === nodeId)
+      .map((e) => {
+        const otherId = e.from === nodeId ? e.to : e.from
+        const other = g.nodes.find((n) => n.id === otherId)
+        if (!other) return null
+        const dir = e.from === nodeId ? `${e.label} →` : `← ${e.label}`
+        return `  • ${dir} ${other.title} (${other.type})`
+      })
+      .filter(Boolean)
+      .slice(0, 12)
+    const lines = [
+      `Node: ${node.title}`,
+      `Type: ${node.type}`,
+      node.takeaway ? `Key takeaway: ${node.takeaway}` : null,
+      node.content ? `Notes:\n${node.content}` : null,
+      box ? `Inside box: ${box.name ?? '(untitled)'}` : null,
+      neighbours.length ? `Connected to:\n${neighbours.join('\n')}` : null,
+    ].filter(Boolean)
+    return lines.join('\n')
+  }, [])
+
+  /**
+   * Ask the assistant to explain a node (or answer a follow-up about it) and show
+   * the answer in the floating AI pop-up — this NEVER edits the node's notes. The
+   * first question when opening is an auto "explain this node more deeply".
+   */
+  const askExplain = useCallback(
+    async (nodeId: string, question: string) => {
+      if (!ai?.assistant) { showToast('Connect a model to use Ask AI'); return }
+      // Append the pending turn immediately so the pop-up shows the question + a spinner.
+      setExplain((cur) => {
+        const turns = cur && cur.nodeId === nodeId ? cur.turns : []
+        return { nodeId, turns: [...turns, { question, answer: null }] }
+      })
+      setExplainBusy(true)
+      const ctx = nodeContext(nodeId)
+      const prompt =
+        `You are a tutor explaining one node on a learning map. Use the context to ground your answer in THIS node.\n\n` +
+        `${ctx}\n\n` +
+        `Request: ${question}\n\n` +
+        `Answer in clear Markdown (short paragraphs, bullets where useful). Explain it deeply but plainly. Do not repeat the context verbatim.`
+      try {
+        const answer = await assistantText(prompt)
+        setExplain((cur) => {
+          if (!cur || cur.nodeId !== nodeId) return cur
+          const turns = cur.turns.slice()
+          const last = turns.length - 1
+          turns[last] = { ...turns[last], answer: answer ?? null, error: answer ? undefined : 'The AI had nothing to add.' }
+          return { ...cur, turns }
+        })
+      } catch (e) {
+        const msg = (e as { message?: string })?.message ?? 'The AI could not be reached.'
+        setExplain((cur) => {
+          if (!cur || cur.nodeId !== nodeId) return cur
+          const turns = cur.turns.slice()
+          const last = turns.length - 1
+          turns[last] = { ...turns[last], answer: null, error: msg }
+          return { ...cur, turns }
+        })
+      } finally {
+        setExplainBusy(false)
+      }
+    },
+    [ai, assistantText, nodeContext, showToast],
+  )
+
+  /** Open the explanation pop-up for a node and kick off the first deep explanation. */
+  const openExplain = useCallback(
+    (nodeId: string) => {
+      setExplain({ nodeId, turns: [] })
+      void askExplain(nodeId, 'Explain this node more deeply.')
+    },
+    [askExplain],
+  )
+  openExplainRef.current = openExplain
   const spawnChild = useCallback(
     (parentId: string, kind: SpawnKind, snippet?: string) => {
       const meta = SPAWN_META[kind]
@@ -2074,6 +2167,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             canEdit={canEdit}
             onClose={() => setDocNodeId(null)}
             onSave={(md) => run([{ op: 'update_node', id: docNodeId, patch: { content: md } }])}
+            onExplain={ai?.assistant ? () => openExplain(docNodeId) : undefined}
             onAskAi={
               ai?.assistant
                 ? async (instruction, currentMarkdown) =>
@@ -2092,6 +2186,20 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   }
                 : undefined
             }
+          />
+        )
+      })()}
+      {explain && (() => {
+        const en = nodeById.get(explain.nodeId)
+        if (!en) return null
+        return (
+          <AiExplainWindow
+            key={explain.nodeId}
+            title={en.title}
+            turns={explain.turns}
+            busy={explainBusy}
+            onAsk={(question) => void askExplain(explain.nodeId, question)}
+            onClose={() => setExplain(null)}
           />
         )
       })()}
