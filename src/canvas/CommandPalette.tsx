@@ -79,24 +79,27 @@ export function CommandPalette({ items, onClose, scopeBoxOf }: { items: readonly
             </span>
           </div>
         )}
-        <input
-          autoFocus
-          role="combobox"
-          aria-expanded="true"
-          aria-controls="palette-list"
-          aria-activedescendant={shown[index] ? `pal-${shown[index].id}` : undefined}
-          placeholder="Type a command, or a node or box name…"
-          value={query}
-          onChange={(e) => { setQuery(e.target.value); setActive(0) }}
-          onKeyDown={(e) => {
-            e.stopPropagation()
-            if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(index + 1, shown.length - 1)) }
-            else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(index - 1, 0)) }
-            else if (e.key === 'Enter') { e.preventDefault(); choose(shown[index]) }
-            else if (e.key === 'Backspace' && query === '' && scope) { e.preventDefault(); setScope(null) }
-            else if (e.key === 'Escape') { e.preventDefault(); if (scope) setScope(null); else onClose() }
-          }}
-        />
+        <div className="palette-search">
+          <span className="palette-search-ico" aria-hidden>🔍</span>
+          <input
+            autoFocus
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="palette-list"
+            aria-activedescendant={shown[index] ? `pal-${shown[index].id}` : undefined}
+            placeholder="Search nodes, boxes and actions…"
+            value={query}
+            onChange={(e) => { setQuery(e.target.value); setActive(0) }}
+            onKeyDown={(e) => {
+              e.stopPropagation()
+              if (e.key === 'ArrowDown') { e.preventDefault(); setActive(Math.min(index + 1, shown.length - 1)) }
+              else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(Math.max(index - 1, 0)) }
+              else if (e.key === 'Enter') { e.preventDefault(); choose(shown[index]) }
+              else if (e.key === 'Backspace' && query === '' && scope) { e.preventDefault(); setScope(null) }
+              else if (e.key === 'Escape') { e.preventDefault(); if (scope) setScope(null); else onClose() }
+            }}
+          />
+        </div>
         <ul id="palette-list" ref={list} role="listbox">
           {shown.map((c, i) => (
             <li key={c.id} id={`pal-${c.id}`} role="option" aria-selected={i === index} className={i === index ? 'on' : ''} onMouseEnter={() => setActive(i)} onClick={() => choose(c)}>

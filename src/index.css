@@ -252,6 +252,19 @@ kbd {
 .hud-top { top: 16px; }
 .hud-bottom { bottom: 16px; }
 .hud-actions { margin-left: auto; display: flex; gap: 10px; align-items: center; }
+.search-btn {
+  display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; cursor: pointer;
+  border: 0; color: var(--muted); font: inherit; font-size: 13px; font-weight: 600;
+  transition: color 0.14s ease, box-shadow 0.14s ease;
+}
+.search-btn:hover { color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
+.search-btn .search-ico { font-size: 13px; opacity: 0.85; }
+.search-btn .search-label { color: inherit; }
+.search-btn .search-kbd {
+  font-size: 10px; font-weight: 700; padding: 1px 5px; border-radius: 6px;
+  background: var(--surface-2); color: var(--muted); border: 1px solid var(--border);
+}
+@media (max-width: 920px) { .search-btn .search-label, .search-btn .search-kbd { display: none; } }
 
 .brand { display: flex; align-items: center; gap: 8px; padding: 8px 14px; font-weight: 800; letter-spacing: -0.01em; }
 .brand-logo { height: 22px; width: auto; display: block; }
