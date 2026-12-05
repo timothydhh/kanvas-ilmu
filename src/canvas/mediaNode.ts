@@ -86,7 +86,8 @@ export function placeholderPageUrl(media: MediaKind, label: string, accent = '#4
     + inner
     + `<text x="16" y="${hgt - 12}" font-family="system-ui" font-size="11" fill="${accent}">${escapeXml(label)}</text>`
     + `</svg>`
-  return { url: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`, aspect }
+  // `data:image/svg+xml,` (no `;utf8`) pairs with encodeURIComponent and renders in Safari too.
+  return { url: `data:image/svg+xml,${encodeURIComponent(svg)}`, aspect }
 }
 
 function escapeXml(s: string): string {

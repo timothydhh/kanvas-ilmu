@@ -60,6 +60,7 @@ export function toViewGraph(
       comments: comments[n.id] ?? [],
       fields: n.fields,
       sources: n.sources,
+      origin: n.origin,
     }
   })
   const edges = snapshot.edges.map((e) => ({ id: e.id, from: e.from, to: e.to, label: edgeText(e) }))

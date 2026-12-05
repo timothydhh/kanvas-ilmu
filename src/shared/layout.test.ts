@@ -51,6 +51,27 @@ describe('layoutBoard', () => {
     }
   })
 
+  it("keeps a resized card's own size, so its box grows around it and nothing overlaps it (C5)", async () => {
+    const input = {
+      clusters: [{ id: 'c1' }],
+      nodes: [
+        { id: 'big', clusterId: 'c1', w: 600, h: 400 },
+        { id: 'small', clusterId: 'c1' },
+        { id: 'wide', clusterId: null, w: 900, h: 120 },
+        { id: 'plain', clusterId: null },
+      ],
+      edges: [{ from: 'big', to: 'small' }],
+    }
+    const layout = await layoutBoard(input)
+    const rects = input.nodes.map((n) => ({ ...layout.nodes.get(n.id)!, w: n.w ?? W, h: n.h ?? H }))
+    rects.forEach((a, i) => rects.slice(i + 1).forEach((b) => expect(overlaps(a, b)).toBe(false)))
+    const box = layout.clusters.get('c1')!
+    const [big, , wide, plain] = rects
+    expect(big.x + big.w).toBeLessThanOrEqual(box.x + box.w)
+    expect(big.y + big.h).toBeLessThanOrEqual(box.y + box.h)
+    for (const r of [wide, plain]) expect(overlaps(r, box)).toBe(false)
+  })
+
   it('lays a prerequisite chain out top to bottom', async () => {
     const { nodes } = await layoutBoard(chain)
     expect(nodes.get('a')!.y).toBeLessThan(nodes.get('b')!.y)
