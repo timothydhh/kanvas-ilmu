@@ -170,6 +170,14 @@ export interface InviteLink {
 
 export type FileStatus = 'uploading' | 'processing' | 'ready' | 'failed'
 
+/** One rendered page of a file (#186). `imageUrl` is a signed WebP URL valid for 1 hour; `width`/`height` are its pixels. */
+export interface FilePage {
+  page: number
+  imageUrl: string
+  width: number
+  height: number
+}
+
 export interface FileRef {
   id: Id
   projectId: Id
@@ -303,6 +311,13 @@ export interface KanvasApi {
   files: {
     upload(projectId: Id, file: File, onProgress?: (fraction: number) => void): Promise<FileRef>
     get(fileId: Id): Promise<FileRef>
+    /**
+     * Each page of a PDF drawn as an image (#186), for the sub-canvas cards and the page popup. The first call on a
+     * file draws them, so it can take a few seconds (slides: up to a minute, they go through LibreOffice first).
+     * Only the first 30 pages. PDF always; PPTX, PPT and DOCX when the server has LibreOffice (the Docker image does).
+     * Anything else, or a server without LibreOffice, gives `[]`: keep showing the text render. Absent in the mock API.
+     */
+    pages?(fileId: Id): Promise<FilePage[]>
   }
 
   ai: {

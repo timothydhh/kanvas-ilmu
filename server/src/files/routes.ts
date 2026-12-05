@@ -5,12 +5,15 @@ import type { requireUser } from '../auth'
 import type { Sql } from '../db/sql'
 import { HttpError } from '../errors'
 import type { ObjectStorage } from './storage'
+import { CONVERTIBLE, convertToPdf, findSoffice, renderPdfPages } from './pages'
+import type { FilePage } from '../../../src/shared/api'
 
 /**
  * Files (Track B, B1.3), the storage half. Text extraction is Track C's (C1.2) and will move
  * `status` from 'ready' through 'processing' once it exists.
  *   POST /projects/:id/files   multipart/form-data, field `file` (editor and up) → C-2 FileRef
  *   GET  /files/:id                                                (viewer and up) → C-2 FileRef
+ *   GET  /files/:id/pages   (viewer and up) → C-2 FilePage[]: rendered page images of a PDF, or of a PPTX/PPT/DOCX when LibreOffice is installed (#186); [] otherwise
  * `url` is a signed URL valid for 1 hour; ask again for a fresh one.
  */
 
@@ -134,5 +137,51 @@ export function registerFileRoutes(
     })
     if (rows[0].status !== 'ready' && rows[0].status !== 'processing') throw new HttpError('not_found', 'file not found')
     return c.json(await toRef(rows[0]))
+  })
+
+  // Drawn on first request and kept next to the file: `<project>/<file>.pages/<n>.webp` plus a manifest.
+  const rendering = new Map<string, Promise<Omit<FilePage, 'imageUrl'>[]>>()
+  app.get('/files/:id/pages', auth, async (c) => {
+    const user = c.get('user')
+    const id = c.req.param('id')
+    if (!UUID.test(id)) throw new HttpError('not_found', 'file not found')
+    const { sql, storage } = deps()
+    const { rows } = await sql.query<Row>(`select ${COLS} from files where id = $1`, [id])
+    const file = rows[0]
+    if (!file || (file.status !== 'ready' && file.status !== 'processing')) throw new HttpError('not_found', 'file not found')
+    await requireRole(file.project_id, user.id, 'viewer').catch((e) => {
+      throw e instanceof HttpError && e.code === 'not_found' ? new HttpError('not_found', 'file not found') : e
+    })
+    const convert = CONVERTIBLE[file.mime_type]
+    if (file.mime_type !== 'application/pdf' && !(convert && (await findSoffice()))) return c.json([] as FilePage[])
+
+    const dir = `${file.project_id}/${file.id}.pages`
+    const pageList = async (): Promise<Omit<FilePage, 'imageUrl'>[]> => {
+      try {
+        return JSON.parse(new TextDecoder().decode(await storage.get(`${dir}/manifest.json`))) as Omit<FilePage, 'imageUrl'>[]
+      } catch {
+        let pages
+        try {
+          const original = await storage.get(file.storage_path)
+          pages = await renderPdfPages(convert ? await convertToPdf(original, convert) : original)
+        } catch (e) {
+          console.error(`could not render the pages of file ${file.id}:`, e)
+          return []
+        }
+        for (const p of pages) await storage.put(`${dir}/${p.page}.webp`, p.image, 'image/webp')
+        const list = pages.map(({ page, width, height }) => ({ page, width, height }))
+        await storage.put(`${dir}/manifest.json`, new TextEncoder().encode(JSON.stringify(list)), 'application/json')
+        return list
+      }
+    }
+    // Two viewers opening the same new file share one rendering.
+    let pending = rendering.get(file.id)
+    if (!pending) {
+      pending = pageList().finally(() => rendering.delete(file.id))
+      rendering.set(file.id, pending)
+    }
+    const list = await pending
+    const out: FilePage[] = await Promise.all(list.map(async (p) => ({ ...p, imageUrl: await storage.signedUrl(`${dir}/${p.page}.webp`, SIGNED_URL_SEC) })))
+    return c.json(out)
   })
 }

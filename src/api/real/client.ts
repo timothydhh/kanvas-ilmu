@@ -9,7 +9,7 @@
  * way a retry could fix) until a write succeeds, 'offline' after a network failure, a 503 or a
  * token refresh that couldn't reach Supabase, until a call gets through.
  */
-import { isApiError, type ApiError, type ApiErrorCode, type Board, type BoardWithContent, type FileRef, type Folder, type InviteLink, type KanvasApi, type Member, type Profile, type Project, type SaveStatus, type Session, type SubmitOpsResult, type Workspace } from '../../shared/api'
+import { isApiError, type ApiError, type ApiErrorCode, type Board, type BoardWithContent, type FilePage, type FileRef, type Folder, type InviteLink, type KanvasApi, type Member, type Profile, type Project, type SaveStatus, type Session, type SubmitOpsResult, type Workspace } from '../../shared/api'
 import { createRealAi } from './ai'
 import type { AuthAdapter } from './auth'
 
@@ -239,6 +239,7 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
     files: {
       upload,
       get: (fileId) => call<FileRef>('GET', `/files/${enc(fileId)}`),
+      pages: (fileId) => call<FilePage[]>('GET', `/files/${enc(fileId)}/pages`),
     },
     ai,
     realtime: auth.realtime,

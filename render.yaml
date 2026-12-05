@@ -4,12 +4,13 @@
 services:
   - type: web
     name: kanvas-ilmu-api
-    runtime: node
+    # Docker, so the image can carry LibreOffice: uploaded slides become page images (#186).
+    runtime: docker
     plan: free
     region: singapore
-    # Repo root, because the server bundles src/shared/ from outside server/.
-    buildCommand: cd server && npm ci --include=dev --no-audit --no-fund && npm run build
-    startCommand: cd server && node --enable-source-maps dist/index.js
+    # Repo root as the build context, because the server bundles src/shared/ from outside server/.
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: .
     healthCheckPath: /health
     autoDeploy: true
     envVars:

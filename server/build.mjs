@@ -20,7 +20,8 @@ await build({
   // pg's optional native binding; never installed.
   // pdfjs-dist loads its worker and font data from its own folder at run time, so it can't be bundled:
   // the Dockerfile copies it next to the bundle instead.
-  external: ['pg-native', 'pdfjs-dist'],
+  // @napi-rs/canvas (PDF page images, #186) is a native addon: loaded from node_modules, never bundled.
+  external: ['pg-native', 'pdfjs-dist', '@napi-rs/canvas'],
   // Bundled CommonJS dependencies still call require() for Node built-ins.
   banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
   logLevel: 'info',

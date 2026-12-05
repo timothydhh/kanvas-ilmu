@@ -157,6 +157,38 @@ describe('supabaseStorage', () => {
   })
 })
 
+describe('GET /files/:id/pages (#186)', () => {
+  it('draws each PDF page once, returns signed WebP URLs with real sizes, and [] for other types', async () => {
+    const { makePdf } = await import('../ai/extract/testFiles')
+    const bytes = makePdf([['Photosynthesis'], ['Calvin cycle']])
+    const big = loadConfig({ NODE_ENV: 'test', MAX_FILE_BYTES: '200000' })
+    const appBig = createApp(big, { verifyToken, sql: t.sql, storage })
+    const form = new FormData()
+    form.append('file', new File([bytes], 'bio.pdf', { type: 'application/pdf' }))
+    const ref = (await (await appBig.request(`/projects/${projectId}/files`, { method: 'POST', headers: { Authorization: `Bearer ${ANA}` }, body: form })).json()) as FileRef
+    const pagesOf = async (user: string, id: string) => appBig.request(`/files/${id}/pages`, { headers: { Authorization: `Bearer ${user}` } })
+
+    const res = await pagesOf(BO, ref.id)
+    expect(res.status).toBe(200)
+    const pages = (await res.json()) as { page: number; imageUrl: string; width: number; height: number }[]
+    expect(pages.map((p) => p.page)).toEqual([1, 2])
+    expect(pages[0].width).toBe(1200)
+    expect(pages[0].height).toBeGreaterThan(0)
+    expect(pages[0].imageUrl).toBe(`memory://${projectId}/${ref.id}.pages/1.webp?expires=3600`)
+    const webp = storage.objects.get(`${projectId}/${ref.id}.pages/1.webp`)?.bytes
+    expect(new TextDecoder().decode(webp?.slice(8, 12))).toBe('WEBP')
+
+    // A second call reads the manifest instead of drawing again.
+    const first = storage.objects.get(`${projectId}/${ref.id}.pages/2.webp`)
+    expect(((await (await pagesOf(ANA, ref.id)).json()) as unknown[]).length).toBe(2)
+    expect(storage.objects.get(`${projectId}/${ref.id}.pages/2.webp`)).toBe(first)
+
+    expect((await pagesOf(CY, ref.id)).status).toBe(404)
+    const png = (await (await upload(ANA, new File([new Uint8Array(10)], 'p.png', { type: 'image/png' }))).json()) as FileRef
+    expect(await (await pagesOf(ANA, png.id)).json()).toEqual([])
+  })
+})
+
 describe('text extraction on upload (C1.2, #125)', () => {
   it('queues extract_file for a document, so its chunks are stored once the task runs; images and failures are skipped', async () => {
     const { createQueue } = await import('../queue/queue')
