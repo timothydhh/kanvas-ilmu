@@ -97,6 +97,13 @@ describe('placeMapDraft', () => {
     for (const o of ops) if (o.op === 'add_node') expect(o.clusterId).toBe('c-1')
   })
 
+  it('starts a new map right of a card that was resized wider (C5)', async () => {
+    const wide = { ...sampleBoard.nodes[0], x: 4000, y: 0, w: 1500 }
+    const ops = await placeMapDraft({ groups: [], nodes: [{ key: 'k', title: 'T' }], edges: [] }, { snapshot: { ...sampleBoard, nodes: [...sampleBoard.nodes, wide] }, newId: (p) => p })
+    expect(ops[0]).toMatchObject({ op: 'add_cluster' })
+    expect(ops[0].op === 'add_cluster' && ops[0].x).toBeGreaterThan(wide.x + wide.w)
+  })
+
   it('starts at the anchor when given one', async () => {
     const ops = await placeMapDraft({ groups: [], nodes: [{ key: 'k', title: 'T' }], edges: [] }, { snapshot: sampleBoard, newId: (p) => p, anchor: { x: 5, y: 7 } })
     expect(ops[0]).toMatchObject({ op: 'add_cluster', name: 'Generated map', x: 5, y: 7 })
@@ -147,6 +154,13 @@ describe('placeMapDraft', () => {
 })
 
 describe('placeExpandDraft', () => {
+  it('puts the new row under the node, also when it was resized taller (C5)', () => {
+    const node = { ...sampleBoard.nodes[0], x: 1000, y: 1000 }
+    const row = (n: typeof node) => placeExpandDraft({ nodes: [{ key: 'x1', title: 'One' }] }, n, 'deeper', (p) => p).flatMap((o) => (o.op === 'add_node' ? [o.y] : []))
+    expect(row(node)).toEqual([1000 + 92 + 68])
+    expect(row({ ...node, h: 500 })).toEqual([1000 + 500 + 68])
+  })
+
   it('keeps new nodes inside the world when the expanded node is at its edge', () => {
     const { world } = LIMITS
     const edge = { ...sampleBoard.nodes[0], x: world.maxX, y: world.maxY }

@@ -45,21 +45,23 @@ describe('placeholderPageUrl', () => {
   it('returns an svg data url whose aspect matches the media kind', () => {
     for (const m of MEDIA_KINDS) {
       const { url, aspect } = placeholderPageUrl(m, mediaMeta(m).label)
-      expect(url.startsWith('data:image/svg+xml;utf8,')).toBe(true)
+      expect(url.startsWith('data:image/svg+xml,')).toBe(true)
+      // Regression: the `;utf8,` form does NOT render in Safari with percent-encoding.
+      expect(url).not.toContain(';utf8,')
       expect(aspect).toBe(mediaMeta(m).aspect)
     }
   })
 
   it('escapes the label so a stray angle bracket cannot break the svg', () => {
     const { url } = placeholderPageUrl('pdf', 'a <b> & c')
-    const decoded = decodeURIComponent(url.replace('data:image/svg+xml;utf8,', ''))
+    const decoded = decodeURIComponent(url.replace('data:image/svg+xml,', ''))
     expect(decoded).toContain('a &lt;b&gt; &amp; c')
     expect(decoded).not.toContain('<b>')
   })
 
   it('draws a photo frame for image and a title bar for pdf/pptx', () => {
-    const img = decodeURIComponent(placeholderPageUrl('image', 'x').url.replace('data:image/svg+xml;utf8,', ''))
-    const pdf = decodeURIComponent(placeholderPageUrl('pdf', 'x').url.replace('data:image/svg+xml;utf8,', ''))
+    const img = decodeURIComponent(placeholderPageUrl('image', 'x').url.replace('data:image/svg+xml,', ''))
+    const pdf = decodeURIComponent(placeholderPageUrl('pdf', 'x').url.replace('data:image/svg+xml,', ''))
     expect(img).toContain('<circle') // the sun in the photo frame
     expect(pdf).toContain('rect') // the page + title bar
   })
