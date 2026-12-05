@@ -26,6 +26,9 @@ import { ContextMenu, useContextMenu, type MenuItem } from './ui/ContextMenu'
 import { can } from './settings/permissions'
 import { ShareDialog } from './settings/ShareDialog'
 import type { Project } from './shared/api'
+import { useSections } from './canvas/useSections'
+import { SectionSidebar } from './canvas/SectionSidebar'
+import { normalizeRect, isDrawnSection, sectionBounds, type Section } from './canvas/sections'
 import { clampBoxMove, isBoxDragId, shiftChildren, boxDragId, clusterIdOf } from './canvas/boxDrag'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
@@ -206,6 +209,12 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   // Share / invite friends from inside the canvas (reuses the dashboard ShareDialog).
   const [shareOpen, setShareOpen] = useState(false)
   const canShare = !!(project && sharing)
+  // Sections: a sidebar of named regions you can jump to. Invisible boxes, visible only while drawn/hovered.
+  const { sections, addSection, renameSection, removeSection } = useSections(store.boardId)
+  const [sectionsCollapsed, setSectionsCollapsed] = useState(true)
+  const [drawingSection, setDrawingSection] = useState(false)
+  const [sectionDraft, setSectionDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const [activeSection, setActiveSection] = useState<string | null>(null)
   // Retractable left toolbar (sleeker canvas). Persisted so it stays how you left it.
   const [toolbarCollapsed, setToolbarCollapsed] = useState<boolean>(() => {
     try { return localStorage.getItem('knot.toolbarCollapsed') === '1' } catch { return false }
@@ -234,7 +243,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   /** The box being drawn with the Box tool (world coordinates). */
   const [boxDraft, setBoxDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   /** A rectangle drag on the canvas: drawing a box, or a Ctrl/Cmd marquee that selects nodes. */
-  const rectDrag = useRef<{ kind: 'box' | 'marquee'; x: number; y: number } | null>(null)
+  const rectDrag = useRef<{ kind: 'box' | 'marquee' | 'section'; x: number; y: number } | null>(null)
   const [marquee, setMarquee] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
   /** All selected node ids when more than one is selected (the primary is `selectedNodeId`). */
   const [multi, setMulti] = useState<string[]>([])
@@ -264,8 +273,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
     [briefIdForAbort],
   )
-  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, boxDragPos })
-  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, boxDragPos }
+  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, drawingSection, boxDragPos })
+  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, drawingSection, boxDragPos }
 
   const camera = useCanvasCamera({
     initial: { x: 40, y: 60, scale: 0.5 },
@@ -358,6 +367,12 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
   })
   const { focusOn, fitBounds } = camera
+  // Fly the camera to a section and briefly highlight it.
+  const jumpToSection = useCallback((s: Section) => {
+    fitBounds(sectionBounds(s), { pad: 80 })
+    setActiveSection(s.id)
+    window.setTimeout(() => setActiveSection((a) => (a === s.id ? null : a)), 1600)
+  }, [fitBounds])
   const snapshot0 = useRef(snapshot)
   snapshot0.current = snapshot
 
@@ -969,6 +984,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         setShowCoverage(false)
         setTool('select')
         setBoxDraft(null)
+        setSectionDraft(null)
+        setDrawingSection(false)
         setMarquee(null)
         rectDrag.current = null
         setLinkSource(null)
@@ -1209,15 +1226,23 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           onPointerDownCapture={(e) => {
             const t = e.target as HTMLElement
             if (e.button !== 0 || t.closest('.toolbar') || t.closest('.node-handle')) return
-            // Box tool: dragging draws a box. Ctrl/Cmd + drag on empty canvas: marquee select. Both replace panning.
-            const kind = tool === 'box' && canEdit ? 'box' : tool === 'select' && (e.ctrlKey || e.metaKey) && !t.closest('[data-node-id]') ? 'marquee' : null
+            // Drawing a section (from the sidebar's Add) takes priority: drag a region to name it.
+            // Box tool: dragging draws a box. Ctrl/Cmd + drag on empty canvas: marquee select. Each replaces panning.
+            const kind = live.current.drawingSection
+              ? 'section'
+              : tool === 'box' && canEdit
+                ? 'box'
+                : tool === 'select' && (e.ctrlKey || e.metaKey) && !t.closest('[data-node-id]')
+                  ? 'marquee'
+                  : null
             if (!kind) return
             e.stopPropagation()
             e.currentTarget.setPointerCapture(e.pointerId)
             const w = worldAt(e)
             rectDrag.current = { kind, ...w }
-            const set = kind === 'box' ? setBoxDraft : setMarquee
-            set({ x: w.x, y: w.y, w: 0, h: 0 })
+            if (kind === 'box') setBoxDraft({ x: w.x, y: w.y, w: 0, h: 0 })
+            else if (kind === 'marquee') setMarquee({ x: w.x, y: w.y, w: 0, h: 0 })
+            else setSectionDraft({ x: w.x, y: w.y, w: 0, h: 0 })
           }}
           onPointerMoveCapture={(e) => {
             broadcastCursor(e)
@@ -1225,8 +1250,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             if (!s) return
             e.stopPropagation()
             const w = worldAt(e)
-            const r = { x: Math.min(s.x, w.x), y: Math.min(s.y, w.y), w: Math.abs(w.x - s.x), h: Math.abs(w.y - s.y) }
+            const r = normalizeRect(s, w)
             if (s.kind === 'box') setBoxDraft(r)
+            else if (s.kind === 'section') setSectionDraft(r)
             else setMarquee(r)
           }}
           onPointerUpCapture={(e) => {
@@ -1234,6 +1260,18 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             if (!s) return
             e.stopPropagation()
             rectDrag.current = null
+            if (s.kind === 'section') {
+              const r = sectionDraft
+              setSectionDraft(null)
+              setDrawingSection(false)
+              if (r && isDrawnSection(r)) {
+                const created = addSection(r, `Section ${sections.length + 1}`)
+                setActiveSection(created.id)
+              } else {
+                showToast('Section too small — drag a larger area')
+              }
+              return
+            }
             if (s.kind === 'marquee') {
               const r = marquee
               setMarquee(null)
@@ -1290,6 +1328,21 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             {guides.v.map((x) => <div key={`v${x}`} className="snap-guide v" style={{ left: x }} />)}
             {guides.h.map((y) => <div key={`h${y}`} className="snap-guide h" style={{ top: y }} />)}
             {boxDraft && <div className="cluster-draft" style={{ left: boxDraft.x, top: boxDraft.y, width: boxDraft.w, height: boxDraft.h }} />}
+            {sectionDraft && (
+              <div className="section-draft" style={{ left: sectionDraft.x, top: sectionDraft.y, width: sectionDraft.w, height: sectionDraft.h }}>
+                <span className="section-draft-label">New section</span>
+              </div>
+            )}
+            {sections.map((s) => (
+              <div
+                key={s.id}
+                className={`section-region${activeSection === s.id ? ' is-active' : ''}`}
+                style={{ left: s.x, top: s.y, width: s.w, height: s.h }}
+                aria-hidden
+              >
+                <span className="section-region-label">{s.name}</span>
+              </div>
+            ))}
             {graph.clusters.map((c) => {
               const cov = coverage.perCluster.find((p) => p.cluster.id === c.id)!
               const bx = boxDragPos?.id === c.id ? boxDragPos.x : c.x
@@ -1723,6 +1776,19 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         )}
         <Minimap graph={graph} camRef={camera.camRef} onJump={(wx, wy) => focusOn(wx, wy, camera.camRef.current.targetScale)} />
         <Toolbar tool={tool} onTool={setTool} canEdit={canEdit} onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai'))} collapsed={toolbarCollapsed} onToggle={toggleToolbar} />
+        <SectionSidebar
+          sections={sections}
+          canEdit={canEdit}
+          collapsed={sectionsCollapsed}
+          drawing={drawingSection}
+          activeId={activeSection}
+          onToggle={() => setSectionsCollapsed((v) => !v)}
+          onJump={jumpToSection}
+          onStartDraw={() => { setDrawingSection(true); setSectionsCollapsed(false); showToast('Drag a region on the canvas to make a section') }}
+          onRename={renameSection}
+          onRemove={removeSection}
+          onHover={setActiveSection}
+        />
 
         <footer className="hud-bottom">
           <div className="hints panel">
