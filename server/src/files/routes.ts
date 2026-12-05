@@ -5,7 +5,7 @@ import type { requireUser } from '../auth'
 import type { Sql } from '../db/sql'
 import { HttpError } from '../errors'
 import type { ObjectStorage } from './storage'
-import { renderPdfPages } from './pages'
+import { CONVERTIBLE, convertToPdf, findSoffice, renderPdfPages } from './pages'
 import type { FilePage } from '../../../src/shared/api'
 
 /**
@@ -13,7 +13,7 @@ import type { FilePage } from '../../../src/shared/api'
  * `status` from 'ready' through 'processing' once it exists.
  *   POST /projects/:id/files   multipart/form-data, field `file` (editor and up) → C-2 FileRef
  *   GET  /files/:id                                                (viewer and up) → C-2 FileRef
- *   GET  /files/:id/pages   (viewer and up) → C-2 FilePage[]: rendered page images of a PDF (#186), [] for other types
+ *   GET  /files/:id/pages   (viewer and up) → C-2 FilePage[]: rendered page images of a PDF, or of a PPTX/PPT/DOCX when LibreOffice is installed (#186); [] otherwise
  * `url` is a signed URL valid for 1 hour; ask again for a fresh one.
  */
 
@@ -138,7 +138,8 @@ export function registerFileRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof re
     await requireRole(file.project_id, user.id, 'viewer').catch((e) => {
       throw e instanceof HttpError && e.code === 'not_found' ? new HttpError('not_found', 'file not found') : e
     })
-    if (file.mime_type !== 'application/pdf') return c.json([] as FilePage[])
+    const convert = CONVERTIBLE[file.mime_type]
+    if (file.mime_type !== 'application/pdf' && !(convert && (await findSoffice()))) return c.json([] as FilePage[])
 
     const dir = `${file.project_id}/${file.id}.pages`
     const pageList = async (): Promise<Omit<FilePage, 'imageUrl'>[]> => {
@@ -147,7 +148,8 @@ export function registerFileRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof re
       } catch {
         let pages
         try {
-          pages = await renderPdfPages(await storage.get(file.storage_path))
+          const original = await storage.get(file.storage_path)
+          pages = await renderPdfPages(convert ? await convertToPdf(original, convert) : original)
         } catch (e) {
           console.error(`could not render the pages of file ${file.id}:`, e)
           return []

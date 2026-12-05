@@ -1,10 +1,14 @@
+import { execFile } from 'node:child_process'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
 /**
  * Page images for uploaded PDFs (#186): each page drawn to a WebP, so the sub-canvas can show the real page.
  * pdf.js draws onto @napi-rs/canvas (pdf.js's own optional dependency, prebuilt for Linux and macOS).
- * PPTX isn't drawn here: that needs LibreOffice, which the free Render plan can't run; those files get no pages.
+ * Slides (PPTX, PPT) and Word files are first turned into a PDF by LibreOffice (`soffice`), when the server has it
+ * (the Docker image installs it); without it they get no pages and the app keeps its text cards.
  */
 export const MAX_RENDERED_PAGES = 30
 /** Wide enough for a page-sized popup, small enough to keep each image near 100 KB. */
@@ -56,4 +60,51 @@ export async function renderPdfPages(bytes: Uint8Array, maxPages = MAX_RENDERED_
   } finally {
     await task.destroy()
   }
+}
+
+/** MIME types LibreOffice turns into a PDF before drawing. */
+export const CONVERTIBLE: Record<string, string> = {
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+  'application/vnd.ms-powerpoint': 'ppt',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+}
+
+let sofficeFound: Promise<string | null> | undefined
+/** The LibreOffice binary (`SOFFICE_PATH`, else `soffice` on the PATH), or null when the server has none. */
+export function findSoffice(): Promise<string | null> {
+  sofficeFound ??= new Promise((resolve) => {
+    const bin = process.env.SOFFICE_PATH || 'soffice'
+    execFile(bin, ['--version'], { timeout: 20_000 }, (err) => resolve(err ? null : bin))
+  })
+  return sofficeFound
+}
+
+// One conversion at a time: LibreOffice takes a few hundred MB, and the free plan has 512 MB.
+let queue: Promise<unknown> = Promise.resolve()
+
+/** Converts a PPTX/PPT/DOCX to PDF with LibreOffice. Throws if LibreOffice is missing, fails or takes over 2 minutes. */
+export function convertToPdf(bytes: Uint8Array, ext: string): Promise<Uint8Array> {
+  const run = async () => {
+    const bin = await findSoffice()
+    if (!bin) throw new Error('LibreOffice (soffice) is not installed on this server')
+    const dir = await mkdtemp(join(tmpdir(), 'knot-convert-'))
+    try {
+      const input = join(dir, `deck.${ext}`)
+      await writeFile(input, bytes)
+      await new Promise<void>((resolve, reject) => {
+        execFile(
+          bin,
+          [`-env:UserInstallation=file://${join(dir, 'profile')}`, '--headless', '--norestore', '--convert-to', 'pdf', '--outdir', dir, input],
+          { timeout: 120_000 },
+          (err) => (err ? reject(err) : resolve()),
+        )
+      })
+      return new Uint8Array(await readFile(join(dir, 'deck.pdf')))
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }
+  const next = queue.then(run, run)
+  queue = next.catch(() => undefined)
+  return next
 }

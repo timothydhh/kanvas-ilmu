@@ -313,8 +313,9 @@ export interface KanvasApi {
     get(fileId: Id): Promise<FileRef>
     /**
      * Each page of a PDF drawn as an image (#186), for the sub-canvas cards and the page popup. The first call on a
-     * file draws them, so it can take a few seconds. Only the first 30 pages. Other types (PPTX included) give `[]`:
-     * keep showing the text render. Absent in the mock API.
+     * file draws them, so it can take a few seconds (slides: up to a minute, they go through LibreOffice first).
+     * Only the first 30 pages. PDF always; PPTX, PPT and DOCX when the server has LibreOffice (the Docker image does).
+     * Anything else, or a server without LibreOffice, gives `[]`: keep showing the text render. Absent in the mock API.
      */
     pages?(fileId: Id): Promise<FilePage[]>
   }
