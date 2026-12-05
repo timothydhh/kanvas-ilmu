@@ -18,11 +18,34 @@ export interface QuotaLimits {
   monthlyJobs?: number
   /** Recorded model cost (ai_jobs.cost_usd) per user per month. */
   monthlyCostUsd?: number
+  /** Demo trial: accounts created after `since` get `jobs` AI runs in total, ever. */
+  trial?: { since: Date; jobs: number }
 }
 
 export interface QuotaUsage {
   jobs: number
   costUsd: number
+}
+
+/** Counted AI runs since `from` (null = ever), by the same rules as the monthly allowance. */
+async function countedJobs(sql: Sql, userId: string, from: string | null): Promise<QuotaUsage> {
+  const { rows } = await sql.query<{ jobs: number; cost: string | null }>(
+    `select count(*)::int as jobs, sum(cost_usd)::text as cost from ai_jobs
+      where user_id = $1 and kind <> 'import_markdown' and not discounted
+        and (status not in ('cancelled', 'error') or coalesce(tokens_in, 0) + coalesce(tokens_out, 0) > 0)
+        and ($2::timestamptz is null or created_at >= $2::timestamptz)`,
+    [userId, from],
+  )
+  return { jobs: rows[0]?.jobs ?? 0, costUsd: Number(rows[0]?.cost ?? 0) }
+}
+
+/** Whether this account is a demo-trial account (created after the trial cut-off). */
+async function isTrialUser(sql: Sql, userId: string, since: Date): Promise<boolean> {
+  const { rows } = await sql.query<{ trial: boolean }>(
+    `select created_at > $2::timestamptz as trial from auth.users where id = $1`,
+    [userId, since.toISOString()],
+  )
+  return rows[0]?.trial === true
 }
 
 export async function monthlyUsage(sql: Sql, userId: string, now = new Date()): Promise<QuotaUsage> {
@@ -37,11 +60,17 @@ export async function monthlyUsage(sql: Sql, userId: string, now = new Date()): 
   return { jobs: rows[0]?.jobs ?? 0, costUsd: Number(rows[0]?.cost ?? 0) }
 }
 
-const noLimits = (l: QuotaLimits) => l.monthlyJobs === undefined && l.monthlyCostUsd === undefined
+const noLimits = (l: QuotaLimits) => l.monthlyJobs === undefined && l.monthlyCostUsd === undefined && l.trial === undefined
 
 /** Throws `quota_exceeded` (429, not retryable) when the caller is over a limit. */
 export async function checkQuota(sql: Sql, userId: string, limits: QuotaLimits, now = new Date()): Promise<void> {
   if (noLimits(limits)) return
+  if (limits.trial && (await isTrialUser(sql, userId, limits.trial.since))) {
+    const ever = await countedJobs(sql, userId, null)
+    if (ever.jobs >= limits.trial.jobs) {
+      throw new HttpError('quota_exceeded', "this demo account has used its free AI generation. Thanks for trying KNOT!", undefined, undefined, false)
+    }
+  }
   const used = await monthlyUsage(sql, userId, now)
   const overJobs = limits.monthlyJobs !== undefined && used.jobs >= limits.monthlyJobs
   const overCost = limits.monthlyCostUsd !== undefined && used.costUsd >= limits.monthlyCostUsd

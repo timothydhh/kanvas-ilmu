@@ -166,7 +166,11 @@ export function createApp(config: Config, deps: AppDeps = {}) {
     const fixed = isModelRouter(model) ? null : model
     const quota = quotaMiddleware({
       sql,
-      limits: { monthlyJobs: config.AI_QUOTA_MONTHLY_JOBS, monthlyCostUsd: config.AI_QUOTA_MONTHLY_COST_USD },
+      limits: {
+        monthlyJobs: config.AI_QUOTA_MONTHLY_JOBS,
+        monthlyCostUsd: config.AI_QUOTA_MONTHLY_COST_USD,
+        ...(config.AI_TRIAL_USERS_SINCE ? { trial: { since: new Date(config.AI_TRIAL_USERS_SINCE), jobs: config.AI_TRIAL_JOBS } } : {}),
+      },
       keys: ports.keys,
       providerFor: (body, path) =>
         fixed ? (fixed.provider ?? null) : path.endsWith('/ai/assistant') ? assistantProvider(gateway, body) : jobProvider(gateway, body),
