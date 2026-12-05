@@ -121,3 +121,205 @@ No conflicts found in: undo vs live edits (remote batches skip undo history), pr
 ## 6. Not built (cut or roadmap)
 
 U15 Mermaid diagrams, U24 PPTX "export to PDF" note, the marketplace, mobile layout, i18n.
+
+## 7. Merge with EDO's final PRD (5 Dec)
+
+Rule used: where EDO's PRD conflicts with this PRD (or with what is already built), **this PRD wins** and EDO's version is listed in 7.1 only for the record. Everything in EDO's PRD that doesn't conflict is added in 7.2–7.4.
+
+### 7.1 Conflicts: we keep ours
+
+| Topic | EDO's PRD | What we keep (this PRD / main) |
+| --- | --- | --- |
+| Live collaboration | Phase 2 (M7–8), simultaneous editing with CRDT/Yjs | Already live: op batches + Supabase Realtime, presence, cursors (§2.5) |
+| Kanban, timeline, task nodes | Phase 2 (M7–8) | Already built (§2.3) |
+| Editing rights | Collaborators edit only their own placements; the owner's concept core is read-only | Owner / editor / commenter / viewer roles; editors edit the whole board |
+| Data model | Concepts shared account-wide across subjects, "placements", duplicate detection | One board per project; nodes belong to a board |
+| AI allowance unit | Raw token balance (300k / 4M / 6M) | **AI jobs per month** (30 on Free) + free first small job. §8 gives the token equivalent so plans can still be marketed |
+| File limits | No file-count or page limits | Files up to 50 MB; the free-first-job rule uses ≤ 3 files / 10 MB / 30 pages |
+| Coverage display | Only right after an upload | Coverage header and "Coverage by box" panel always available |
+| Project mode | Tasks/kanban only behind templates, never on the first screen | New project dialog offers Study / Project; Board / List / Timeline views |
+| Font | Plus Jakarta Sans | System font (SF) from the design pass (#196) |
+| Tech stack | Fastify option, pg-boss, Yjs | Hono + Zod, our own Postgres queue, Supabase Realtime |
+
+### 7.2 Added: features (Phase 1)
+
+| Feature | From EDO | Notes for us |
+| --- | --- | --- |
+| **Full map or skeleton** | Clarifying chip: full AI map, or a skeleton the student fills in ("recommended for learning") | Fits AI-as-proposal; a skeleton is a proposal with titles only |
+| **Staged proposals** | ~15 essential concepts first, the rest on request; accept per group or per item (add / ignore / delete) | Extends the current accept flow |
+| **Ask-to-find** | "Where's the part about X?" (ID/EN, typo-tolerant): camera flies to the match and highlights related concepts; ≥ 90% correct on the eval set | Builds on Spotlight + `ai.search` + Friend `focus/highlight` actions |
+| **Study path** | "What should I study first?" ordered by prerequisite / part-of links and the student's progress | Builds on Friend "what next" (#137, #152) |
+| **Expansion labels** | Expansions labelled "from your material (page)" or "AI-added"; conflicting sources side by side; no confidence scores | Matches U14 sources + C2.5 discrepancies |
+| **Maps in the material's language**, ≤ 3 clarifying questions | | Prompt rule |
+| **Quizzes** | 6 formats; Easy = recall, Medium = apply, Hard = combine concepts; private quiz history per canvas; past-paper bank with step-by-step solutions | Builds on Friend quiz + graded mastery |
+| **Exam date + reminder** | Optional exam date per subject; one opt-in "remind me 7 days before" | The New project dialog already has an exam date |
+| **Course Canvases** | Seniors publish course canvases that juniors fork (skeleton fork by default); seniors rewarded with tokens or a badge | Builds on templates (#180) |
+| **Fork** | Copy a shared canvas; forks start as "not started" | Mastery is already private per user |
+| **Public canvases** | Opt-in, Google-searchable; concept titles, links and student notes only, never source files or passages; report and takedown | |
+| **Safety nets** | 30-day bin for deleted items; version history 30 days (Pro: 180) | Also the real fix for conflict C1 (Cmd+A delete-all) |
+| **Export** | PNG, PDF, Markdown, JSON | |
+| **Phone = review mode** | Responsive web; outline/list view, quizzes, status, basic edits | List view (#129) is the base |
+| **Calm by design** | No streaks, countdowns, confetti, leaderboards or unprompted notifications | Matches the current product |
+
+### 7.3 Added: AI design rules
+
+- **Map-based context:** each request = the selected node, its box, links 1–2 hops away (prerequisites first), nearby nodes and cited passages, capped at ~6,000 characters (~1,500 tokens), plus the last 20 chat messages.
+- **Uploaded documents are data, not instructions** (prompt-injection protection).
+- **Cache maps per lecture deck by file hash**, so a deck a classmate already mapped costs almost nothing (planned).
+- **Map-reduce for long PDFs**, cheap models for checks and search (checks already run on Haiku).
+
+### 7.4 Added: roadmap and candidates
+
+- **Phase 2 (months 7–12), non-conflicting items:** per-cluster roles; lecture recordings, YouTube, Google Classroom, link previews; referral programme; relationship-based flashcards (from links between concepts); accessibility; AI cost per map −40% and map generation < 60 s; web clipper; Google Drive import. ChatGPT/Claude conversation import: decided not needed.
+- **Candidates to decide before the finals:** Reveal mode (fog of war), Guided Build (AI places concepts, student draws links), Gap check (student map vs AI reference map), Teach mode (presenter's camera leads), Exam scope selector, Low-bandwidth review.
+- **Business, market, channels, metrics:** EDO's sections 3 and 8–12 (personas, TAM/SAM/SOM, plans, gift cards, channels, north-star metric, unfair advantage) are adopted as written, with the AI allowance expressed in jobs (§7.1). The finals rule (rebuild during the 24 h Hacking Day) is adopted as written.
+
+## 8. Cost structure
+
+### 8.1 What one AI action really costs (measured)
+
+From our own production database (`ai_jobs`, all on `claude-haiku-5-5`, 5 Dec 2026):
+
+| Job | Avg input tokens | Avg output tokens | Avg cost | Max seen | Avg time |
+| --- | --- | --- | --- | --- | --- |
+| Generate a map (topic or file) | 7,507 | 2,378 | **$0.0019** | $0.0032 | 14 s |
+| Chat message (assistant) | 7,303 | 2,107 | $0.0018 | $0.0032 | 14 s |
+| Expand a node | 2,425 | 1,044 | $0.0008 | $0.0008 | 6 s |
+
+Sample is small (10 jobs); re-measure after the demo.
+
+**Price per million tokens** (Anthropic, Dec 2026): Haiku 5.5 $0.10 in / $0.50 out; Sonnet 5.5 $2 / $10; Opus 5.5 $4 / $20. The same map would cost **$0.039 on Sonnet** (20×) and **$0.078 on Opus** (40×).
+
+Working figures (USD 1 = **Rp16,500**, an assumption; fact-check pass on Haiku included as +50%):
+
+| | On Haiku 5.5 (current) | On Sonnet 5.5 |
+| --- | --- | --- |
+| Cost per AI job (blended) | **≈ $0.003 ≈ Rp50** | ≈ $0.06 ≈ Rp1,000 |
+| 30 jobs (Free plan, full use) | Rp1,500 / user / month | Rp30,000 |
+| 300 jobs (heavy Pro user) | Rp15,000 | Rp300,000 |
+
+**Token equivalent of our job-based plans:** one job ≈ 10k tokens, so EDO's Free 300k tokens ≈ **30 jobs** (our current quota), Exam Pass 4M ≈ 400 jobs, Pro 6M ≈ 600 jobs. Plans can be marketed either way.
+
+**Rule that follows:** Haiku stays the default model. Sonnet only for hard tasks or Pro, and inside the job allowance. On Sonnet, a heavy Pro user (Rp89k) would cost more in AI than they pay.
+
+### 8.2 Fixed costs by stage
+
+List prices to confirm before the proposal is submitted.
+
+| Item | Now (prototype) | Launch (year 1) | Why it changes |
+| --- | --- | --- | --- |
+| Web hosting (Vercel) | Hobby, $0 | **Pro, $20 / month** | Hobby is for non-commercial use; charging users needs Pro |
+| API (Render) | Free, $0 (sleeps when idle) | Starter $7 → Standard $25 / month | Always-on; PDF reading needs memory |
+| Database, auth, storage, realtime (Supabase) | Free, $0 | **Pro, $25 / month** | Free projects pause when idle and have small storage and realtime limits |
+| Email (sign-in links) | Supabase built-in, $0 | Custom SMTP (free tier, e.g. Resend) | Built-in mail is rate-limited (we hit it on 4 Dec) |
+| Analytics (PostHog) | $0 | $0 (free tier) | |
+| Wikipedia search | $0 | $0 | Free API |
+| Domain | — | ≈ Rp200k / year | |
+| **Total fixed** | **≈ Rp0** | **≈ $52–70 / month ≈ Rp0.9–1.2M / month** | |
+
+### 8.3 Variable costs per paying user
+
+| Item | Per Pro user / month (Rp89k) | Notes |
+| --- | --- | --- |
+| AI inference (Haiku, 600 jobs cap, worst case) | ≈ Rp30,000 | Typical use is far lower (exam-driven) |
+| Payment fee | ≈ Rp1,000–4,000 | QRIS ≈ 0.7%, virtual account ≈ Rp4k per transaction (gateway list prices, confirm) |
+| Marketplace fee (gift cards on Tokopedia / Shopee) | a few % of price | Only on gift-card sales |
+| Storage (files, avatars) | < Rp1,000 | |
+| Tax (PPN) | per Indonesian rules | Confirm with an accountant before launch |
+| **Gross margin (worst case)** | **≈ 60%+**, typical ≈ 85% | |
+
+### 8.4 Year-1 estimate (EDO's target: 1,700 active users, 5% paid)
+
+| | Per month |
+| --- | --- |
+| Free users: 1,615 × 10 jobs × Rp50 | Rp0.8M |
+| Paid users: 85 × 150 jobs × Rp50 | Rp0.6M |
+| Fixed infrastructure (§8.2) | Rp0.9–1.2M |
+| **Total running cost** | **≈ Rp2.3–2.6M** |
+| Revenue: 85 paid × ≈ Rp75k average (Exam Pass + Pro mix) | **≈ Rp6.4M** |
+
+Marketing (ambassadors, creators, Study Nights) and compliance come on top and are budget decisions (EDO open question 5). Ambassador and referral rewards paid in AI jobs cost us Rp50 per job, which makes them a very cheap currency.
+
+### 8.5 Cost levers, in order
+
+1. Keep Haiku as the default; route only hard jobs to Sonnet.
+2. Cache maps per lecture deck (file hash): the second student in a course pays ≈ Rp0.
+3. Prompt caching for the system prompt and file context (cache reads cost 10% of input).
+4. Map-based context capped at ~1,500 tokens (§7.3) instead of growing chat history.
+5. Batch API (50% off) for work that isn't waiting on the user (thumbnails, deck pre-mapping).
+6. Startup credit programmes (cloud and AI) in year 1.
+
+### 8.6 Lean Canvas: Cost Structure block
+
+**Text for the canvas box (copy as is):**
+
+> **Variable (per use):** AI inference on Claude Haiku 5.5, about Rp50 per AI action (map, chat, expansion, incl. fact-check); payment and marketplace fees on paid plans and gift cards; file storage.
+> **Fixed (per month):** hosting and database (Vercel, Render, Supabase), about Rp1M at launch, Rp0 today on free tiers; domain and email.
+> **Growth:** campus ambassadors and referrals (paid mostly in AI credits), study creators, Study Nights, gift-card distribution.
+> **One-off / periodic:** legal and compliance (PSE Komdigi, UU PDP, Bank Indonesia voucher rules, tax), past-paper content licensing.
+> **Team:** unpaid founders today; first hires after funding.
+> **Break-even:** about 35 paying users covers running costs; about 80 with a Rp3M/month marketing budget.
+
+**How it is built (the thinking behind each line):**
+
+| Category | Type | Driver | Year-1 estimate / month | Basis |
+| --- | --- | --- | --- | --- |
+| AI inference (Claude Haiku 5.5) | Variable | AI actions per user | Rp1.4M (1,700 users) | Measured ≈ Rp50 per action (§8.1); free users ≈ 10, paid ≈ 150 actions / month |
+| AI for search and embeddings | Variable | Searches | < Rp50k | Wikipedia is free; embeddings are a fraction of a cent per 1M tokens |
+| Hosting: web (Vercel Pro) | Fixed | — | ≈ Rp330k | $20; Hobby can't be used commercially |
+| Hosting: API (Render) | Fixed / step | Traffic, PDF memory | Rp115–410k | $7–25 |
+| Database, auth, storage, realtime (Supabase Pro) | Fixed / step | Users, storage, realtime connections | ≈ Rp410k | $25 + usage above quota |
+| Email for sign-in (custom SMTP) | Fixed | — | Rp0 | Free tier |
+| Domain | Fixed | — | ≈ Rp17k | ≈ Rp200k / year |
+| Analytics (PostHog) | Fixed | Events | Rp0 | Free tier |
+| Payment gateway (QRIS, VA, e-wallet) | Variable | Paid transactions | ≈ Rp0.2M | ≈ 0.7% QRIS to ≈ Rp4k per VA payment, 85 payers |
+| Marketplace fees (gift cards on Tokopedia / Shopee) | Variable | Gift-card sales | % of card price | Only when sold there |
+| Referral and ambassador rewards | Variable | Invites, sign-ups | ≈ Rp50 per rewarded AI action | Rewards in AI credits cost us inference only |
+| Creators, Study Nights, merch | Discretionary | Exam calendar (UTS/UAS) | Rp0–3M | Budget decision; spend 2–3 weeks before exams |
+| Customer support | Fixed (time) | Users | Founders' time | Email / Instagram DM at first |
+| Compliance and legal | One-off + periodic | Countries | One-off consultation | PSE registration, privacy policy (UU PDP), voucher rules, tax (PPN) |
+| Content (past-paper bank) | One-off | Courses covered | Rp0 if made by seniors / tutors | Licensed or creator-owned content only |
+| Team salaries | Fixed (later) | Hires | Rp0 now | After funding |
+
+**Break-even (running costs only):**
+
+- Fixed infrastructure ≈ Rp1.2M + free users' AI ≈ Rp0.8M = **≈ Rp2.0M / month** to cover.
+- Contribution per paying user ≈ Rp75k average price − Rp7.5k AI (150 actions) − Rp3k payment fee ≈ **Rp64k**.
+- **Break-even ≈ 32 paying users** (≈ 2% of 1,700 users). With a Rp3M / month marketing budget: (2.0M + 3.0M) / 64k ≈ **78 paying users** (≈ 5%, EDO's free-to-paid target).
+
+**What would break it:** moving the default model from Haiku to Sonnet (AI cost × 20), free users far above 30 actions, or the per-deck map cache not being built (each classmate pays full price for the same deck).
+
+## 9. Competitors and our advantages
+
+### 9.1 What students could use instead of KNOT
+
+| Competitor | What it does well | Where it falls short for our student |
+| --- | --- | --- |
+| **ChatGPT** (incl. study mode, canvas) | Strong general tutor, everyone already has it | Linear chat; answers scroll away; drifts beyond the course; no map of what you know |
+| **Claude** (incl. Artifacts, Projects) | Strong reasoning; Artifacts make one-off pages and apps | Artifacts are regenerated as a whole; no progress tracking; no live group canvas |
+| **Gemini** (incl. Guided Learning) | Free with Google accounts, multimodal | Same linear chat model |
+| **NotebookLM** | Grounded in your sources with citations; generated mind maps, audio overviews, flashcards | Mind map is generated, not built or edited by the student; confined to sources; no mastery path; limited group study |
+| **StudyFetch, Quizlet (AI), Anki** | Flashcards, quizzes, spaced repetition from uploads | Isolated facts, no connections between concepts |
+| **Heptabase, Obsidian Canvas, Scrintal** | Visual card canvases for thinking and notes | Manual; AI is an add-on; no grounded map generation from course files; no quiz or mastery |
+| **Miro / FigJam AI, Whimsical, Xmind AI, Mapify, GitMind** | Whiteboards and AI mind maps; real-time collaboration (Miro) | Built for work or diagrams, not learning: no sources from course files, no mastery, no tutor |
+| **Notion AI** | Notes + AI in one workspace | Pages and databases, not a concept map |
+| **Ruangguru, Zenius, Brainly** (Indonesia) | Local content, video lessons, homework answers | Mostly high-school content and Q&A; not the student's own course material |
+
+### 9.2 Our unique points (each is built or in this PRD)
+
+1. **Every AI answer becomes a node you own and edit, not a chat message.** Maps arrive as proposals you accept; you can also build by hand. ChatGPT, Claude and Gemini keep answers in a chat; NotebookLM's mind map is generated, not yours.
+2. **Grounded in your own course files, with the source on every node.** File + page + quote, a fact-check pass, and "from your material" vs "AI-added" labels. General chatbots mix both in one stream.
+3. **The map knows what you know.** Private mastery per node, a review queue and a "what to study first" path from prerequisites and your progress. Mind-map and canvas tools don't track learning.
+4. **Real-time group study on one canvas.** Live edits, presence with profile photos, cursors and roles, while each person's progress stays private. Chat links and notebooks are shared but not worked on together live.
+5. **Ask-to-find.** "Where's the part about X?" flies the camera to it on your map, instead of scrolling old chats or tabs.
+6. **Context from the map, not a long chat.** Each AI request uses the node and its neighbours (≤ ~1,500 tokens), so quality doesn't fade over a long study session, and cost stays low.
+7. **Very cheap to run.** About **Rp50 per AI action** on Haiku (§8.1), so a generous free plan and exam-period pricing (Exam Pass) are sustainable.
+8. **Made for the Indonesian exam cycle.** UTS/UAS timing, Exam Pass, gift cards (incl. KIP Kuliah through sponsors), bimbel partners, English UI with ID/EN search.
+
+### 9.3 Honest risks
+
+| Risk | Our answer |
+| --- | --- |
+| ChatGPT, Gemini or NotebookLM add an editable map | Our moat is the combination: owned and editable map + sources per node + private mastery + live group study + the course-canvas network that grows each cohort |
+| Students are used to chat | The assistant chat is still there (Cmd+J); answers land on the map |
+| Group features need a network | One student invites the whole study group (Share button inside the board, #191) |
