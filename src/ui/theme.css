@@ -43,6 +43,43 @@
 .theme-toggle button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .theme-toggle.compact button { padding: 3px 6px; }
 
+/* Sun/moon slide switch — light vs dark, knob carries the active theme's icon. */
+.theme-switch {
+  --sw-w: 52px; --sw-h: 28px; --knob: 22px;
+  display: inline-flex; align-items: center; padding: 0; border: 0;
+  background: none; cursor: pointer; line-height: 0;
+}
+.theme-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 999px; }
+.theme-switch-track {
+  position: relative; display: inline-block;
+  width: var(--sw-w); height: var(--sw-h); border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: linear-gradient(180deg, #8fc6ff, #4a9eff);
+  transition: background 0.3s ease;
+  overflow: hidden;
+}
+.theme-switch.is-dark .theme-switch-track {
+  background: linear-gradient(180deg, #2a3350, #151c2e);
+}
+.theme-switch-sun, .theme-switch-moon {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  font-size: 13px; line-height: 1; transition: opacity 0.3s ease;
+}
+.theme-switch-sun { left: 7px; color: #fff59a; opacity: 1; }
+.theme-switch-moon { right: 7px; color: #cdd6ff; opacity: 0.45; }
+.theme-switch.is-dark .theme-switch-sun { opacity: 0.4; }
+.theme-switch.is-dark .theme-switch-moon { opacity: 1; }
+.theme-switch-knob {
+  position: absolute; top: 50%; left: 3px; transform: translateY(-50%);
+  width: var(--knob); height: var(--knob); border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: transform 0.3s cubic-bezier(.2, .8, .2, 1);
+}
+.theme-switch.is-dark .theme-switch-knob {
+  transform: translate(calc(var(--sw-w) - var(--knob) - 6px), -50%);
+  background: #e8ecff;
+}
+
 /* Canvas colours (src/index.css defines the dark values as variables). */
 :root[data-theme='light'] {
   --st-new: #64748b;
