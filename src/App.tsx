@@ -8,7 +8,7 @@ import ZoomControls from './ZoomControls'
 import { buildSubItems, demoComments, demoProgress, demoTeamProgress, WORLD } from './data'
 import { demoBoard } from './shared/fixtures/demoBoard'
 import { LIMITS, type Op, type OpBatch } from './shared/ops'
-import type { EdgeLabel, MasteryStatus as SharedMastery, TaskStatus } from './shared/types'
+import type { EdgeLabel, MasteryStatus as SharedMastery, SourceRef, TaskStatus } from './shared/types'
 import { loadBoardStore, type BoardApi, type BoardStore } from './store/boardStore'
 import { createProgressStore, type ProgressStore } from './store/progressStore'
 import { createLocalBoardApi } from './store/localBoardApi'
@@ -20,6 +20,8 @@ import { ContextMenu, useContextMenu, type MenuItem } from './ui/ContextMenu'
 import { can } from './settings/permissions'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
+import { SourcesPopup } from './canvas/SourcesPopup'
+import { boxSources } from './canvas/boxSources'
 import { blockedTaskIds, blockersOf } from './canvas/blocked'
 import { BoardKanban } from './canvas/BoardKanban'
 import { BoardList } from './canvas/BoardList'
@@ -183,6 +185,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [link, setLink] = useState<{ from: string; to: string | null; at: { x: number; y: number }; screen: { x: number; y: number } } | null>(null)
   /** Quick Look: the node shown full size, and the rect it grows from. */
   const [look, setLook] = useState<{ id: string; from: Rect | null } | null>(null)
+  /** The right-click → Sources popup (U12): a node's own sources, or a box's combined. */
+  const [sourcesView, setSourcesView] = useState<{ title: string; sources: SourceRef[] } | null>(null)
 
   const selection = multi.length > 1 ? multi : selectedNodeId ? [selectedNodeId] : []
   // A multi-selection only lasts while its primary node is the selected one.
@@ -445,6 +449,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         const items: MenuItem[] = [
           { id: 'look', label: 'Quick Look', shortcut: 'Space', onSelect: () => openLook(n.id) },
           { id: 'open', label: 'Open brief', onSelect: () => openBrief(n.id) },
+          { id: 'sources', label: 'Sources', onSelect: () => setSourcesView({ title: `Sources · ${n.title}`, sources: n.sources ?? [] }) },
         ]
         if (canEdit) {
           items.push(
@@ -463,7 +468,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       if (t.kind === 'box') {
         const box = board.clusters.find((c) => c.id === t.id)
         if (!box) return []
-        const items: MenuItem[] = [{ id: 'fit', label: 'Zoom to this box', onSelect: () => fitBounds({ x: box.x, y: box.y, w: box.w, h: box.h }, { pad: 120 }) }]
+        const boxSrc = boxSources(g.nodes, box.id)
+        const items: MenuItem[] = [
+          { id: 'fit', label: 'Zoom to this box', onSelect: () => fitBounds({ x: box.x, y: box.y, w: box.w, h: box.h }, { pad: 120 }) },
+          { id: 'sources', label: 'Sources', onSelect: () => setSourcesView({ title: `Sources · ${box.name}`, sources: boxSrc }) },
+        ]
         if (canEdit) {
           items.push(
             { id: 'new-node', label: 'New node here', onSelect: () => created(newNodeAt(board, t.at.x, t.at.y), 'node', true) },
@@ -1451,6 +1460,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           </ExpandCard>
         )
       })()}
+      {sourcesView && (
+        <SourcesPopup title={sourcesView.title} sources={sourcesView.sources} api={files} onClose={() => setSourcesView(null)} />
+      )}
       {paletteOpen && <CommandPalette items={buildCommands()} onClose={() => setPaletteOpen(false)} />}
       {link && (
         <ContextMenu

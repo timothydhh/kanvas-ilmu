@@ -311,6 +311,10 @@ export function createPgAiPorts(deps: PgPortsDeps): AiPorts {
       async replace(caller, fileId, extractorVersion, chunks) {
         await readableFile(caller, fileId)
         await replaceChunks(sql, fileId, extractorVersion, chunks)
+        // The highest page or slide the text was on becomes the file's page count (U16), so the
+        // Slides sub-canvas shows one card per real page. Formats without pages keep what they had.
+        const pages = chunks.reduce((max, c) => (c.page != null && c.page > max ? c.page : max), 0)
+        if (pages > 0) await sql.query(`update files set page_count = greatest(coalesce(page_count, 0), $2) where id = $1`, [fileId, pages])
       },
       async list(caller, fileId) {
         await readableFile(caller, fileId)

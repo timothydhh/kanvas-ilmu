@@ -7,6 +7,7 @@ import { AuthProvider, RequireAuth, useAuth } from '../auth/AuthProvider'
 import { LoginScreen } from '../auth/LoginScreen'
 import { Dashboard } from '../dashboard/Dashboard'
 import { AccountChip } from './AccountChip'
+import { ProfilePage } from '../profile/ProfilePage'
 import { AssistantWindow, SELECTION_EVENT, type SelectedNode } from '../assistant/AssistantWindow'
 import { InviteAccept } from './InviteAccept'
 import { boardPath, navigate, useRoute } from './router'
@@ -38,6 +39,7 @@ export function AppShell({ api, renderBoard }: { api: KanvasApi; renderBoard: (b
 function Routes({ api, renderBoard }: { api: KanvasApi; renderBoard: (boardId: string, api: KanvasApi, opts: BoardOpts) => ReactNode }) {
   const route = useRoute()
   if (route.name === 'invite') return <InviteAccept api={api} token={route.token} />
+  if (route.name === 'profile') return <ProfilePage api={api} onBack={() => (window.history.length > 1 ? window.history.back() : navigate('/'))} />
   if (route.name === 'board') return <BoardRoute api={api} boardId={route.boardId} nodeId={route.nodeId} renderBoard={renderBoard} />
   return <Dashboard api={api} onOpenBoard={(id, nodeId) => navigate(boardPath(id, nodeId))} />
 }
