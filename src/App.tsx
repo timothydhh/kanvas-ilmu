@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import knotIcon from './assets/knot-icon.svg'
 import { screenToWorld, SEMANTIC_ZOOM_THRESHOLD } from './camera'
+import { nodeAtPoint } from './canvas/hitTest'
 import { isTyping, useCanvasCamera, type Bounds } from './useCanvasCamera'
 import RadialWheel, { type WheelTarget } from './RadialWheel'
 import SubCanvas, { layoutItems } from './SubCanvas'
@@ -1002,8 +1003,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
 
   // ---- radial wheel ----
   const wheelTargetForNode = (n: ViewNode): WheelTarget => {
-    const c = live.current.graph.clusters.find((cl) => cl.id === n.clusterId)!
-    return { scope: 'node', id: n.id, label: n.title, sublabel: n.type, theme: c.theme }
+    // A loose node (no box) or a stale clusterId must not crash the wheel — fall back to the node's own theme.
+    const c = live.current.graph.clusters.find((cl) => cl.id === n.clusterId)
+    return { scope: 'node', id: n.id, label: n.title, sublabel: n.type, theme: c?.theme ?? 'indigo' }
   }
 
   /** Option A: node under the cursor → node wheel; empty space in a box → box wheel. */
@@ -1015,7 +1017,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       if (el?.closest('.panel')) return
       const nodeId = el?.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId
       const clusterId = el?.closest<HTMLElement>('[data-cluster-id]')?.dataset.clusterId
-      const node = nodeId ? g.nodes.find((n) => n.id === nodeId) : undefined
+      // A box drawn over the nodes (e.g. after "group all into a box") can steal the DOM hit, so
+      // fall back to geometry: the topmost node whose card actually contains this point wins.
+      const world = screenToWorld(camera.camRef.current, x, y)
+      const geomNodeId = nodeId ?? nodeAtPoint(g.nodes, world.x, world.y)
+      const node = geomNodeId ? g.nodes.find((n) => n.id === geomNodeId) : undefined
       const cluster = clusterId ? g.clusters.find((c) => c.id === clusterId) : undefined
       if (node) target = wheelTargetForNode(node)
       else if (cluster) {
