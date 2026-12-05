@@ -28,6 +28,7 @@ import { QuickLook } from './canvas/QuickLook'
 import { SourcesPopup } from './canvas/SourcesPopup'
 import { boxSources } from './canvas/boxSources'
 import { blockedTaskIds, blockersOf } from './canvas/blocked'
+import { reviewQueue, reviewCounts } from './canvas/reviewQueue'
 import { CANVAS_FILTERS, matchingNodeIds, type CanvasFilterId } from './canvas/filters'
 import { clampNodeSize, resizeFromCorner } from './canvas/nodeResize'
 import { BoardKanban } from './canvas/BoardKanban'
@@ -185,6 +186,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [wheel, setWheel] = useState<WheelState | null>(null)
   const [bloomId, setBloomId] = useState<string | null>(null)
   const [showCoverage, setShowCoverage] = useState(false)
+  // A3.7: the spaced-repetition review queue panel.
+  const [showReview, setShowReview] = useState(false)
   // U2: `D` toggles each node's takeaway under its title, even when zoomed out.
   const [showTakeaways, setShowTakeaways] = useState(false)
   // U5: the coverage panel can be dragged. null = its default centred spot.
@@ -358,6 +361,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     (n: ViewNode): MasteryStatus => (layer === 'team' ? n.teamStatus ?? 'new' : n.status),
     [layer],
   )
+  // A3.7: nodes due for review (personal mastery), review before learning.
+  const dueForReview = useMemo(() => reviewQueue(graph.nodes, effectiveStatus), [graph.nodes, effectiveStatus])
 
   const bloom = (id: string) => {
     setBloomId(id)
@@ -1401,6 +1406,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
               <button className={boardView === 'list' ? 'is-active' : ''} onClick={() => setBoardView('list')}>List</button>
             </div>
             <button className="btn btn-primary panel" onClick={continueLearning}>🧭 Continue learning</button>
+            <button className="btn panel review-btn" onClick={() => setShowReview((v) => !v)} aria-pressed={showReview}>
+              🔁 Review{dueForReview.length > 0 ? ` · ${dueForReview.length}` : ''}
+            </button>
             <div className="segmented panel">
               <button className={layer === 'personal' ? 'is-active' : ''} onClick={() => setLayer('personal')}>Personal</button>
               <button className={layer === 'team' ? 'is-active' : ''} onClick={() => setLayer('team')}>Team</button>
@@ -1461,6 +1469,56 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             </div>
           </div>
         )}
+
+        {showReview && (() => {
+          const counts = reviewCounts(dueForReview)
+          return (
+            <div className="review-pop panel" role="region" aria-label="Review queue">
+              <div className="review-head">
+                <h4>Review queue</h4>
+                <button type="button" className="coverage-close" aria-label="Close review queue" onClick={() => setShowReview(false)}>✕</button>
+              </div>
+              {dueForReview.length === 0 ? (
+                <p className="review-empty">Nothing due. Mark a node “review” or “learning” to add it here.</p>
+              ) : (
+                <>
+                  <p className="review-sub">{counts.review} to review · {counts.learning} still learning</p>
+                  <button
+                    type="button"
+                    className="btn btn-primary review-start"
+                    onClick={() => {
+                      const first = dueForReview[0].node
+                      setSelectedNodeId(first.id)
+                      focusOn(first.x + NODE_W / 2, first.y + NODE_H / 2, 1)
+                      bloom(first.id)
+                      openBrief(first.id)
+                    }}
+                  >
+                    Start review
+                  </button>
+                  <ul className="review-list">
+                    {dueForReview.map(({ node, status }) => (
+                      <li key={node.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedNodeId(node.id)
+                            focusOn(node.x + NODE_W / 2, node.y + NODE_H / 2, 1)
+                            bloom(node.id)
+                          }}
+                        >
+                          <span className="review-dot" style={{ background: STATUS_COLOR[status] }} />
+                          <span className="review-title">{node.title}</span>
+                          <span className="review-status">{STATUS_LABEL[status]}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </div>
+          )
+        })()}
 
         {pending && staged && (
           <div className="proposal-bar panel" role="region" aria-label="AI proposal">
