@@ -243,7 +243,7 @@ Marketing (ambassadors, creators, Study Nights) and compliance come on top and a
 ### 8.5 Cost levers, in order
 
 1. Keep Haiku as the default; route only hard jobs to Sonnet.
-2. Cache maps per lecture deck (file hash): the second student in a course pays ≈ Rp0.
+2. Cache maps per lecture deck (file hash): the second student in a course pays ≈ Rp0. **Built** (C1.9 outline cache); see §8.7 for what it does to the numbers.
 3. Prompt caching for the system prompt and file context (cache reads cost 10% of input).
 4. Map-based context capped at ~1,500 tokens (§7.3) instead of growing chat history.
 5. Batch API (50% off) for work that isn't waiting on the user (thumbnails, deck pre-mapping).
@@ -258,7 +258,8 @@ Marketing (ambassadors, creators, Study Nights) and compliance come on top and a
 > **Growth:** campus ambassadors and referrals (paid mostly in AI credits), study creators, Study Nights, gift-card distribution.
 > **One-off / periodic:** legal and compliance (PSE Komdigi, UU PDP, Bank Indonesia voucher rules, tax), past-paper content licensing.
 > **Team:** unpaid founders today; first hires after funding.
-> **Break-even:** about 35 paying users covers running costs; about 80 with a Rp3M/month marketing budget.
+> **Deck cache (cost lever):** when classmates upload the same slides, the map is generated once and reused, so AI cost per user falls as a course fills up (≈ Rp50 for the first student, ≈ Rp7 average in a class of 20). Every cached deck is also a map of a real course: our learning data, growing with each class.
+> **Break-even:** about 26 paying users covers running costs with the deck cache (32 without); about 71 with a Rp3M/month marketing budget (78 without).
 
 **How it is built (the thinking behind each line):**
 
@@ -287,7 +288,39 @@ Marketing (ambassadors, creators, Study Nights) and compliance come on top and a
 - Contribution per paying user ≈ Rp75k average price − Rp7.5k AI (150 actions) − Rp3k payment fee ≈ **Rp64k**.
 - **Break-even ≈ 32 paying users** (≈ 2% of 1,700 users). With a Rp3M / month marketing budget: (2.0M + 3.0M) / 64k ≈ **78 paying users** (≈ 5%, EDO's free-to-paid target).
 
-**What would break it:** moving the default model from Haiku to Sonnet (AI cost × 20), free users far above 30 actions, or the per-deck map cache not being built (each classmate pays full price for the same deck).
+**What would break it:** moving the default model from Haiku to Sonnet (AI cost × 20), free users far above 30 actions, or the deck cache missing most uploads (each classmate then pays full price for the same deck; see §8.7).
+
+### 8.7 The deck cache as a cost lever
+
+**What it is.** When a student uploads a lecture deck, the server hashes the file's bytes and asks the outline cache (C1.9, `ai_outline_cache`) before calling the model. If a classmate already uploaded the same file, the stored outline is reused: **no model call**, and the map appears in about a second instead of ~14 s. The key is the file hash plus the prompt, extractor and model versions, so a changed deck or a new prompt makes a fresh map. Only the outline is shared, never anyone's board, notes or mastery (§3 privacy rules).
+
+**Why it matters in a course.** Everyone in a class gets the same slides from the lecturer, so the same file arrives 20–100 times per lecture. The first upload pays; the rest are close to free.
+
+| Students in the course uploading the same deck | AI cost of that deck's map, total | Per student |
+| --- | --- | --- |
+| 1 | Rp50 | **Rp50** |
+| 5 | Rp70 | Rp14 |
+| 20 | Rp145 | **Rp7** |
+| 40 | Rp245 | Rp6 |
+| 100 | Rp545 | Rp5 |
+
+Assumption: a cache hit still costs ≈ Rp5 (the fact-check and a short personalisation step); Rp50 per fresh map is the measured figure from §8.1.
+
+**Effect on year 1 (§8.4), stated as assumptions to check after launch:** if deck maps are about 40% of all AI actions and a typical course has 20 students on the same decks, total AI cost falls by about a third (40% × (1 − 7/50) ≈ 34%):
+
+| | Without deck cache | With deck cache |
+| --- | --- | --- |
+| AI cost, year-1 month (§8.4: free Rp0.8M + paid Rp0.6M) | Rp1.4M | **≈ Rp0.93M** |
+| AI cost per paying user (150 actions) | Rp7.5k | ≈ Rp5k |
+| Contribution per paying user | ≈ Rp64k | ≈ Rp67k |
+| Break-even, running costs only | 32 paying users | **≈ 26** |
+| Break-even with Rp3M / month marketing | 78 | **≈ 71** |
+
+**The learning-data advantage, in numbers.** Each cached deck is a structured map of a real course at a real campus. The cache-hit rate per course measures that advantage directly. It rises as more classmates join, and a competitor starting today has none of it. It is also the first layer of Structured Educational Intelligence (§10): topic knowledge and learning-gap aggregates build on the same per-course maps.
+
+**What to track:** cache-hit rate per course and per campus, cost per active user by course size, and time to first map on a hit (target < 3 s).
+
+**Open item:** a cache hit is still metered as one full AI action against the free allowance. Metering hits as free (or a fraction) would pass the saving on to students, so the benefit is visible to them and not only in our margin (§10 "fairness of cost"). Track B, small.
 
 ## 9. Competitors and our advantages
 
