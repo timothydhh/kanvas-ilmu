@@ -111,6 +111,17 @@ describe('Postgres ports: Track B rules beyond the contract', () => {
     expect((await h.ports.boards.get(h.viewer, h.board.id, { access: 'read' })).progress).toEqual({ [b.id]: 'learning' })
   })
 
+  it('records the page count from the extracted chunks (U16)', async () => {
+    const h = await seed()
+    await t.sql.query(`update files set page_count = null where id = $1`, [h.readyFile.id])
+    await h.ports.chunks.replace(h.owner, h.readyFile.id, 'v1', [
+      { index: 0, page: 1, text: 'one' },
+      { index: 1, page: 3, text: 'three' },
+    ])
+    const { rows } = await t.sql.query<{ page_count: number }>(`select page_count from files where id = $1`, [h.readyFile.id])
+    expect(rows[0].page_count).toBe(3)
+  })
+
   it("refuses a failed file without a retry, and a file over the cap before reading its bytes", async () => {
     const h = await seed()
     await expect(h.ports.files.get(h.owner, h.failedId)).rejects.toMatchObject({ code: 'invalid_input', retryable: false })
