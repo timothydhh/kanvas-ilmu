@@ -169,3 +169,18 @@ describe('board list, create, rename, progress (C-2 boards, for B1.1)', () => {
     expect(res.headers.get('access-control-allow-methods')).toContain('PUT')
   })
 })
+
+describe('live channel (U25)', () => {
+  it('broadcasts each newly saved batch with its version, once, and not re-sends or rejected batches', async () => {
+    const sent: { boardId: string; version: number; batchId: string }[] = []
+    const live = createApp(config, { verifyToken, sql: t.sql, broadcast: async (id, e) => void sent.push({ boardId: id, version: e.version, batchId: e.batch.batchId }) })
+    const send = (body: unknown) =>
+      live.request(`/boards/${boardId}/ops`, { method: 'POST', headers: { Authorization: `Bearer ${CAROL}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const version = (await json(await get(CAROL))).version as number
+    const b = batch([addNode('live-1')], { baseVersion: version })
+    expect(await json(await send(b))).toEqual({ version: version + 1, duplicate: false })
+    expect(await json(await send(b))).toEqual({ version: version + 1, duplicate: true })
+    expect((await send(batch([{ op: 'delete_node', id: 'missing' }], { baseVersion: version + 1 }))).status).toBe(422)
+    expect(sent).toEqual([{ boardId, version: version + 1, batchId: b.batchId }])
+  })
+})

@@ -9,7 +9,7 @@
  */
 import type { AiJobOutcome } from '../../../src/shared/ai'
 import type { Role } from '../../../src/shared/api'
-import type { BoardSnapshot, Id } from '../../../src/shared/types'
+import type { BoardSnapshot, Id, MasteryStatus } from '../../../src/shared/types'
 import type {
   AiBoard,
   AiCaller,
@@ -136,7 +136,16 @@ export function createPgAiPorts(deps: PgPortsDeps): AiPorts {
         if (!b || !b.role) throw notFound('board')
         // A job that proposes changes needs someone who could accept them.
         if ((options?.access ?? 'edit') === 'edit' && RANK[b.role] < RANK.editor) throw new HttpError('forbidden', 'this needs the editor role')
-        return { id: b.id, version: b.version, snapshot: structuredClone(b.snapshot) }
+        // The caller's own mastery only (U21): Friend picks what to study next and grades quizzes from it.
+        // No row for a node means "not started", so it's left out. `progressTracking` stays absent until the
+        // per-project setting exists; Friend then treats tracking as on.
+        const progressRows = await sql.query<{ node_id: string; status: MasteryStatus }>(
+          `select node_id, status from user_node_progress where user_id = $1 and board_id = $2`,
+          [caller.id, b.id],
+        )
+        const progress: Record<Id, MasteryStatus> = {}
+        for (const r of progressRows.rows) progress[r.node_id] = r.status
+        return { id: b.id, version: b.version, snapshot: structuredClone(b.snapshot), progress }
       },
     },
 

@@ -5,6 +5,8 @@
  */
 import { createClient, isAuthRetryableFetchError, type AuthChangeEvent, type Session as SbSession, type SupabaseClient } from '@supabase/supabase-js'
 import type { ApiError, Session, Unsubscribe } from '../../shared/api'
+import type { RealtimeApi } from '../../shared/realtime'
+import { supabaseRealtime } from './realtime'
 
 export type AuthEvent = 'SIGNED_IN' | 'SIGNED_OUT' | 'TOKEN_REFRESHED' | 'USER_UPDATED'
 
@@ -23,6 +25,8 @@ export interface AuthAdapter {
    * Supabase may repeat SIGNED_IN for the same user (tab refocus, other tabs).
    */
   onSessionChange(cb: (session: Session | null, event: AuthEvent) => void): Unsubscribe
+  /** The live channel (K6) over the same Supabase client, so it uses the signed-in session. */
+  realtime?: RealtimeApi
 }
 
 /** C-2 `Session` from a Supabase session. The display name falls back to the email's local part. */
@@ -63,6 +67,7 @@ export function asApiError(error: { message: string; status?: number; code?: str
 export function supabaseAuth(opts: { url: string; anonKey: string; client?: SupabaseClient }): AuthAdapter {
   const sb = opts.client ?? createClient(opts.url, opts.anonKey, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true } })
   return {
+    realtime: supabaseRealtime(sb),
     async getSession() {
       return toSession((await sb.auth.getSession()).data.session)
     },
