@@ -31,10 +31,11 @@ interface Props {
 }
 
 export function AiExplainWindow({ title, turns, busy, onAsk, onClose }: Props) {
-  const [pos, setPos] = useState(() => ({
-    x: Math.min(window.innerWidth - 440, Math.max(24, window.innerWidth / 2 + 140)),
-    y: Math.max(64, window.innerHeight / 2 - 260),
-  }))
+  const [pos, setPos] = useState(() => {
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1024
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 768
+    return { x: Math.min(vw - 440, Math.max(24, vw / 2 + 140)), y: Math.max(64, vh / 2 - 260) }
+  })
   const [size, setSize] = useState({ w: 420, h: 520 })
   const [q, setQ] = useState('')
   const bodyRef = useRef<HTMLDivElement>(null)
