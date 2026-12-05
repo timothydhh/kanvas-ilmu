@@ -9,6 +9,7 @@ import { registerBoardRoutes } from './boards/routes'
 import { supabaseBroadcaster, type BoardBroadcaster } from './realtime/broadcast'
 import { memoryAvatars, supabaseAvatars, type AvatarStore } from './profiles/avatars'
 import { registerProfileRoutes } from './profiles/routes'
+import { registerCommentRoutes } from './comments/routes'
 import { registerProjectRoutes } from './projects/routes'
 import { registerSharingRoutes } from './sharing/routes'
 import { registerFileRoutes } from './files/routes'
@@ -132,6 +133,7 @@ export function createApp(config: Config, deps: AppDeps = {}) {
           ? memoryAvatars()
           : null
   registerProfileRoutes(app, auth, sql, avatars)
+  registerCommentRoutes(app, auth, sql)
   // Every uploaded document gets its text extracted in the background (C1.2, #125), on the shared queue.
   const extractQueue = queue && sql && storage ? createPgAiPorts({ sql, storage, queue, maxFileBytes: config.MAX_FILE_BYTES }).queue : null
   registerFileRoutes(app, auth, sql, storage, config.MAX_FILE_BYTES, extractQueue ? (userId, fileId) => enqueueExtractFile(extractQueue, { id: userId }, fileId) : undefined)

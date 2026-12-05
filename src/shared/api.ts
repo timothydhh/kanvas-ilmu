@@ -130,6 +130,29 @@ export interface BoardWithContent extends Board {
   progress: Record<Id, MasteryStatus>
 }
 
+/** A comment pinned to a node (U26, K7). Threads are one level deep: a reply's `parentId` is its thread's top comment. */
+export interface NodeCommentRecord {
+  id: Id
+  boardId: Id
+  nodeId: Id
+  /** Absent on a thread's top comment. */
+  parentId?: Id
+  author: { userId: Id; displayName: string }
+  text: string
+  /** Meaningful on a thread's top comment: resolving it resolves the thread. */
+  resolved: boolean
+  createdAt: IsoDate
+  updatedAt: IsoDate
+}
+
+export interface NewNodeComment {
+  nodeId: Id
+  /** 1 to 4000 characters. `@handle` mentions are plain text; the client renders them. */
+  text: string
+  /** Reply to this comment. A reply to a reply joins the same thread. */
+  parentId?: Id
+}
+
 /** A person's profile (U17, K5). Visible to yourself and to people you share a project with. */
 export interface Profile {
   userId: Id
@@ -363,6 +386,22 @@ export interface KanvasApi {
     update(patch: ProfilePatch): Promise<Profile>
     /** PNG, JPEG or WebP, at most 2 MB. Replaces the photo, including one from Google. */
     uploadAvatar(file: Blob): Promise<Profile>
+  }
+
+  /**
+   * Comments pinned to nodes (U26, K7, #141). Viewers read; commenters and up write. Absent in the mock API,
+   * where the app keeps comments locally. Fetch on open for now: comments don't ride the live channel yet.
+   */
+  comments?: {
+    /** Every comment on the board, oldest first. */
+    list(boardId: Id): Promise<NodeCommentRecord[]>
+    add(boardId: Id, comment: NewNodeComment): Promise<NodeCommentRecord>
+    /** Resolve or reopen a thread (pass its top comment). Commenter and up. */
+    resolve(commentId: Id, resolved: boolean): Promise<NodeCommentRecord>
+    /** Your own comments only. */
+    edit(commentId: Id, text: string): Promise<NodeCommentRecord>
+    /** Your own comment, or any comment for the project owner. Removing a top comment removes its replies. */
+    remove(commentId: Id): Promise<void>
   }
 
   /** Save state across all pending writes. */
