@@ -3,8 +3,7 @@ import { clip } from '../draft'
 import { sourcesOf, type Grounding } from '../ground'
 import { MAX_CHECKS, type Check, type CheckCase } from './boxes'
 
-/** The custom label on the edge from a check note to the node it is about. */
-export const CHECK_LABEL = 'check'
+export { CHECK_LABEL } from '../draft'
 
 const CASES: Record<CheckCase, { name: string; takeaway: string }> = {
   likely_error: { name: 'possible error in the material', takeaway: 'The material may have a mistake here. Check it before you rely on it.' },

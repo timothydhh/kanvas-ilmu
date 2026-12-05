@@ -28,7 +28,7 @@ export interface QuotaUsage {
 export async function monthlyUsage(sql: Sql, userId: string, now = new Date()): Promise<QuotaUsage> {
   const { rows } = await sql.query<{ jobs: number; cost: string | null }>(
     `select count(*)::int as jobs, sum(cost_usd)::text as cost from ai_jobs
-      where user_id = $1 and kind <> 'import_markdown'
+      where user_id = $1 and kind <> 'import_markdown' and not discounted
         and created_at >= date_trunc('month', $2::timestamptz at time zone 'utc') at time zone 'utc'`,
     [userId, now.toISOString()],
   )
@@ -72,11 +72,15 @@ export interface QuotaOptions {
 }
 
 /** The quota hook for `/ai/*`, after auth. */
+/** Routes that start a model call and so count toward the allowance. */
+const METERED = new Set(['/ai/jobs', '/ai/assistant'])
+
 export function quotaMiddleware(opts: QuotaOptions): MiddlewareHandler<{ Variables: { user: { id: string } } }> {
   const now = opts.now ?? (() => new Date())
   return async (c, next) => {
     // Only job starts count. Other routes (e.g. reporting a job's outcome) are never refused here.
-    if (c.req.method !== 'POST' || c.req.path.replace(/\/+$/, '') !== '/ai/jobs' || noLimits(opts.limits)) return next()
+    // The chat window (U11) picks and runs a job per message, so it counts like a job start.
+    if (c.req.method !== 'POST' || !METERED.has(c.req.path.replace(/\/+$/, '')) || noLimits(opts.limits)) return next()
     // Hono caches the parsed body, so the route reads the same one.
     const body: unknown = await c.req.json().catch(() => undefined)
     // Markdown import calls no model, so it stays available over the allowance.

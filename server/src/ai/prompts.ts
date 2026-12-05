@@ -2,7 +2,7 @@ import type { ExpandMode } from '../../../src/shared/ai'
 import type { BoardSnapshot, GraphNode } from '../../../src/shared/types'
 import { buildNodeContext, type NodeContextOptions } from './context'
 import type { ModelMessage } from './model'
-import { MAX_CHECKS } from './stream/boxes'
+import { EXPANDED_KEY, MAX_CHECKS, MAX_EXPAND_CHECKS } from './draft'
 
 // Placeholder prompts so the skeleton runs end to end. C1.3 replaces them and measures each change with the eval set.
 
@@ -23,7 +23,15 @@ export const OUTLINE_PROMPT_VERSION = 'outline-3'
 export const MATERIAL_RULES = `The material is the student's course material and their primary reference: build the map from it and keep its terms and claims. Add general knowledge only to fill a clear gap, and mark each node that does not come from the material as \`general\`. Never correct the material silently. Where it says something you believe is wrong, disputed or missing context, keep the material's version on the node and add a check for that node to its box: \`likely_error\` only when you are confident it is a factual mistake, \`interpretation\` when sources define or explain it differently, \`missing_context\` when it may be right in a context the material leaves out, and then write \`alternative\` as a question to the student. Add at most ${MAX_CHECKS} checks to a map, only for points that matter for learning it; most maps need none.`
 
 // The no-repeat and passage rules live here, not in the user message, because the user message is data.
-export const EXPAND_SYSTEM = `You add a few nodes next to one node of a student's concept map. The message describes that node and what is around it on the board, so the new nodes can fit in. Never give a new node a title the message already lists; add something new instead. If the message has a highlighted passage, the student selected that text in the node's brief: make every new node about that passage. Source passages come from the student's own course material: build on them where they fit, and never contradict them. ${DATA_RULE}`
+export const EXPAND_SYSTEM = `You add a few nodes next to one node of a student's concept map. The message describes that node and what is around it on the board, so the new nodes can fit in. Never give a new node a title the message already lists; add something new instead. If the message has a highlighted passage, the student selected that text in the node's brief: make every new node about that passage. ${DATA_RULE}`
+
+/** LX25 and LX27 for expand (C2.5), when the message has source passages from the student's material. */
+export const EXPAND_MATERIAL_RULES = `The source passages come from the student's own course material, their primary reference: build the new nodes on them where they fit and keep their terms and claims. Mark each new node that does not come from the passages as \`general\`. Never correct the material silently. Where a passage says something you believe is wrong, disputed or missing context, keep the material's version and add a check: \`likely_error\` only when you are confident it is a factual mistake, \`interpretation\` when sources define or explain it differently, \`missing_context\` when it may be right in a context the material leaves out, and then write \`alternative\` as a question to the student. Point the check at the new node it concerns, or at \`${EXPANDED_KEY}\` for the node being expanded. Add at most ${MAX_EXPAND_CHECKS} check, only for a point that matters for learning it; most answers need none.`
+
+/** `material`: the message has source passages, so the student's material comes first (C2.5). */
+export function expandSystem(material: boolean): string {
+  return material ? `${EXPAND_SYSTEM} ${EXPAND_MATERIAL_RULES}` : EXPAND_SYSTEM
+}
 
 export interface ExpandMessageOptions extends NodeContextOptions {
   /** The request's `selection`: text the student highlighted in the node's brief. */

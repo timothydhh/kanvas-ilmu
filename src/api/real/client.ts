@@ -241,6 +241,7 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
       get: (fileId) => call<FileRef>('GET', `/files/${enc(fileId)}`),
     },
     ai,
+    realtime: auth.realtime,
     profiles: {
       me: () => call<Profile>('GET', '/profiles/me'),
       get: (userId) => call<Profile>('GET', `/profiles/${enc(userId)}`),

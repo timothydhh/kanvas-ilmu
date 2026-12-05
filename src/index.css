@@ -263,6 +263,15 @@ kbd {
   position: absolute; top: 76px; left: 50%; transform: translateX(-50%);
   z-index: 25; width: 360px; padding: 16px;
 }
+.coverage-pop.is-dragged { transform: none; }
+.coverage-pop-head { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px; cursor: grab; }
+.coverage-pop-head:active { cursor: grabbing; }
+.coverage-pop-head h4 { margin: 0; font-size: 13px; }
+.coverage-close {
+  border: none; background: transparent; color: var(--muted); cursor: pointer;
+  font-size: 13px; line-height: 1; padding: 4px; border-radius: 6px;
+}
+.coverage-close:hover { background: var(--track); color: var(--fg, inherit); }
 .coverage-pop h4 { margin: 0 0 12px; font-size: 13px; }
 .cov-row { display: grid; grid-template-columns: 1fr 110px 36px; gap: 10px; align-items: center; margin: 8px 0; font-size: 12.5px; }
 .cov-bar { height: 6px; border-radius: 999px; background: var(--track); overflow: hidden; }
@@ -520,3 +529,11 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   .node.is-faded, .node:not(.is-faded) { transition: none; }
 }
+
+/* U1: node resize handle (bottom-right corner, shown on a selected node) */
+.node-resize {
+  position: absolute; right: -4px; bottom: -4px; width: 14px; height: 14px;
+  border-radius: 3px; background: var(--status, #3b82f6); border: 2px solid var(--bg, #fff);
+  cursor: nwse-resize; z-index: 3; touch-action: none;
+}
+.node-resize:hover { transform: scale(1.15); }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { ExpandDraftSchema } from '../draft'
+import { ExpandDraftSchema, ExpandMaterialDraftSchema } from '../draft'
 import { friendTurnSchema, FriendTurnSchema } from '../friend/prompt'
 import { BoxMapSchema } from '../stream/boxes'
 import { TermAnswerSchema } from '../term/prompt'
@@ -40,7 +40,7 @@ describe('strictJsonSchema', () => {
       friendTurnSchema({ clarify: true, file: 'readable', merge: false }),
       friendTurnSchema({ clarify: true, file: 'unreadable', merge: false }),
     ]
-    for (const schema of [BoxMapSchema, ExpandDraftSchema, FriendTurnSchema, ...friendTurns, TermAnswerSchema]) {
+    for (const schema of [BoxMapSchema, ExpandDraftSchema, ExpandMaterialDraftSchema, FriendTurnSchema, ...friendTurns, TermAnswerSchema]) {
       expect(() => strictJsonSchema(schema)).not.toThrow()
     }
   })

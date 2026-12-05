@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { screenToWorld, SEMANTIC_ZOOM_THRESHOLD } from './camera'
 import { isTyping, useCanvasCamera, type Bounds } from './useCanvasCamera'
 import RadialWheel, { type WheelTarget } from './RadialWheel'
@@ -24,6 +24,7 @@ import { SourcesPopup } from './canvas/SourcesPopup'
 import { boxSources } from './canvas/boxSources'
 import { blockedTaskIds, blockersOf } from './canvas/blocked'
 import { CANVAS_FILTERS, matchingNodeIds, type CanvasFilterId } from './canvas/filters'
+import { clampNodeSize, resizeFromCorner } from './canvas/nodeResize'
 import { BoardKanban } from './canvas/BoardKanban'
 import { BoardList } from './canvas/BoardList'
 import { groupKanban, listRows, sortRows, type ListSortKey, type SortDir } from './canvas/boardViews'
@@ -162,6 +163,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [wheel, setWheel] = useState<WheelState | null>(null)
   const [bloomId, setBloomId] = useState<string | null>(null)
   const [showCoverage, setShowCoverage] = useState(false)
+  // U5: the coverage panel can be dragged. null = its default centred spot.
+  const [coveragePos, setCoveragePos] = useState<{ x: number; y: number } | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const toastTimer = useRef<number>()
 
@@ -222,7 +225,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       const raw = dragRaw.current
       for (const k of ids) {
         const cur = raw.get(k) ?? live.current.graph.nodes.find((n) => n.id === k)
-        if (cur) raw.set(k, { x: clamp(cur.x + dx, 40, 2920), y: clamp(cur.y + dy, 40, 2060) })
+        // U5: no tight canvas box — a node can move across the whole world frame (just keep it on-canvas).
+        if (cur) raw.set(k, { x: clamp(cur.x + dx, 0, WORLD.w - NODE_W), y: clamp(cur.y + dy, 0, WORLD.h - NODE_H) })
       }
       // Snap the dragged node to other nodes; shift the whole selection by the same amount.
       const movedNode = raw.get(id)
@@ -555,6 +559,33 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   }, [store, run, showToast, fitBounds])
 
   const worldAt = (e: { clientX: number; clientY: number }) => screenToWorld(camera.camRef.current, e.clientX, e.clientY)
+  // U1: drag a node's corner to resize. Writes live size to the DOM during the drag
+  // (no per-frame React re-render), then commits one update_node { w, h } on release.
+  const startNodeResize = (e: ReactPointerEvent<HTMLSpanElement>, nodeId: string) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const el = (e.currentTarget.closest('[data-node-id]') as HTMLElement) ?? null
+    if (!el) return
+    const startRect = el.getBoundingClientRect()
+    const scale = camera.camRef.current.scale || 1
+    const startW = startRect.width / scale
+    const startH = startRect.height / scale
+    const startX = e.clientX
+    const startY = e.clientY
+    let size = { w: clampNodeSize(startW), h: clampNodeSize(startH) }
+    const move = (ev: PointerEvent) => {
+      size = resizeFromCorner(startW, startH, (ev.clientX - startX) / scale, (ev.clientY - startY) / scale)
+      el.style.width = `${size.w}px`
+      el.style.height = `${size.h}px`
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      store.commit([{ op: 'update_node', id: nodeId, patch: { w: size.w, h: size.h } }])
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
   const onNodeMenu = (id: string) => (e: React.MouseEvent) => ctx.onContextMenu({ kind: 'node', id })(e)
   const onBoxMenu = (id: string) => (e: React.MouseEvent) => ctx.onContextMenu({ kind: 'box', id, at: worldAt(e) })(e)
 
@@ -827,6 +858,27 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     focusOn(next.x + NODE_W / 2, next.y + NODE_H / 2, 1)
     bloom(next.id)
     showToast(`Next up: ${next.title} (${STATUS_LABEL[st(next)].toLowerCase()})`)
+  }
+
+  // U5: drag the coverage panel by its header. Pointer-based, clamped to the viewport.
+  const startCoverageDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('.coverage-close')) return
+    const panel = e.currentTarget.closest('.coverage-pop') as HTMLElement | null
+    if (!panel) return
+    const rect = panel.getBoundingClientRect()
+    const offsetX = e.clientX - rect.left
+    const offsetY = e.clientY - rect.top
+    const move = (ev: PointerEvent) => {
+      const x = clamp(ev.clientX - offsetX, 8, window.innerWidth - rect.width - 8)
+      const y = clamp(ev.clientY - offsetY, 8, window.innerHeight - rect.height - 8)
+      setCoveragePos({ x, y })
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
   }
 
   // ---- derived ----
@@ -1136,7 +1188,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     bloomId === n.id && 'node-bloom',
                     activeFilter && !matchingIds.has(n.id) && 'is-faded',
                   ].filter(Boolean).join(' ')}
-                  style={{ left: n.x, top: n.y, width: NODE_W, '--status': STATUS_COLOR[status] } as CSSProperties}
+                  style={{ left: n.x, top: n.y, width: n.w ?? NODE_W, ...(n.h ? { height: n.h } : {}), '--status': STATUS_COLOR[status] } as CSSProperties}
                   tabIndex={0}
                   onFocus={(e) => {
                     // Tabbing onto a node selects it; a mouse press selects it in its own click handler (so Ctrl/Cmd+click can toggle).
@@ -1244,6 +1296,13 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     />
                   )}
                   {detailed && selected && <div className="node-hint">Double-click for brief · hold Shift for wheel</div>}
+                  {canEdit && selected && n.kind !== 'note' && (
+                    <span
+                      className="node-resize"
+                      title="Drag to resize"
+                      onPointerDown={(e) => startNodeResize(e, n.id)}
+                    />
+                  )}
                 </div>
               )
             })}
@@ -1324,8 +1383,21 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         )}
 
         {showCoverage && (
-          <div className="coverage-pop panel">
-            <h4>Coverage by box</h4>
+          <div
+            className={`coverage-pop panel${coveragePos ? ' is-dragged' : ''}`}
+            style={coveragePos ? { left: coveragePos.x, top: coveragePos.y } : undefined}
+          >
+            <div className="coverage-pop-head" onPointerDown={startCoverageDrag}>
+              <h4>Coverage by box</h4>
+              <button
+                type="button"
+                className="coverage-close"
+                aria-label="Close coverage panel"
+                onClick={() => setShowCoverage(false)}
+              >
+                ✕
+              </button>
+            </div>
             {coverage.perCluster.map(({ cluster, pct, done, count }) => (
               <div key={cluster.id} className="cov-row">
                 <span className="cov-name">{cluster.name}</span>

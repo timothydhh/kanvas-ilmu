@@ -54,6 +54,9 @@ export interface ViewNode {
   teamStatus?: MasteryStatus
   x: number
   y: number
+  /** Explicit size in px (U1/K1). Absent = the default NODE_W/NODE_H. */
+  w?: number
+  h?: number
   takeaway: string
   content: string
   quiz?: QuizItem
