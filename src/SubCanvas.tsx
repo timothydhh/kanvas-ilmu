@@ -231,6 +231,7 @@ export default function SubCanvas({ sub, setSub, onExit, onPin }: Props) {
             <span className="sub-badge">{lightbox.badge}</span>
             <h2>{lightbox.title}</h2>
             {!lightbox.imageUrl && <p>{lightbox.desc}</p>}
+            {lightbox.imageUrl && <p className="lightbox-caption">{lightbox.desc}</p>}
             <div className="lightbox-meta">
               <span className="chip">{lightbox.stage}</span>
               {lightbox.fileName && <span className="muted">{lightbox.fileName}{lightbox.page ? ` · p.${lightbox.page}` : ''}</span>}
