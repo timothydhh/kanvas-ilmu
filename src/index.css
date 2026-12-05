@@ -537,3 +537,34 @@ kbd {
   cursor: nwse-resize; z-index: 3; touch-action: none;
 }
 .node-resize:hover { transform: scale(1.15); }
+
+/* U20-A: online list (top bar) */
+.online-avatars { display: flex; align-items: center; padding: 4px 6px; }
+.online-avatars .avatar {
+  width: 28px; height: 28px; border-radius: 50%; border: 2px solid var(--avatar-color, #888);
+  margin-left: -6px; padding: 0; overflow: hidden; background: var(--track);
+  display: inline-flex; align-items: center; justify-content: center; position: relative;
+}
+.online-avatars .avatar:first-child { margin-left: 0; }
+.online-avatars .avatar.is-me { box-shadow: 0 0 0 2px var(--bg, #000); }
+.online-avatars .avatar:not(:disabled) { cursor: pointer; }
+.online-avatars .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.online-avatars .avatar-fallback { font-size: 12px; font-weight: 600; color: var(--avatar-color, #888); }
+
+/* U20-A: live teammate cursors (inside the world layer, ride the camera transform) */
+.cursor-layer { position: absolute; inset: 0; pointer-events: none; z-index: 30; }
+.peer-cursor { position: absolute; top: 0; left: 0; will-change: transform, opacity; transition: opacity 0.2s; }
+.peer-pointer {
+  display: block; width: 0; height: 0;
+  border-left: 7px solid var(--peer-color, #09f);
+  border-bottom: 10px solid transparent; border-right: 4px solid transparent;
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.3));
+}
+.peer-tag {
+  display: inline-flex; align-items: center; gap: 5px; margin: 2px 0 0 8px;
+  padding: 2px 8px 2px 2px; border-radius: 999px; background: var(--peer-color, #09f);
+  color: #fff; font-size: 11px; white-space: nowrap;
+}
+.peer-photo { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; background: rgba(255, 255, 255, 0.3); }
+.peer-photo-fallback { display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600; }
+.peer-name { font-weight: 500; }

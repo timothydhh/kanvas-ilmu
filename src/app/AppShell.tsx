@@ -20,6 +20,8 @@ export interface BoardOpts {
   proposal?: { jobId: Id; batch: OpBatch; accept?: boolean }
   /** The canvas reports the user's decision so the outcome can be logged. */
   onProposalResolved?: (jobId: Id, outcome: AiJobOutcome) => void
+  /** The viewer's presence identity (U20-A), from the signed-in session. */
+  me?: import('../shared/realtime').PresenceSelf
 }
 
 /**
@@ -90,7 +92,12 @@ function BoardRoute({ api, boardId, nodeId, renderBoard }: { api: KanvasApi; boa
   }
   return (
     <>
-      {renderBoard(boardId, api, { focusNodeId: nodeId, proposal, onProposalResolved: resolved })}
+      {renderBoard(boardId, api, {
+        focusNodeId: nodeId,
+        proposal,
+        onProposalResolved: resolved,
+        me: session ? { userId: session.user.id, displayName: session.user.name || session.user.email, avatarUrl: session.user.avatarUrl } : undefined,
+      })}
       <AccountChip onBack={() => navigate('/')} onAskAi={session ? () => open() : undefined} />
       {aiOpen && session && (
         <AssistantWindow key={boardId} api={api} boardId={boardId} userId={session.user.id} onClose={() => setAiOpen(false)} onProposal={show} decided={decided} initialSelection={startNodes} />
