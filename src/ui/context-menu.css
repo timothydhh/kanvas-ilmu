@@ -2,7 +2,16 @@
   position: fixed; z-index: 100; min-width: 190px; margin: 0; padding: 5px; list-style: none; outline: none;
   border-radius: 12px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text);
   box-shadow: var(--shadow);
+  transform-origin: top left;
+  animation: ctx-menu-spring 0.22s cubic-bezier(0.22, 1.2, 0.36, 1);
 }
+/* U6: Apple-style spring entrance; off under reduced motion. */
+@keyframes ctx-menu-spring {
+  0% { opacity: 0; transform: scale(0.92); }
+  60% { opacity: 1; transform: scale(1.02); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) { .ctx-menu { animation: none; } }
 .ctx-menu li.sep { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--border); }
 .ctx-menu button {
   display: flex; align-items: center; justify-content: space-between; gap: 18px; width: 100%;
