@@ -229,7 +229,7 @@ export default function SubCanvas({ sub, setSub, onExit, onPin }: Props) {
                 <img src={lightbox.imageUrl} alt={`${lightbox.title} — page ${lightbox.page ?? ''}`} draggable={false} />
                 {lightbox.isPlaceholder && (
                   <div className="lightbox-preview-note" role="note">
-                    Text preview · the original {lightbox.fileName ? lightbox.fileName.split('.').pop()?.toUpperCase() : 'slide'} image isn't rendered yet
+                    Text preview · the real page image hasn't loaded yet
                   </div>
                 )}
               </div>
