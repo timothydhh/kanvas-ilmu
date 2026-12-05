@@ -512,6 +512,24 @@ kbd {
   color: var(--muted); font-size: 14px;
 }
 
+/* A3.4 (PM7): canvas filter bar + faded non-matching nodes */
+.filter-bar {
+  position: absolute; top: 76px; left: 16px; z-index: 24;
+  display: flex; gap: 4px; padding: 4px; align-items: center;
+}
+.filter-bar button {
+  border: none; background: transparent; color: var(--muted);
+  padding: 5px 10px; border-radius: 7px; font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.filter-bar button:hover { background: var(--track); }
+.filter-bar button.is-active { background: var(--accent, #3b82f6); color: #fff; }
+.filter-bar .filter-clear { color: var(--muted); border-left: 1px solid var(--border); border-radius: 0; margin-left: 2px; }
+.node.is-faded { opacity: 0.22; transition: opacity 0.25s ease; }
+.node:not(.is-faded) { transition: opacity 0.25s ease; }
+@media (prefers-reduced-motion: reduce) {
+  .node.is-faded, .node:not(.is-faded) { transition: none; }
+}
+
 /* U1: node resize handle (bottom-right corner, shown on a selected node) */
 .node-resize {
   position: absolute; right: -4px; bottom: -4px; width: 14px; height: 14px;
