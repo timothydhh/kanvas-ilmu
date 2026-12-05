@@ -237,17 +237,19 @@ describe('answer check: kept for a reload (U14)', () => {
     expect(conversationId).not.toBe('')
     const live = explained.find((e) => e.type === 'sources')
 
-    // A Friend answer in the same conversation keeps its chips. Its check finishes after Friend stores the
-    // message, so its badge isn't kept until the ports can add to a stored message (handoff #205).
+    // A Friend answer in the same conversation keeps its chips, and its badge, which is added once its check finishes.
     const friend = await ask({ message: 'Why does it need ATP?', conversationId, selection: { nodeIds: ['calvin'], clusterIds: [] } })
     const friendSources = friend.find((e) => e.type === 'sources')
+    const friendCheck = friend.find((e) => e.type === 'fact_check')
+    expect(friendCheck).toBeDefined()
 
     const { messages } = await history(conversationId)
     expect(messages.map((m) => m.role)).toEqual(['user', 'friend', 'user', 'friend'])
     expect(messages[1]).toMatchObject({ sources: live?.type === 'sources' ? live.sources : [], check: { verdict: 'supported' } })
     expect(messages[1].sources).toContainEqual({ kind: 'file', fileId: 'f1', page: 2 })
     expect(messages[3]).toMatchObject({ sources: friendSources?.type === 'sources' ? friendSources.sources : [] })
-    expect(messages[3].check).toBeUndefined()
+    const { verdict, note } = friendCheck?.type === 'fact_check' ? friendCheck.checks[0] : { verdict: undefined, note: undefined }
+    expect(messages[3].check).toEqual({ verdict, ...(note ? { note } : {}) })
     // Friend's own state never leaves the server.
     expect(JSON.stringify(messages)).not.toContain('friend_state')
   })

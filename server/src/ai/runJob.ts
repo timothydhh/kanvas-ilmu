@@ -5,6 +5,7 @@ import type { GraphNode, Id } from '../../../src/shared/types'
 import { HttpError } from '../errors'
 import { checkAnswer, citedFile, noteAnswer, pagesOf, type SeenAnswer } from './check/answerCheck'
 import { factCheck } from './check/factCheck'
+import { answerActions } from './check/kept'
 import { dropKnownTitles } from './context'
 import { ExpandDraftSchema, ExpandMaterialDraftSchema, markdownToDraft, placeExpandDraft, placeMapDraft, type ExpandDraft } from './draft'
 import { focusOnProposal, friendTurn, openConversation, usageEvent, type FriendWork } from './friend/engine'
@@ -115,6 +116,16 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     }
   }
 
+  // Friend stores its answer before the check finishes, so the badge is added to the stored message afterwards (U14).
+  const keepCheck = async (messageId: string | undefined, check: FactCheck) => {
+    if (!messageId || !ports.conversations.addActions) return
+    try {
+      await ports.conversations.addActions(caller, messageId, answerActions(undefined, check))
+    } catch (err) {
+      logError('could not keep the fact-check with its answer', err)
+    }
+  }
+
   const finish = async (result: Pick<AiJobFinish, 'status' | 'errorCode'>) => {
     if (finished) return
     finished = true
@@ -177,7 +188,10 @@ export async function* streamJob(job: PreparedJob, signal: AbortSignal | undefin
     if (turn) charge(turn.usage)
     if (turn && !turn.work) {
       const check = await checkTheAnswer(answered)
-      if (check) yield { type: 'fact_check', checks: [check] }
+      if (check) {
+        yield { type: 'fact_check', checks: [check] }
+        await keepCheck(answered.messageId, check)
+      }
       yield usageEvent(spent.usage ?? turn.usage)
       await finish({ status: 'done' })
       yield { type: 'done', batch: null }

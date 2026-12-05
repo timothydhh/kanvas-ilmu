@@ -202,6 +202,19 @@ export function describePortsContract(name: string, setup: () => Promise<PortsHa
         })
       })
 
+      it('adds a check to a stored answer later, only for the user whose conversation it is (U14, #205)', async () => {
+        const h = await setup()
+        const add = h.ports.conversations.addActions!
+        const c = await h.ports.conversations.create(h.owner, { boardId: h.board.id })
+        const sources = answerActions([{ kind: 'node', nodeId: 'n1' }], undefined)
+        const m = await h.ports.conversations.appendMessage(h.owner, c.id, { role: 'friend', text: 'The Calvin cycle fixes CO2.', actions: sources })
+        const check = answerActions(undefined, { target: { messageId: m.id }, verdict: 'supported' })
+        expect((await add(h.owner, m.id, check)).actions).toEqual([...sources, ...check])
+        expect(keptAnswer((await h.ports.conversations.recentMessages(h.owner, c.id, 1))[0])).toEqual({ sources: [{ kind: 'node', nodeId: 'n1' }], check: { verdict: 'supported' } })
+        for (const who of [h.viewer, h.stranger]) await expect(add(who, m.id, check)).rejects.toMatchObject({ code: 'not_found' })
+        await expect(add(h.owner, '00000000-0000-4000-8000-000000000000', check)).rejects.toMatchObject({ code: 'not_found' })
+      })
+
       it('stores the rolling summary', async () => {
         const h = await setup()
         const c = await h.ports.conversations.create(h.owner, { boardId: h.board.id })
