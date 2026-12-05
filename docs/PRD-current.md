@@ -249,6 +249,46 @@ Marketing (ambassadors, creators, Study Nights) and compliance come on top and a
 5. Batch API (50% off) for work that isn't waiting on the user (thumbnails, deck pre-mapping).
 6. Startup credit programmes (cloud and AI) in year 1.
 
+### 8.6 Lean Canvas: Cost Structure block
+
+**Text for the canvas box (copy as is):**
+
+> **Variable (per use):** AI inference on Claude Haiku 5.5, about Rp50 per AI action (map, chat, expansion, incl. fact-check); payment and marketplace fees on paid plans and gift cards; file storage.
+> **Fixed (per month):** hosting and database (Vercel, Render, Supabase), about Rp1M at launch, Rp0 today on free tiers; domain and email.
+> **Growth:** campus ambassadors and referrals (paid mostly in AI credits), study creators, Study Nights, gift-card distribution.
+> **One-off / periodic:** legal and compliance (PSE Komdigi, UU PDP, Bank Indonesia voucher rules, tax), past-paper content licensing.
+> **Team:** unpaid founders today; first hires after funding.
+> **Break-even:** about 35 paying users covers running costs; about 80 with a Rp3M/month marketing budget.
+
+**How it is built (the thinking behind each line):**
+
+| Category | Type | Driver | Year-1 estimate / month | Basis |
+| --- | --- | --- | --- | --- |
+| AI inference (Claude Haiku 5.5) | Variable | AI actions per user | Rp1.4M (1,700 users) | Measured ≈ Rp50 per action (§8.1); free users ≈ 10, paid ≈ 150 actions / month |
+| AI for search and embeddings | Variable | Searches | < Rp50k | Wikipedia is free; embeddings are a fraction of a cent per 1M tokens |
+| Hosting: web (Vercel Pro) | Fixed | — | ≈ Rp330k | $20; Hobby can't be used commercially |
+| Hosting: API (Render) | Fixed / step | Traffic, PDF memory | Rp115–410k | $7–25 |
+| Database, auth, storage, realtime (Supabase Pro) | Fixed / step | Users, storage, realtime connections | ≈ Rp410k | $25 + usage above quota |
+| Email for sign-in (custom SMTP) | Fixed | — | Rp0 | Free tier |
+| Domain | Fixed | — | ≈ Rp17k | ≈ Rp200k / year |
+| Analytics (PostHog) | Fixed | Events | Rp0 | Free tier |
+| Payment gateway (QRIS, VA, e-wallet) | Variable | Paid transactions | ≈ Rp0.2M | ≈ 0.7% QRIS to ≈ Rp4k per VA payment, 85 payers |
+| Marketplace fees (gift cards on Tokopedia / Shopee) | Variable | Gift-card sales | % of card price | Only when sold there |
+| Referral and ambassador rewards | Variable | Invites, sign-ups | ≈ Rp50 per rewarded AI action | Rewards in AI credits cost us inference only |
+| Creators, Study Nights, merch | Discretionary | Exam calendar (UTS/UAS) | Rp0–3M | Budget decision; spend 2–3 weeks before exams |
+| Customer support | Fixed (time) | Users | Founders' time | Email / Instagram DM at first |
+| Compliance and legal | One-off + periodic | Countries | One-off consultation | PSE registration, privacy policy (UU PDP), voucher rules, tax (PPN) |
+| Content (past-paper bank) | One-off | Courses covered | Rp0 if made by seniors / tutors | Licensed or creator-owned content only |
+| Team salaries | Fixed (later) | Hires | Rp0 now | After funding |
+
+**Break-even (running costs only):**
+
+- Fixed infrastructure ≈ Rp1.2M + free users' AI ≈ Rp0.8M = **≈ Rp2.0M / month** to cover.
+- Contribution per paying user ≈ Rp75k average price − Rp7.5k AI (150 actions) − Rp3k payment fee ≈ **Rp64k**.
+- **Break-even ≈ 32 paying users** (≈ 2% of 1,700 users). With a Rp3M / month marketing budget: (2.0M + 3.0M) / 64k ≈ **78 paying users** (≈ 5%, EDO's free-to-paid target).
+
+**What would break it:** moving the default model from Haiku to Sonnet (AI cost × 20), free users far above 30 actions, or the per-deck map cache not being built (each classmate pays full price for the same deck).
+
 ## 9. Competitors and our advantages
 
 ### 9.1 What students could use instead of KNOT
