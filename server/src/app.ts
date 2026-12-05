@@ -7,6 +7,8 @@ import { requireUser, supabaseVerifier } from './auth'
 import type { AuthUser, VerifyToken } from './auth'
 import { registerBoardRoutes } from './boards/routes'
 import { supabaseBroadcaster, type BoardBroadcaster } from './realtime/broadcast'
+import { memoryAvatars, supabaseAvatars, type AvatarStore } from './profiles/avatars'
+import { registerProfileRoutes } from './profiles/routes'
 import { registerProjectRoutes } from './projects/routes'
 import { registerSharingRoutes } from './sharing/routes'
 import { registerFileRoutes } from './files/routes'
@@ -48,6 +50,8 @@ export interface AppDeps {
   now?: () => Date
   /** Live channel for saved batches (U25). Defaults to Supabase Realtime when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; null = off. */
   broadcast?: BoardBroadcaster | null
+  /** Profile photos (U17). Defaults to the public Supabase bucket `avatars` when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; in-memory in development; null = off. */
+  avatars?: AvatarStore | null
 }
 
 /** Supabase Storage when SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY are set; in-memory in development; null otherwise. */
@@ -118,6 +122,15 @@ export function createApp(config: Config, deps: AppDeps = {}) {
   registerBoardRoutes(app, auth, sql, storage ? queue : null, broadcast)
   registerProjectRoutes(app, auth, sql, storage)
   registerSharingRoutes(app, auth, sql, config.APP_ORIGIN)
+  const avatars =
+    deps.avatars !== undefined
+      ? deps.avatars
+      : config.SUPABASE_URL && config.SUPABASE_SERVICE_ROLE_KEY
+        ? supabaseAvatars({ url: config.SUPABASE_URL, serviceKey: config.SUPABASE_SERVICE_ROLE_KEY })
+        : config.NODE_ENV === 'development'
+          ? memoryAvatars()
+          : null
+  registerProfileRoutes(app, auth, sql, avatars)
   registerFileRoutes(app, auth, sql, storage, config.MAX_FILE_BYTES)
 
   // AI (B1.6): Track C's routes behind auth and the quota hook, on the real C-4 ports (B0.10).

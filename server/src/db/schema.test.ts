@@ -385,3 +385,12 @@ describe('the live board channel (U25)', () => {
     throw new Error(`expected failure: ${sql}`)
   }
 })
+
+describe('profile fields (U17)', () => {
+  it('lets you edit your own presentation fields, but never your email or anyone else', async () => {
+    expect(await as(ALICE, `update profiles set nickname = 'al', role = 'student', institution = 'BINUS' where id = $1 returning nickname`, [ALICE])).toEqual([{ nickname: 'al' }])
+    expect(await fails(ALICE, `update profiles set email = 'evil@example.com' where id = $1`, [ALICE])).toMatch(/permission denied/)
+    expect(await as(ALICE, `update profiles set nickname = 'x' where id = $1 returning id`, [BOB])).toEqual([])
+    expect(await fails(ALICE, `update profiles set role = 'king' where id = $1`, [ALICE])).toMatch(/check constraint/)
+  })
+})

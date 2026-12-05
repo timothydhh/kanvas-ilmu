@@ -130,6 +130,28 @@ export interface BoardWithContent extends Board {
   progress: Record<Id, MasteryStatus>
 }
 
+/** A person's profile (U17, K5). Visible to yourself and to people you share a project with. */
+export interface Profile {
+  userId: Id
+  displayName: string
+  nickname?: string
+  avatarUrl?: string
+  role?: 'student' | 'worker' | 'other'
+  /** School or university, for students. */
+  institution?: string
+  /** Employer, for workers. */
+  company?: string
+}
+
+/** Fields you can change on your own profile. `null` clears an optional field. */
+export interface ProfilePatch {
+  displayName?: string
+  nickname?: string | null
+  role?: 'student' | 'worker' | 'other' | null
+  institution?: string | null
+  company?: string | null
+}
+
 export interface Member {
   userId: Id
   email: string
@@ -314,6 +336,19 @@ export interface KanvasApi {
    * works as before, refreshing to see others' changes.
    */
   realtime?: RealtimeApi
+
+  /**
+   * Profiles (U17, K5). Absent in the mock API: the app then shows the session's name and photo.
+   */
+  profiles?: {
+    /** Your own profile. */
+    me(): Promise<Profile>
+    /** Someone you share a project with (`not_found` otherwise). */
+    get(userId: Id): Promise<Profile>
+    update(patch: ProfilePatch): Promise<Profile>
+    /** PNG, JPEG or WebP, at most 2 MB. Replaces the photo, including one from Google. */
+    uploadAvatar(file: Blob): Promise<Profile>
+  }
 
   /** Save state across all pending writes. */
   status: {

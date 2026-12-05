@@ -9,7 +9,7 @@
  * way a retry could fix) until a write succeeds, 'offline' after a network failure, a 503 or a
  * token refresh that couldn't reach Supabase, until a call gets through.
  */
-import { isApiError, type ApiError, type ApiErrorCode, type Board, type BoardWithContent, type FileRef, type Folder, type InviteLink, type KanvasApi, type Member, type Project, type SaveStatus, type Session, type SubmitOpsResult, type Workspace } from '../../shared/api'
+import { isApiError, type ApiError, type ApiErrorCode, type Board, type BoardWithContent, type FileRef, type Folder, type InviteLink, type KanvasApi, type Member, type Profile, type Project, type SaveStatus, type Session, type SubmitOpsResult, type Workspace } from '../../shared/api'
 import { createRealAi } from './ai'
 import type { AuthAdapter } from './auth'
 
@@ -242,6 +242,22 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
     },
     ai,
     realtime: auth.realtime,
+    profiles: {
+      me: () => call<Profile>('GET', '/profiles/me'),
+      get: (userId) => call<Profile>('GET', `/profiles/${enc(userId)}`),
+      update: (patch) => call<Profile>('PATCH', '/profiles/me', patch),
+      async uploadAvatar(file) {
+        const t = await token()
+        let res: Response
+        try {
+          res = await fetchImpl(`${root}/profiles/me/avatar`, { method: 'PUT', headers: { Authorization: `Bearer ${t}`, 'Content-Type': file.type || 'application/octet-stream' }, body: file })
+        } catch {
+          throw apiError('offline', "Can't reach the server. Check your connection.")
+        }
+        if (!res.ok) throw await errorFrom(res)
+        return (await res.json()) as Profile
+      },
+    },
     status: {
       get: () => status,
       subscribe(cb) {
