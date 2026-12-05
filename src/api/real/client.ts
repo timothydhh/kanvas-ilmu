@@ -9,7 +9,7 @@
  * way a retry could fix) until a write succeeds, 'offline' after a network failure, a 503 or a
  * token refresh that couldn't reach Supabase, until a call gets through.
  */
-import { isApiError, type ApiError, type ApiErrorCode, type Board, type BoardWithContent, type FilePage, type FileRef, type Folder, type InviteLink, type KanvasApi, type Member, type Profile, type Project, type SaveStatus, type Session, type SubmitOpsResult, type Workspace } from '../../shared/api'
+import { isApiError, type ApiError, type ApiErrorCode, type Board, type BoardWithContent, type FilePage, type FileRef, type Folder, type InviteLink, type KanvasApi, type Member, type NodeCommentRecord, type Profile, type Project, type SaveStatus, type Session, type SubmitOpsResult, type Workspace } from '../../shared/api'
 import { createRealAi } from './ai'
 import type { AuthAdapter } from './auth'
 
@@ -243,6 +243,13 @@ export function createRealApi(options: RealApiOptions): KanvasApi {
     },
     ai,
     realtime: auth.realtime,
+    comments: {
+      list: (boardId) => call<NodeCommentRecord[]>('GET', `/boards/${enc(boardId)}/comments`),
+      add: (boardId, comment) => call<NodeCommentRecord>('POST', `/boards/${enc(boardId)}/comments`, comment),
+      resolve: (commentId, resolved) => call<NodeCommentRecord>('PATCH', `/comments/${enc(commentId)}`, { resolved }),
+      edit: (commentId, text) => call<NodeCommentRecord>('PATCH', `/comments/${enc(commentId)}`, { text }),
+      remove: (commentId) => call<void>('DELETE', `/comments/${enc(commentId)}`),
+    },
     profiles: {
       me: () => call<Profile>('GET', '/profiles/me'),
       get: (userId) => call<Profile>('GET', `/profiles/${enc(userId)}`),
