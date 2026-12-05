@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import { screenToWorld, SEMANTIC_ZOOM_THRESHOLD } from './camera'
 import { isTyping, useCanvasCamera, type Bounds } from './useCanvasCamera'
 import RadialWheel, { type WheelTarget } from './RadialWheel'
@@ -158,6 +158,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [wheel, setWheel] = useState<WheelState | null>(null)
   const [bloomId, setBloomId] = useState<string | null>(null)
   const [showCoverage, setShowCoverage] = useState(false)
+  // U5: the coverage panel can be dragged. null = its default centred spot.
+  const [coveragePos, setCoveragePos] = useState<{ x: number; y: number } | null>(null)
   const [toast, setToast] = useState<string | null>(null)
   const toastTimer = useRef<number>()
 
@@ -218,7 +220,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       const raw = dragRaw.current
       for (const k of ids) {
         const cur = raw.get(k) ?? live.current.graph.nodes.find((n) => n.id === k)
-        if (cur) raw.set(k, { x: clamp(cur.x + dx, 40, 2920), y: clamp(cur.y + dy, 40, 2060) })
+        // U5: no tight canvas box — a node can move across the whole world frame (just keep it on-canvas).
+        if (cur) raw.set(k, { x: clamp(cur.x + dx, 0, WORLD.w - NODE_W), y: clamp(cur.y + dy, 0, WORLD.h - NODE_H) })
       }
       // Snap the dragged node to other nodes; shift the whole selection by the same amount.
       const movedNode = raw.get(id)
@@ -825,6 +828,27 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     showToast(`Next up: ${next.title} (${STATUS_LABEL[st(next)].toLowerCase()})`)
   }
 
+  // U5: drag the coverage panel by its header. Pointer-based, clamped to the viewport.
+  const startCoverageDrag = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('.coverage-close')) return
+    const panel = e.currentTarget.closest('.coverage-pop') as HTMLElement | null
+    if (!panel) return
+    const rect = panel.getBoundingClientRect()
+    const offsetX = e.clientX - rect.left
+    const offsetY = e.clientY - rect.top
+    const move = (ev: PointerEvent) => {
+      const x = clamp(ev.clientX - offsetX, 8, window.innerWidth - rect.width - 8)
+      const y = clamp(ev.clientY - offsetY, 8, window.innerHeight - rect.height - 8)
+      setCoveragePos({ x, y })
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
   // ---- derived ----
   const detailed = camera.scale >= SEMANTIC_ZOOM_THRESHOLD
   const nodeById = useMemo(() => new Map(graph.nodes.map((n) => [n.id, n])), [graph.nodes])
@@ -1298,8 +1322,21 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         </header>
 
         {showCoverage && (
-          <div className="coverage-pop panel">
-            <h4>Coverage by box</h4>
+          <div
+            className={`coverage-pop panel${coveragePos ? ' is-dragged' : ''}`}
+            style={coveragePos ? { left: coveragePos.x, top: coveragePos.y } : undefined}
+          >
+            <div className="coverage-pop-head" onPointerDown={startCoverageDrag}>
+              <h4>Coverage by box</h4>
+              <button
+                type="button"
+                className="coverage-close"
+                aria-label="Close coverage panel"
+                onClick={() => setShowCoverage(false)}
+              >
+                ✕
+              </button>
+            </div>
             {coverage.perCluster.map(({ cluster, pct, done, count }) => (
               <div key={cluster.id} className="cov-row">
                 <span className="cov-name">{cluster.name}</span>

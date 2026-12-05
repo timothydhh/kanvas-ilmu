@@ -63,6 +63,8 @@ function BoardRoute({ api, boardId, nodeId, renderBoard }: { api: KanvasApi; boa
         setStartNodes(selection.current)
         setAiOpen((o) => !o)
       }
+      // U5: Alt+Left goes back to the previous page (the dashboard from a board).
+      if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); navigate('/') }
     }
     // The canvas toolbar (and its `/` key) asks for the assistant with this event; `detail.nodes` picks the nodes to ask about.
     const onAsk = (e: Event) => open((e as CustomEvent<{ nodes?: SelectedNode[] } | null>).detail?.nodes)
