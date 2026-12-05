@@ -41,7 +41,18 @@ export function typeForExtension(ext: string): string | undefined {
   return Object.keys(ALLOWED_TYPES).find((t) => ALLOWED_TYPES[t].includes(ext))
 }
 
-export function registerFileRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof requireUser>, sql: Sql | null, storage: ObjectStorage | null, maxBytes: number) {
+/**
+ * `afterUpload` runs once a document is stored and readable, as the uploader: the app queues text extraction
+ * there (C1.2, #125). It must not fail the upload, so its errors are only logged. Images are skipped.
+ */
+export function registerFileRoutes(
+  app: Hono<AppEnv>,
+  auth: ReturnType<typeof requireUser>,
+  sql: Sql | null,
+  storage: ObjectStorage | null,
+  maxBytes: number,
+  afterUpload?: (userId: string, fileId: string) => Promise<unknown>,
+) {
   const deps = () => {
     if (!sql || !storage) throw new HttpError('offline', 'file storage is not configured on this server', undefined, 503)
     return { sql, storage }
@@ -106,6 +117,9 @@ export function registerFileRoutes(app: Hono<AppEnv>, auth: ReturnType<typeof re
       throw e
     }
     const done = await sql.query<Row>(`update files set status = 'ready', storage_path = $2 where id = $1 returning ${COLS}`, [id, path])
+    if (afterUpload && !type.startsWith('image/')) {
+      await afterUpload(user.id, id).catch((e: unknown) => console.error(`could not queue text extraction for file ${id}:`, e))
+    }
     return c.json(await toRef(done.rows[0]), 201)
   })
 
