@@ -99,6 +99,10 @@ export interface SubCanvasItem {
   /** Node this card came from. Container sub-canvases mix several nodes. */
   sourceNodeId: string
   sourceTitle: string
+  /** U4: the source file this page came from, when the card maps to a real file page. */
+  fileName?: string
+  /** U4: 1-based page/slide number within `fileName`. */
+  page?: number
 }
 
 export interface SubCanvasState {
