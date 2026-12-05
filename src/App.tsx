@@ -49,6 +49,7 @@ import {
   addConnectedNode, addSiblingNode, branchOut, connectNodes, copyNodes, groupIntoBox, LINK_LABELS, newNoteAt, nodesInRect, pasteNodes, snapPosition, deleteNodes, BOX_THEMES, deleteBox, type Clipboard, deleteNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
   type Built,
 } from './canvas/boardActions'
+import { selectAllAction } from './canvas/selectAll'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
 import type {
   ViewCluster,
@@ -467,7 +468,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         // Several nodes selected: the same actions apply to all of them, each as one batch.
         const ids = live.current.selection
         const items: MenuItem[] = []
-        if (canEdit) items.push({ id: 'group', label: `Group ${ids.length} nodes into a box`, onSelect: () => created(groupIntoBox(board, ids), 'box', true) })
+        if (canEdit) items.push({ id: 'group', label: `Group ${ids.length} nodes into a box`, shortcut: 'Cmd G', onSelect: () => created(groupIntoBox(board, ids), 'box', true) })
         ;(['learning', 'mastered', 'review'] as const).forEach((s, i) =>
           items.push({ id: `mark-${s}`, label: `Mark ${ids.length} as ${STATUS_LABEL[s].toLowerCase()}`, separatorBefore: i === 0 && items.length > 0, onSelect: () => ids.forEach((id) => setNodeStatus(id, s)) }),
         )
@@ -533,11 +534,15 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         if (clipboard) items.push({ id: 'paste', label: `Paste ${clipboard.nodes.length} node${clipboard.nodes.length > 1 ? 's' : ''} here`, shortcut: 'Cmd V', onSelect: () => pasteClipboard(t.at) })
       }
       if (canEdit) items.push({ id: 'layout', label: 'Auto-layout board', separatorBefore: items.length > 0, onSelect: () => void autoLayout() })
-      items.push({ id: 'fit-all', label: 'Fit to screen', separatorBefore: items.length > 0, onSelect: () => board.clusters.length && fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) })
+      items.push({ id: 'fit-all', label: 'Fit to screen', shortcut: 'Cmd 0', separatorBefore: items.length > 0, onSelect: () => board.clusters.length && fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) })
+      if (canEdit && board.nodes.length) {
+        items.push({ id: 'select-all', label: 'Select all nodes', shortcut: 'Cmd A', separatorBefore: true, onSelect: () => { const n = selectAllNodesRef.current(); if (n) showToast(`Selected all ${n} nodes`) } })
+        items.push({ id: 'delete-all', label: 'Delete all nodes', shortcut: 'Cmd A, Cmd A', danger: true, onSelect: () => deleteAllNodesRef.current() })
+      }
       return items
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [store, canEdit, setNodeStatus, created, run, fitBounds],
+    [store, canEdit, setNodeStatus, created, run, fitBounds, showToast],
   )
   const copySelection = useCallback(() => {
     const ids = live.current.selection
@@ -588,6 +593,36 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     if (ops.length === 0) return showToast('Already tidy')
     run(ops, () => window.setTimeout(() => { if (live.current.graph.clusters.length) fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) }, 80), 'Rearranged. Press Ctrl+Z to undo.')
   }, [store, run, showToast, fitBounds])
+
+  // Figma/Canva: Cmd/Ctrl+A selects every node. Returns how many were selected.
+  const selectAllNodes = useCallback(() => {
+    const ids = live.current.graph.nodes.map((n) => n.id)
+    if (!ids.length) return 0
+    setSelectedNodeId(ids[ids.length - 1])
+    setMulti(ids.length > 1 ? ids : [])
+    return ids.length
+  }, [])
+
+  // Delete every node on the board in one undo step (Cmd/Ctrl+A again, or the palette).
+  const deleteAllNodes = useCallback(() => {
+    const ids = live.current.graph.nodes.map((n) => n.id)
+    if (!ids.length) return showToast('Nothing to delete')
+    run(deleteNodes(ids), () => { setSelectedNodeId(null); setMulti([]) }, `Deleted all ${ids.length} nodes. Press Ctrl+Z to undo.`)
+  }, [run, showToast])
+
+  // Figma/Canva: Cmd/Ctrl+G groups the selection into a box.
+  const groupSelection = useCallback(() => {
+    const ids = live.current.selection
+    if (ids.length < 1) return showToast('Select nodes first, then Cmd+G to group them')
+    created(groupIntoBox(store.getSnapshot(), ids), 'box', true)
+  }, [created, store, showToast])
+  // The context-menu builder (a useMemo above) reads these through refs so it
+  // doesn't depend on callbacks defined later in the component body.
+  const selectAllNodesRef = useRef(selectAllNodes)
+  selectAllNodesRef.current = selectAllNodes
+  const deleteAllNodesRef = useRef(deleteAllNodes)
+  deleteAllNodesRef.current = deleteAllNodes
+
 
   const worldAt = (e: { clientX: number; clientY: number }) => screenToWorld(camera.camRef.current, e.clientX, e.clientY)
   // U20-A: broadcast my own cursor over the live channel, throttled to <=20/s.
@@ -970,7 +1005,29 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       }
       if (isTyping() || live.current.sub || live.current.wheel || live.current.look || live.current.paletteOpen) return
       const hasTextSelection = !(window.getSelection()?.isCollapsed ?? true)
-      if (mod && e.key.toLowerCase() === 'c' && live.current.selection.length && !hasTextSelection) {
+      if (mod && e.key.toLowerCase() === 'a' && !e.shiftKey && !hasTextSelection) {
+        // Figma/Canva: select everything. Press again, with all already selected, to delete all.
+        e.preventDefault()
+        const action = selectAllAction({ allIds: live.current.graph.nodes.map((n) => n.id), selected: live.current.selection, canEdit })
+        if (action === 'delete-all') deleteAllNodes()
+        else if (action === 'select-all') {
+          const n = selectAllNodes()
+          if (n) showToastRef.current(canEdit ? `Selected all ${n} nodes · Cmd+A again to delete, or press Delete` : `Selected all ${n} nodes`)
+        }
+      } else if (mod && (e.key === '=' || e.key === '+')) {
+        e.preventDefault()
+        camera.zoomBy(1.25)
+      } else if (mod && e.key === '-') {
+        e.preventDefault()
+        camera.zoomBy(0.8)
+      } else if (mod && e.key === '0') {
+        // Cmd/Ctrl+0: fit the board to the screen (Figma's zoom-to-fit).
+        e.preventDefault()
+        if (live.current.graph.clusters.length) fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 })
+      } else if (mod && e.key.toLowerCase() === 'g' && canEdit && !e.shiftKey) {
+        e.preventDefault()
+        groupSelection()
+      } else if (mod && e.key.toLowerCase() === 'c' && live.current.selection.length && !hasTextSelection) {
         e.preventDefault()
         copySelection()
       } else if (mod && e.key.toLowerCase() === 'v' && clipboard && canEdit) {
@@ -984,7 +1041,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [copySelection, pasteClipboard, duplicateSelection, canEdit])
+  }, [copySelection, pasteClipboard, duplicateSelection, selectAllNodes, deleteAllNodes, groupSelection, camera, fitBounds, canEdit])
   const buildCommands = (): Command[] => {
     const act = (id: string, label: string, run: () => void, hint?: string): Command => ({ id, label, group: 'Action', hint, run })
     const sel = live.current.selectedNodeId
@@ -1014,6 +1071,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       ...(sel ? [act('copy', 'Copy selection', () => copySelection(), 'Cmd C')] : []),
       ...(sel && canEdit ? [act('duplicate', 'Duplicate selection', () => duplicateSelection(), 'Cmd D')] : []),
       ...(clipboard && canEdit ? [act('paste', 'Paste', () => pasteClipboard(), 'Cmd V')] : []),
+      ...(canEdit && graph.nodes.length ? [act('select-all', 'Select all nodes', () => { const n = selectAllNodes(); if (n) showToast(`Selected all ${n} nodes`) }, 'Cmd A')] : []),
+      ...(canEdit && graph.nodes.length ? [act('group', 'Group selection into a box', () => groupSelection(), 'Cmd G')] : []),
+      ...(canEdit && graph.nodes.length ? [act('delete-all', 'Delete all nodes', () => deleteAllNodes(), 'Cmd A, Cmd A')] : []),
     ]
     for (const c of graph.clusters) list.push({ id: `box-${c.id}`, label: `Zoom to box: ${c.name}`, group: 'Box', run: () => fitBounds({ x: c.x, y: c.y, w: c.w, h: c.h }, { pad: 120 }) })
     for (const n of graph.nodes) {
