@@ -1,6 +1,23 @@
 import type { ClusterTheme, MasteryStatus, MaterialKind, NodeComment, SubCanvasItem, SubStage } from './types'
+import { LIMITS } from './shared/ops'
 
-export const WORLD = { w: 3200, h: 2200 }
+/**
+ * The canvas is effectively borderless. It spans a huge positive region — the
+ * whole range the C-1 contract allows on the positive side (`LIMITS.world.maxX/Y`,
+ * 20000×20000) instead of a tight 3200×2200 box — and the grid is drawn across
+ * the viewport and pans forever, so you never reach a visible edge in normal use.
+ * Coordinates stay non-negative so the `.world` element, the edges layer and the
+ * drag clamp share one simple origin at (0, 0). Single source of truth.
+ */
+export const WORLD = {
+  w: LIMITS.world.maxX,
+  h: LIMITS.world.maxY,
+  minX: 0,
+  minY: 0,
+  maxX: LIMITS.world.maxX,
+  maxY: LIMITS.world.maxY,
+}
+
 
 /** Private demo progress for the local board (mastery is per user, never on the board). */
 export const demoProgress: Record<string, MasteryStatus> = {

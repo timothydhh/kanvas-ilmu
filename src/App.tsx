@@ -290,8 +290,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       const raw = dragRaw.current
       for (const k of ids) {
         const cur = raw.get(k) ?? live.current.graph.nodes.find((n) => n.id === k)
-        // U5: no tight canvas box — a node can move across the whole world frame (just keep it on-canvas).
-        if (cur) raw.set(k, { x: clamp(cur.x + dx, 0, WORLD.w - NODE_W), y: clamp(cur.y + dy, 0, WORLD.h - NODE_H) })
+        // Borderless canvas: a node can roam the whole contract coordinate range, not a tight box.
+        if (cur) raw.set(k, { x: clamp(cur.x + dx, WORLD.minX, WORLD.maxX - NODE_W), y: clamp(cur.y + dy, WORLD.minY, WORLD.maxY - NODE_H) })
       }
       // Snap the dragged node to other nodes; shift the whole selection by the same amount.
       const movedNode = raw.get(id)
