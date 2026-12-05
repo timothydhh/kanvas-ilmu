@@ -165,6 +165,8 @@ export async function* friendTurn(input: FriendTurnInput, deps: FriendTurnDeps):
   for (const a of turn.actions) {
     // Friend's own state stays on the server: a quiz's answer must not reach the client.
     if (a.kind === 'friend_state') continue
+    // Stored sources and fact-checks (#205) go out as their own `sources` / `fact_check` events, not as actions.
+    if (a.kind === 'sources' || a.kind === 'fact_check') continue
     yield a.kind === 'choices' ? { type: 'choices', messageId, options: a.options, ...(a.multi ? { multi: true } : {}) } : { type: 'action', action: a }
   }
   return { usage, work: turn.work }

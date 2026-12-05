@@ -12,6 +12,7 @@ import { registerProfileRoutes } from './profiles/routes'
 import { registerProjectRoutes } from './projects/routes'
 import { registerSharingRoutes } from './sharing/routes'
 import { registerFileRoutes } from './files/routes'
+import { enqueueExtractFile } from './ai/extract/task'
 import { memoryStorage, supabaseStorage, type ObjectStorage } from './files/storage'
 import type { Config } from './config'
 import { createPgSql, type Sql } from './db/sql'
@@ -23,7 +24,7 @@ import { createAiRoutes } from './ai/routes'
 import { createPgAiPorts } from './aiPorts/pgPorts'
 import { parseSecret } from './keys/crypto'
 import { createQueue, type Queue } from './queue/queue'
-import { jobProvider, quotaMiddleware } from './quota/quota'
+import { assistantProvider, jobProvider, quotaMiddleware } from './quota/quota'
 
 export type AppEnv = { Variables: { requestId: string; user: AuthUser } }
 
@@ -131,7 +132,9 @@ export function createApp(config: Config, deps: AppDeps = {}) {
           ? memoryAvatars()
           : null
   registerProfileRoutes(app, auth, sql, avatars)
-  registerFileRoutes(app, auth, sql, storage, config.MAX_FILE_BYTES)
+  // Every uploaded document gets its text extracted in the background (C1.2, #125), on the shared queue.
+  const extractQueue = queue && sql && storage ? createPgAiPorts({ sql, storage, queue, maxFileBytes: config.MAX_FILE_BYTES }).queue : null
+  registerFileRoutes(app, auth, sql, storage, config.MAX_FILE_BYTES, extractQueue ? (userId, fileId) => enqueueExtractFile(extractQueue, { id: userId }, fileId) : undefined)
 
   // AI (B1.6): Track C's routes behind auth and the quota hook, on the real C-4 ports (B0.10).
   if (sql && storage) {
@@ -151,7 +154,8 @@ export function createApp(config: Config, deps: AppDeps = {}) {
       sql,
       limits: { monthlyJobs: config.AI_QUOTA_MONTHLY_JOBS, monthlyCostUsd: config.AI_QUOTA_MONTHLY_COST_USD },
       keys: ports.keys,
-      providerFor: (body) => (fixed ? (fixed.provider ?? null) : jobProvider(gateway, body)),
+      providerFor: (body, path) =>
+        fixed ? (fixed.provider ?? null) : path.endsWith('/ai/assistant') ? assistantProvider(gateway, body) : jobProvider(gateway, body),
       now: deps.now,
     })
     app.use('/ai/*', auth, quota)

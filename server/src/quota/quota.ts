@@ -29,6 +29,8 @@ export async function monthlyUsage(sql: Sql, userId: string, now = new Date()): 
   const { rows } = await sql.query<{ jobs: number; cost: string | null }>(
     `select count(*)::int as jobs, sum(cost_usd)::text as cost from ai_jobs
       where user_id = $1 and kind <> 'import_markdown' and not discounted
+        -- A job stopped or failed before the model did any work doesn't count (#203); one that spent tokens does.
+        and (status not in ('cancelled', 'error') or coalesce(tokens_in, 0) + coalesce(tokens_out, 0) > 0)
         and created_at >= date_trunc('month', $2::timestamptz at time zone 'utc') at time zone 'utc'`,
     [userId, now.toISOString()],
   )
@@ -61,13 +63,24 @@ export function jobProvider(config: GatewayConfig, body: unknown): Provider | nu
   return modelRefFor(config, { kind: b.kind as AiJobKind, model: picked })?.provider ?? null
 }
 
+/**
+ * The provider a chat-window message (`POST /ai/assistant`, U11) will most likely run on (#204). Its body has
+ * no job `kind` (the server picks the job), so this is the model it names, else the server's default model.
+ */
+export function assistantProvider(config: GatewayConfig, body: unknown): Provider | null {
+  const b = (typeof body === 'object' && body !== null ? body : {}) as { model?: { provider?: unknown; model?: unknown } }
+  const { provider, model } = b.model ?? {}
+  if (PROVIDERS.includes(provider as Provider) && typeof model === 'string') return provider as Provider
+  return config.default.provider
+}
+
 export interface QuotaOptions {
   sql: Sql
   limits: QuotaLimits
   /** The same port the model router reads, so "has a usable own key" means exactly what the router means. */
   keys: KeysPort
   /** Which provider this job will use; null when it uses no model or no provider key could apply. */
-  providerFor: (body: unknown) => Provider | null
+  providerFor: (body: unknown, path: string) => Provider | null
   now?: () => Date
 }
 
@@ -80,7 +93,8 @@ export function quotaMiddleware(opts: QuotaOptions): MiddlewareHandler<{ Variabl
   return async (c, next) => {
     // Only job starts count. Other routes (e.g. reporting a job's outcome) are never refused here.
     // The chat window (U11) picks and runs a job per message, so it counts like a job start.
-    if (c.req.method !== 'POST' || !METERED.has(c.req.path.replace(/\/+$/, '')) || noLimits(opts.limits)) return next()
+    const path = c.req.path.replace(/\/+$/, '')
+    if (c.req.method !== 'POST' || !METERED.has(path) || noLimits(opts.limits)) return next()
     // Hono caches the parsed body, so the route reads the same one.
     const body: unknown = await c.req.json().catch(() => undefined)
     // Markdown import calls no model, so it stays available over the allowance.
@@ -88,7 +102,7 @@ export function quotaMiddleware(opts: QuotaOptions): MiddlewareHandler<{ Variabl
 
     const userId = c.get('user').id
     // A job that will run on the user's own (usable) key costs the platform nothing.
-    const provider = opts.providerFor(body)
+    const provider = opts.providerFor(body, path)
     if (provider && (await opts.keys.providerKey({ id: userId }, provider))) return next()
 
     await checkQuota(opts.sql, userId, opts.limits, now())

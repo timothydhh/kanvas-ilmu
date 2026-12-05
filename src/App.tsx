@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react'
 import knotIcon from './assets/knot-icon.svg'
 import { screenToWorld, SEMANTIC_ZOOM_THRESHOLD } from './camera'
+import { nodeAtPoint } from './canvas/hitTest'
 import { isTyping, useCanvasCamera, type Bounds } from './useCanvasCamera'
 import RadialWheel, { type WheelTarget } from './RadialWheel'
 import SubCanvas, { layoutItems } from './SubCanvas'
@@ -24,6 +25,7 @@ import { edgeGeometry } from './canvas/geometry'
 import { createHistory } from './store/history'
 import { ContextMenu, useContextMenu, type MenuItem } from './ui/ContextMenu'
 import { can } from './settings/permissions'
+import { resolveOverlaps } from './canvas/overlap'
 import { ShareDialog } from './settings/ShareDialog'
 import type { Project } from './shared/api'
 import { useSections } from './canvas/useSections'
@@ -32,6 +34,7 @@ import { normalizeRect, isDrawnSection, sectionBounds, type Section } from './ca
 import { clampBoxMove, isBoxDragId, shiftChildren, boxDragId, clusterIdOf } from './canvas/boxDrag'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
+import { DocWindow } from './canvas/DocWindow'
 import { SourcesPopup } from './canvas/SourcesPopup'
 import { boxSources } from './canvas/boxSources'
 import { blockedTaskIds, blockersOf } from './canvas/blocked'
@@ -57,6 +60,8 @@ import {
 } from './canvas/boardActions'
 import { selectAllAction } from './canvas/selectAll'
 import { MEDIA_KINDS, mediaKindOf, mediaMeta, placeholderPageUrl } from './canvas/mediaNode'
+import { useNodeImages } from './canvas/useNodeImages'
+import { fileToDataUrl, IMAGE_ACCEPT, IMAGE_MIME, isImageUrl, withinLimit } from './canvas/nodeImages'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
 import type {
   ViewCluster,
@@ -198,7 +203,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [activeFilter, setActiveFilter] = useState<CanvasFilterId | null>(null)
   const matchingIds = useMemo(() => matchingNodeIds(graph, activeFilter, { meUserId: 'me' }), [graph, activeFilter])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  /** The box selected for resizing (click a box frame to show its resize handle). */
+  const [selectedBoxId, setSelectedBoxId] = useState<string | null>(null)
   const [briefNodeId, setBriefNodeId] = useState<string | null>(null)
+  /** The node whose notes are open in the floating Notion/Docs-style document window. */
+  const [docNodeId, setDocNodeId] = useState<string | null>(null)
   const [layer, setLayer] = useState<CollabLayer>('personal')
   const [sub, setSub] = useState<SubCanvasState | null>(null)
   const [wheel, setWheel] = useState<WheelState | null>(null)
@@ -211,6 +220,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const canShare = !!(project && sharing)
   // Sections: a sidebar of named regions you can jump to. Invisible boxes, visible only while drawn/hovered.
   const { sections, addSection, renameSection, removeSection } = useSections(store.boardId)
+  // Local images users drop/pick into a media node's placeholder (per board, no backend).
+  const { images: nodeImages, setNodeImage, clearNodeImage } = useNodeImages(store.boardId)
+  /** Hidden file input for "Set image…"; the node it targets. */
+  const imageInputRef = useRef<HTMLInputElement>(null)
+  const imageTargetId = useRef<string | null>(null)
   const [sectionsCollapsed, setSectionsCollapsed] = useState(true)
   const [drawingSection, setDrawingSection] = useState(false)
   const [sectionDraft, setSectionDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
@@ -358,7 +372,19 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         return node && (p.x !== node.x || p.y !== node.y) ? [{ id: nid, x: p.x, y: p.y }] : []
       })
       if (moved && moves.length) {
-        const r = store.commit([{ op: 'move_nodes', moves }])
+        // Where every node ends up after this drag, then nudge apart any cards that overlap —
+        // the ones the user just moved stay put, the rest give way. One batch = one undo step.
+        const movedIds = new Set(moves.map((m) => m.id))
+        const after = snapshot0.current.nodes.map((n) => {
+          const m = moves.find((x) => x.id === n.id)
+          return { id: n.id, x: m?.x ?? n.x, y: m?.y ?? n.y, w: n.w, h: n.h }
+        })
+        const pushed = resolveOverlaps(after, { fixed: movedIds })
+        const allMoves = [
+          ...moves,
+          ...[...pushed].flatMap(([nid, p]) => (movedIds.has(nid) ? [] : [{ id: nid, x: p.x, y: p.y }])),
+        ]
+        const r = store.commit([{ op: 'move_nodes', moves: allMoves }])
         if (!r.ok) showToastRef.current(`Couldn't move it: ${r.errors[0]?.message}`)
       }
       setDragPos(new Map())
@@ -532,6 +558,35 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
     [store, showToast],
   )
+  // Fill a media node's image placeholder from the user's device (local, per board) — no backend.
+  const applyImageFile = useCallback(async (nodeId: string, file: File) => {
+    if (!IMAGE_MIME.test(file.type)) { showToast('That file is not an image'); return }
+    try {
+      const url = await fileToDataUrl(file)
+      if (!withinLimit(url)) { showToast('Image too large (max ~3 MB). Paste a URL instead for big images.'); return }
+      setNodeImage(nodeId, url)
+      showToast('Image added')
+    } catch {
+      showToast('Could not read that image')
+    }
+  }, [setNodeImage, showToast])
+  const pickImageFor = useCallback((nodeId: string) => {
+    imageTargetId.current = nodeId
+    imageInputRef.current?.click()
+  }, [])
+  const pasteImageUrlFor = useCallback((nodeId: string) => {
+    const url = window.prompt('Paste an image URL (https://… or data:image/…)')?.trim()
+    if (!url) return
+    if (!isImageUrl(url)) { showToast('That doesn’t look like an image URL'); return }
+    // An external URL is small enough to persist on the board; a data: URL stays local.
+    if (url.startsWith('data:')) setNodeImage(nodeId, url)
+    else run([{ op: 'update_node', id: nodeId, patch: { fields: { url } } }])
+    showToast('Image set')
+  }, [setNodeImage, run, showToast])
+  const pickImageForRef = useRef(pickImageFor)
+  pickImageForRef.current = pickImageFor
+  const pasteImageUrlForRef = useRef(pasteImageUrlFor)
+  pasteImageUrlForRef.current = pasteImageUrlFor
   const created = useCallback(
     (b: Built | null, kind: 'node' | 'box', edit: boolean) => {
       if (!b) return
@@ -566,10 +621,17 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           .filter((s) => s !== n.status)
           .map((s): MenuItem => ({ id: `mark-${s}`, label: `Mark as ${STATUS_LABEL[s].toLowerCase()}`, onSelect: () => setNodeStatus(n.id, s) }))
         const items: MenuItem[] = [
+          { id: 'notes', label: '📝 Open notes', shortcut: 'E', onSelect: () => setDocNodeId(n.id) },
           { id: 'look', label: 'Quick Look', shortcut: 'Space', onSelect: () => openLook(n.id) },
           { id: 'open', label: 'Open brief', onSelect: () => openBrief(n.id) },
           { id: 'sources', label: 'Sources', onSelect: () => setSourcesView({ title: `Sources · ${n.title}`, sources: n.sources ?? [] }) },
         ]
+        if (canEdit && mediaKindOf(n) === 'image') {
+          items.push(
+            { id: 'set-image', label: '🖼 Set image…', separatorBefore: true, onSelect: () => pickImageForRef.current(n.id) },
+            { id: 'image-url', label: 'Paste image URL…', onSelect: () => pasteImageUrlForRef.current(n.id) },
+          )
+        }
         if (canEdit) {
           items.push(
             { id: 'rename', label: 'Edit title', onSelect: () => setEditing({ kind: 'node', id: n.id }) },
@@ -624,6 +686,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         if (clipboard) items.push({ id: 'paste', label: `Paste ${clipboard.nodes.length} node${clipboard.nodes.length > 1 ? 's' : ''} here`, shortcut: 'Cmd V', onSelect: () => pasteClipboard(t.at) })
       }
       if (canEdit) items.push({ id: 'layout', label: 'Auto-layout board', separatorBefore: items.length > 0, onSelect: () => void autoLayout() })
+      if (canEdit) items.push({ id: 'tidy', label: 'Tidy — spread overlapping nodes', onSelect: () => tidyOverlapsRef.current() })
       items.push({ id: 'fit-all', label: 'Fit to screen', shortcut: 'Cmd 0', separatorBefore: items.length > 0, onSelect: () => board.clusters.length && fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) })
       if (canEdit && board.nodes.length) {
         items.push({ id: 'select-all', label: 'Select all nodes', shortcut: 'Cmd A', separatorBefore: true, onSelect: () => { const n = selectAllNodesRef.current(); if (n) showToast(`Selected all ${n} nodes`) } })
@@ -683,6 +746,18 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     if (ops.length === 0) return showToast('Already tidy')
     run(ops, () => window.setTimeout(() => { if (live.current.graph.clusters.length) fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) }, 80), 'Rearranged. Press Ctrl+Z to undo.')
   }, [store, run, showToast, fitBounds])
+
+  /** Nudge any overlapping node cards apart (one undo step), without a full re-layout. */
+  const tidyOverlaps = useCallback(() => {
+    const board = store.getSnapshot()
+    const pushed = resolveOverlaps(board.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h })))
+    if (pushed.size === 0) return showToast('No overlaps — everything is clear')
+    const moves = [...pushed].map(([id, p]) => ({ id, x: p.x, y: p.y }))
+    run([{ op: 'move_nodes', moves }], undefined, `Spread ${moves.length} overlapping node${moves.length > 1 ? 's' : ''}. Press Ctrl+Z to undo.`)
+  }, [store, run, showToast])
+  // The context-menu builder (a useMemo above) reads this through a ref so it needn't depend on a later callback.
+  const tidyOverlapsRef = useRef(tidyOverlaps)
+  tidyOverlapsRef.current = tidyOverlaps
 
   // Figma/Canva: Cmd/Ctrl+A selects every node. Returns how many were selected.
   const selectAllNodes = useCallback(() => {
@@ -747,6 +822,33 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       store.commit([{ op: 'update_node', id: nodeId, patch: { w: size.w, h: size.h } }])
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
+  // Drag a box's corner to resize it. Live size to the DOM during the drag, one update_cluster on release.
+  const startBoxResize = (e: ReactPointerEvent<HTMLSpanElement>, boxId: string) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const el = (e.currentTarget.closest('[data-cluster-id]') as HTMLElement) ?? null
+    if (!el) return
+    const scale = camera.camRef.current.scale || 1
+    const startRect = el.getBoundingClientRect()
+    const startW = startRect.width / scale
+    const startH = startRect.height / scale
+    const startX = e.clientX
+    const startY = e.clientY
+    let size = { w: Math.max(120, startW), h: Math.max(100, startH) }
+    const move = (ev: PointerEvent) => {
+      size = { w: Math.max(120, startW + (ev.clientX - startX) / scale), h: Math.max(100, startH + (ev.clientY - startY) / scale) }
+      el.style.width = `${size.w}px`
+      el.style.height = `${size.h}px`
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      store.commit([{ op: 'update_cluster', id: boxId, patch: { w: Math.round(size.w), h: Math.round(size.h) } }])
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
@@ -861,6 +963,22 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [ai, store],
   )
+  /**
+   * Ask the assistant for plain text (U11 chat channel): send a message, collect the streamed
+   * reply. Used by the note window's Ask-AI and "brief into takeaway". Returns the text, or null.
+   */
+  const assistantText = useCallback(
+    async (message: string): Promise<string | null> => {
+      if (!ai?.assistant) return null
+      let text = ''
+      for await (const ev of ai.assistant({ boardId: store.boardId, baseVersion: store.getVersion(), message, conversationId: null })) {
+        if (ev.type === 'message_delta') text += ev.text
+        else if (ev.type === 'error') throw new Error(ev.message)
+      }
+      return text.trim() || null
+    },
+    [ai, store],
+  )
   const spawnChild = useCallback(
     (parentId: string, kind: SpawnKind, snippet?: string) => {
       const meta = SPAWN_META[kind]
@@ -943,8 +1061,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
 
   // ---- radial wheel ----
   const wheelTargetForNode = (n: ViewNode): WheelTarget => {
-    const c = live.current.graph.clusters.find((cl) => cl.id === n.clusterId)!
-    return { scope: 'node', id: n.id, label: n.title, sublabel: n.type, theme: c.theme }
+    // A loose node (no box) or a stale clusterId must not crash the wheel — fall back to the node's own theme.
+    const c = live.current.graph.clusters.find((cl) => cl.id === n.clusterId)
+    return { scope: 'node', id: n.id, label: n.title, sublabel: n.type, theme: c?.theme ?? 'indigo' }
   }
 
   /** Option A: node under the cursor → node wheel; empty space in a box → box wheel. */
@@ -956,7 +1075,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       if (el?.closest('.panel')) return
       const nodeId = el?.closest<HTMLElement>('[data-node-id]')?.dataset.nodeId
       const clusterId = el?.closest<HTMLElement>('[data-cluster-id]')?.dataset.clusterId
-      const node = nodeId ? g.nodes.find((n) => n.id === nodeId) : undefined
+      // A box drawn over the nodes (e.g. after "group all into a box") can steal the DOM hit, so
+      // fall back to geometry: the topmost node whose card actually contains this point wins.
+      const world = screenToWorld(camera.camRef.current, x, y)
+      const geomNodeId = nodeId ?? nodeAtPoint(g.nodes, world.x, world.y)
+      const node = geomNodeId ? g.nodes.find((n) => n.id === geomNodeId) : undefined
       const cluster = clusterId ? g.clusters.find((c) => c.id === clusterId) : undefined
       if (node) target = wheelTargetForNode(node)
       else if (cluster) {
@@ -984,8 +1107,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         setShowCoverage(false)
         setTool('select')
         setBoxDraft(null)
+        setSelectedBoxId(null)
         setSectionDraft(null)
         setDrawingSection(false)
+        setSelectedBoxId(null)
         setMarquee(null)
         rectDrag.current = null
         setLinkSource(null)
@@ -994,6 +1119,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector('dialog[open]')) {
         const key = e.key.toLowerCase()
         if (key === 'd') { setShowTakeaways((v) => !v); return }
+        if (key === 'e' && live.current.selectedNodeId) { setDocNodeId(live.current.selectedNodeId); return }
         const t = TOOL_BY_KEY.get(key)
         if (t && (canEdit || !t.edit)) setTool(t.id)
         else if (key === 'o' && live.current.selectedNodeId) openBrief(live.current.selectedNodeId)
@@ -1148,6 +1274,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             act('tool-text', 'Tool: Text label', () => setTool('text'), 'T'),
             act('tool-connect', 'Tool: Connector', () => setTool('connect'), 'C'),
             act('layout', 'Auto-layout board', () => void autoLayout()),
+            act('tidy', 'Tidy — spread overlapping nodes', () => tidyOverlaps()),
             act('ask-ai', 'Ask AI', () => window.dispatchEvent(new CustomEvent('kanvas:ask-ai')), '/'),
           ]
         : []),
@@ -1159,7 +1286,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       act('zoom-out', 'Zoom out', () => camera.zoomBy(0.8)),
       act('continue', 'Continue learning', continueLearning),
       act('layer', layer === 'personal' ? 'Show the team layer' : 'Show my personal layer', () => setLayer((l) => (l === 'personal' ? 'team' : 'personal'))),
-      ...(sel ? [act('look', 'Quick Look the selected node', () => openLook(sel), 'Space'), act('brief', 'Open the selected node\'s brief', () => openBrief(sel), 'O')] : []),
+      ...(sel ? [act('notes', 'Open notes (document window)', () => setDocNodeId(sel), 'E'), act('look', 'Quick Look the selected node', () => openLook(sel), 'Space'), act('brief', 'Open the selected node\'s brief', () => openBrief(sel), 'O')] : []),
       ...(sel && canEdit ? [act('delete', 'Delete the selected node', () => run(deleteNode(sel), () => setSelectedNodeId(null), 'Deleted. Press Ctrl+Z to undo.'), 'Del')] : []),
       ...(sel ? [act('copy', 'Copy selection', () => copySelection(), 'Cmd C')] : []),
       ...(sel && canEdit ? [act('duplicate', 'Duplicate selection', () => duplicateSelection(), 'Cmd D')] : []),
@@ -1307,6 +1434,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             }
             setSelectedNodeId(null)
             setMulti([])
+            setSelectedBoxId(null)
           }}
           onDoubleClick={(e) => {
             // Double-click empty canvas (or empty space in a box) to make a node there.
@@ -1352,7 +1480,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   key={c.id}
                   data-cluster-id={c.id}
                   onContextMenu={onBoxMenu(c.id)}
-                  className={`cluster ${c.unlocked ? '' : 'is-locked'}${canEdit && tool === 'select' ? ' is-draggable' : ''}${boxDragPos?.id === c.id ? ' is-dragging' : ''}`}
+                  className={`cluster ${c.unlocked ? '' : 'is-locked'}${canEdit && tool === 'select' ? ' is-draggable' : ''}${boxDragPos?.id === c.id ? ' is-dragging' : ''}${selectedBoxId === c.id ? ' is-selected' : ''}`}
                   style={{ left: bx, top: by, width: c.w, height: c.h, '--c': THEME_COLOR[c.theme] } as CSSProperties}
                   onPointerDown={(e) => {
                     // Drag the box (and the nodes inside it) when you press its frame with the Select tool.
@@ -1360,6 +1488,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     if (!canEdit || tool !== 'select') return
                     const t = e.target as HTMLElement
                     if (t.closest('[data-node-id]') || t.closest('.cluster-name') || t.closest('input') || t.closest('.cluster-resize')) return
+                    setSelectedBoxId(c.id)
+                    setSelectedNodeId(null)
+                    setMulti([])
                     boxDrag.current = { id: c.id, x: c.x, y: c.y, childIds: live.current.graph.nodes.filter((n) => n.clusterId === c.id).map((n) => n.id) }
                     setBoxDragPos({ id: c.id, x: c.x, y: c.y })
                     camera.startItemDrag(boxDragId(c.id), e)
@@ -1379,6 +1510,13 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     <span className="cluster-progress">{cov.done}/{cov.count}</span>
                     {!c.unlocked && <span className="cluster-lock">🔒 Locked</span>}
                   </div>
+                  {canEdit && selectedBoxId === c.id && (
+                    <span
+                      className="cluster-resize"
+                      title="Drag to resize this box"
+                      onPointerDown={(e) => startBoxResize(e, c.id)}
+                    />
+                  )}
                 </div>
               )
             })}
@@ -1487,6 +1625,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     } else {
                       setSelectedNodeId(n.id)
                       setMulti([])
+                      setSelectedBoxId(null)
                     }
                   }}
                   onDoubleClick={(e) => {
@@ -1503,10 +1642,32 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   {(() => {
                     const media = mediaKindOf(n)
                     if (!media) return null
+                    const localImg = nodeImages[n.id]
+                    const urlImg = media === 'image' && n.fields?.url && isImageUrl(n.fields.url) ? n.fields.url : null
+                    const src = localImg || urlImg
                     const ph = placeholderPageUrl(media, mediaMeta(media).label)
                     return (
-                      <div className="node-media" style={{ aspectRatio: String(ph.aspect) }}>
-                        <img src={ph.url} alt={`${mediaMeta(media).label} placeholder`} draggable={false} loading="lazy" />
+                      <div
+                        className={`node-media${src ? ' has-image' : ''}`}
+                        style={{ aspectRatio: String(ph.aspect) }}
+                        onDragOver={canEdit && media === 'image' ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } : undefined}
+                        onDrop={canEdit && media === 'image' ? (e) => {
+                          e.preventDefault(); e.stopPropagation()
+                          const f = e.dataTransfer.files?.[0]
+                          if (f) void applyImageFile(n.id, f)
+                        } : undefined}
+                      >
+                        <img src={src || ph.url} alt={src ? n.title : `${mediaMeta(media).label} placeholder`} draggable={false} loading="lazy" />
+                        {canEdit && media === 'image' && !src && (
+                          <button type="button" className="node-media-add" title="Add an image" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); pickImageFor(n.id) }}>
+                            ＋ Add image
+                          </button>
+                        )}
+                        {canEdit && media === 'image' && src && (
+                          <button type="button" className="node-media-clear" title="Remove image" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (localImg) clearNodeImage(n.id); else run([{ op: 'update_node', id: n.id, patch: { fields: { url: null } } }]) }}>
+                            ✕
+                          </button>
+                        )}
                       </div>
                     )
                   })()}
@@ -1521,6 +1682,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     <div className="node-title">{n.title}</div>
                   )}
                   {(detailed || showTakeaways) && n.takeaway && <div className="node-takeaway">{n.takeaway}</div>}
+                  {detailed && n.content && (
+                    <div className="node-content">
+                      {n.content.split(/\n{2,}/).map((para, i) => <p key={i}>{para}</p>)}
+                    </div>
+                  )}
                   {canEdit && tool === 'select' && selected && multi.length < 2 && (
                     <span
                       className="node-handle"
@@ -1813,7 +1979,12 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             node={briefNode}
             cluster={graph.clusters.find((c) => c.id === briefNode.clusterId)}
             onPatchText={(patch) => run([{ op: 'update_node', id: briefNode.id, patch }])}
-            onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai', { detail: { nodes: [{ id: briefNode.id, title: briefNode.title }] } }))}
+            onAskAi={() => {
+              // The chat window opens where the brief is; close the brief so it isn't hidden underneath.
+              const ask = { id: briefNode.id, title: briefNode.title }
+              setBriefNodeId(null)
+              window.dispatchEvent(new CustomEvent('kanvas:ask-ai', { detail: { nodes: [ask] } }))
+            }}
             status={effectiveStatus(briefNode)}
             layerLabel={layerLabel}
             connections={briefConnections}
@@ -1892,6 +2063,38 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           </ExpandCard>
         )
       })()}
+      {docNodeId && (() => {
+        const dn = nodeById.get(docNodeId)
+        if (!dn) return null
+        return (
+          <DocWindow
+            key={docNodeId}
+            title={dn.title}
+            content={dn.content ?? ''}
+            canEdit={canEdit}
+            onClose={() => setDocNodeId(null)}
+            onSave={(md) => run([{ op: 'update_node', id: docNodeId, patch: { content: md } }])}
+            onAskAi={
+              ai?.assistant
+                ? async (instruction, currentMarkdown) =>
+                    assistantText(
+                      `You are editing the notes for "${dn.title}". Current notes (Markdown):\n\n${currentMarkdown || '(empty)'}\n\nInstruction: ${instruction}\n\nReturn ONLY the full updated notes as Markdown, no preamble.`,
+                    )
+                : undefined
+            }
+            onBriefTakeaway={
+              ai?.assistant
+                ? async (currentMarkdown) => {
+                    const takeaway = await assistantText(
+                      `Summarise these notes for "${dn.title}" into ONE clear sentence (the key takeaway). Return only the sentence.\n\n${currentMarkdown || '(empty)'}`,
+                    )
+                    if (takeaway) run([{ op: 'update_node', id: docNodeId, patch: { takeaway: takeaway.replace(/\s+/g, ' ').trim().slice(0, 280) } }])
+                  }
+                : undefined
+            }
+          />
+        )
+      })()}
       {sourcesView && (
         <SourcesPopup title={sourcesView.title} sources={sourcesView.sources} api={files} onClose={() => setSourcesView(null)} />
       )}
@@ -1928,6 +2131,19 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         />
       )}
       {ctx.menu && <ContextMenu x={ctx.menu.x} y={ctx.menu.y} label={ctx.menu.target.kind === 'node' ? 'Node actions' : ctx.menu.target.kind === 'box' ? 'Box actions' : 'Canvas actions'} items={menuItems(ctx.menu.target)} onClose={ctx.close} />}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept={IMAGE_ACCEPT}
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          const id = imageTargetId.current
+          if (f && id) void applyImageFile(id, f)
+          e.target.value = ''
+          imageTargetId.current = null
+        }}
+      />
       {toast && <div className="toast panel">{toast}</div>}
     </div>
   )

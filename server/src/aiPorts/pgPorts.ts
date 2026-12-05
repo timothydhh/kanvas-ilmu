@@ -293,6 +293,20 @@ export function createPgAiPorts(deps: PgPortsDeps): AiPorts {
         }
       },
 
+      async addActions(caller, messageId, actions) {
+        if (!isUuid(messageId)) throw notFound('message')
+        const { rows } = await sql.query<MsgRow>(
+          `update messages m set actions = coalesce(m.actions, '[]'::jsonb) || $3::jsonb
+             from conversations c
+            where m.id = $1 and c.id = m.conversation_id and c.user_id = $2
+              and public.project_role_of(c.project_id, $2::uuid) is not null
+           returning m.id, m.conversation_id, m.role, m.text, m.actions, m.batch_id, m.created_at`,
+          [messageId, caller.id, JSON.stringify(actions)],
+        )
+        if (!rows[0]) throw notFound('message')
+        return toMessage(rows[0])
+      },
+
       async recentMessages(caller, conversationId, limit) {
         const conv = await ownConversation(caller, conversationId)
         const n = Math.max(0, Math.min(500, Math.floor(limit)))

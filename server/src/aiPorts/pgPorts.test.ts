@@ -100,6 +100,20 @@ async function seed() {
 describePortsContract('Postgres (B0.10)', seed)
 
 describe('Postgres ports: Track B rules beyond the contract', () => {
+  it('keeps stored sources and a fact-check with a message, and adds actions later only for its owner (#205)', async () => {
+    const h = await seed()
+    const c = await h.ports.conversations.create(h.owner, { boardId: h.board.id })
+    const sources = { kind: 'sources' as const, sources: [{ kind: 'url' as const, url: 'https://en.wikipedia.org/wiki/Calvin_cycle', title: 'Calvin cycle' }] }
+    const m = await h.ports.conversations.appendMessage(h.owner, c.id, { role: 'friend', text: 'The Calvin cycle fixes CO2.', actions: [sources as never] })
+    const check = { kind: 'fact_check' as const, verdict: 'supported' as const, note: 'matches the source' }
+    const updated = await h.ports.conversations.addActions!(h.owner, m.id, [check])
+    expect(updated.actions).toEqual([sources, check])
+    expect((await h.ports.conversations.recentMessages(h.owner, c.id, 1))[0].actions).toEqual([sources, check])
+    // Someone else (even a project member) can't touch it, and an unknown id is not found.
+    await expect(h.ports.conversations.addActions!(h.viewer, m.id, [check])).rejects.toMatchObject({ code: 'not_found' })
+    await expect(h.ports.conversations.addActions!(h.owner, '00000000-0000-0000-0000-000000000000', [check])).rejects.toMatchObject({ code: 'not_found' })
+  })
+
   it("makes a user's first small job in a project free, and only the first (U19)", async () => {
     const h = await seed()
     await t.sql.query(`delete from files where id = any($1::uuid[])`, [[h.failedId, h.hugeId, h.processingFileId]])

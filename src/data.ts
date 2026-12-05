@@ -104,7 +104,9 @@ function placeholderPage(kind: MaterialKind, label: string, accent: string, titl
     + bodySvg
     + `<text x="22" y="${hgt - 14}" font-family="system-ui,Arial" font-size="10" fill="${accent}">${svgEscape(label)}</text>`
     + `</svg>`
-  return { url: `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`, aspect }
+  // NOTE: `data:image/svg+xml,` (no `;utf8`) is the form that pairs with encodeURIComponent and
+  // renders everywhere; `;utf8,` + percent-encoding fails to render in Safari/WebKit.
+  return { url: `data:image/svg+xml,${encodeURIComponent(svg)}`, aspect }
 }
 
 const ACCENT_HEX: Record<ClusterTheme, string> = { emerald: '#059669', amber: '#d97706', indigo: '#4f46e5', teal: '#0d9488' }
