@@ -538,6 +538,18 @@ kbd {
 }
 .node-resize:hover { transform: scale(1.15); }
 
+/* U4: sub-canvas empty state + file-name chip on cards */
+.sub-empty {
+  position: absolute; top: 120px; left: 50%; transform: translateX(-50%);
+  max-width: 360px; text-align: center; color: var(--muted);
+  padding: 28px 24px; border-radius: 16px; border: 1px dashed var(--border);
+  background: var(--surface);
+}
+.sub-empty-icon { font-size: 34px; margin-bottom: 8px; }
+.sub-empty h3 { margin: 0 0 6px; font-size: 15px; color: var(--text); }
+.sub-empty p { margin: 0; font-size: 13px; }
+.sub-file { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* U20-A: online list (top bar) */
 .online-avatars { display: flex; align-items: center; padding: 4px 6px; }
 .online-avatars .avatar {
