@@ -920,6 +920,22 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [ai, store],
   )
+  /**
+   * Ask the assistant for plain text (U11 chat channel): send a message, collect the streamed
+   * reply. Used by the note window's Ask-AI and "brief into takeaway". Returns the text, or null.
+   */
+  const assistantText = useCallback(
+    async (message: string): Promise<string | null> => {
+      if (!ai?.assistant) return null
+      let text = ''
+      for await (const ev of ai.assistant({ boardId: store.boardId, baseVersion: store.getVersion(), message, conversationId: null })) {
+        if (ev.type === 'message_delta') text += ev.text
+        else if (ev.type === 'error') throw new Error(ev.message)
+      }
+      return text.trim() || null
+    },
+    [ai, store],
+  )
   const spawnChild = useCallback(
     (parentId: string, kind: SpawnKind, snippet?: string) => {
       const meta = SPAWN_META[kind]
@@ -1982,6 +1998,24 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             canEdit={canEdit}
             onClose={() => setDocNodeId(null)}
             onSave={(md) => run([{ op: 'update_node', id: docNodeId, patch: { content: md } }])}
+            onAskAi={
+              ai?.assistant
+                ? async (instruction, currentMarkdown) =>
+                    assistantText(
+                      `You are editing the notes for "${dn.title}". Current notes (Markdown):\n\n${currentMarkdown || '(empty)'}\n\nInstruction: ${instruction}\n\nReturn ONLY the full updated notes as Markdown, no preamble.`,
+                    )
+                : undefined
+            }
+            onBriefTakeaway={
+              ai?.assistant
+                ? async (currentMarkdown) => {
+                    const takeaway = await assistantText(
+                      `Summarise these notes for "${dn.title}" into ONE clear sentence (the key takeaway). Return only the sentence.\n\n${currentMarkdown || '(empty)'}`,
+                    )
+                    if (takeaway) run([{ op: 'update_node', id: docNodeId, patch: { takeaway: takeaway.replace(/\s+/g, ' ').trim().slice(0, 280) } }])
+                  }
+                : undefined
+            }
           />
         )
       })()}
