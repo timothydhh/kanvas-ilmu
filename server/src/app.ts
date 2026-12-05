@@ -14,6 +14,7 @@ import { registerProjectRoutes } from './projects/routes'
 import { registerSharingRoutes } from './sharing/routes'
 import { registerFileRoutes } from './files/routes'
 import { enqueueExtractFile } from './ai/extract/task'
+import { RENDER_PAGES_TASK } from './files/pages'
 import { memoryStorage, supabaseStorage, type ObjectStorage } from './files/storage'
 import type { Config } from './config'
 import { createPgSql, type Sql } from './db/sql'
@@ -136,7 +137,18 @@ export function createApp(config: Config, deps: AppDeps = {}) {
   registerCommentRoutes(app, auth, sql)
   // Every uploaded document gets its text extracted in the background (C1.2, #125), on the shared queue.
   const extractQueue = queue && sql && storage ? createPgAiPorts({ sql, storage, queue, maxFileBytes: config.MAX_FILE_BYTES }).queue : null
-  registerFileRoutes(app, auth, sql, storage, config.MAX_FILE_BYTES, extractQueue ? (userId, fileId) => enqueueExtractFile(extractQueue, { id: userId }, fileId) : undefined)
+  // Pages are drawn in the background too (#186), so slide cards are ready when someone opens them.
+  registerFileRoutes(
+    app, auth, sql, storage, config.MAX_FILE_BYTES,
+    extractQueue && queue
+      ? async (userId, fileId) => {
+          await Promise.all([
+            enqueueExtractFile(extractQueue, { id: userId }, fileId),
+            queue.enqueue({ kind: RENDER_PAGES_TASK, payload: { fileId }, dedupeKey: `pages:${fileId}` }),
+          ])
+        }
+      : undefined,
+  )
 
   // AI (B1.6): Track C's routes behind auth and the quota hook, on the real C-4 ports (B0.10).
   if (sql && storage) {

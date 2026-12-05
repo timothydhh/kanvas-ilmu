@@ -5,7 +5,7 @@ import type { requireUser } from '../auth'
 import type { Sql } from '../db/sql'
 import { HttpError } from '../errors'
 import type { ObjectStorage } from './storage'
-import { CONVERTIBLE, convertToPdf, findSoffice, renderPdfPages } from './pages'
+import { canDrawPages, drawFilePages, pagesDir } from './pages'
 import type { FilePage } from '../../../src/shared/api'
 
 /**
@@ -13,7 +13,7 @@ import type { FilePage } from '../../../src/shared/api'
  * `status` from 'ready' through 'processing' once it exists.
  *   POST /projects/:id/files   multipart/form-data, field `file` (editor and up) → C-2 FileRef
  *   GET  /files/:id                                                (viewer and up) → C-2 FileRef
- *   GET  /files/:id/pages   (viewer and up) → C-2 FilePage[]: rendered page images of a PDF, or of a PPTX/PPT/DOCX when LibreOffice is installed (#186); [] otherwise
+ *   GET  /files/:id/pages   (viewer and up) → C-2 FilePage[]: rendered page images of a PDF, or of a PPTX/PPT/DOCX when LibreOffice is installed (#186); [] otherwise; 202 + [] while still drawing
  * `url` is a signed URL valid for 1 hour; ask again for a fresh one.
  */
 
@@ -30,6 +30,8 @@ export const ALLOWED_TYPES: Record<string, string[]> = {
   'text/plain': ['txt', 'md'],
 }
 const SIGNED_URL_SEC = 3600
+/** How long a page request waits for drawing before answering 202 (Render's proxy cuts long requests). */
+export const PAGES_WAIT_MS = 20_000
 const RANK: Record<Role, number> = { viewer: 1, commenter: 2, editor: 3, owner: 4 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -139,8 +141,8 @@ export function registerFileRoutes(
     return c.json(await toRef(rows[0]))
   })
 
-  // Drawn on first request and kept next to the file: `<project>/<file>.pages/<n>.webp` plus a manifest.
-  const rendering = new Map<string, Promise<Omit<FilePage, 'imageUrl'>[]>>()
+  // Drawn once (right after upload by the background task, or on the first request) and kept next to the file.
+  // A request waits up to PAGES_WAIT_MS; if drawing takes longer it answers 202 with `[]` and the client asks again.
   app.get('/files/:id/pages', auth, async (c) => {
     const user = c.get('user')
     const id = c.req.param('id')
@@ -152,35 +154,15 @@ export function registerFileRoutes(
     await requireRole(file.project_id, user.id, 'viewer').catch((e) => {
       throw e instanceof HttpError && e.code === 'not_found' ? new HttpError('not_found', 'file not found') : e
     })
-    const convert = CONVERTIBLE[file.mime_type]
-    if (file.mime_type !== 'application/pdf' && !(convert && (await findSoffice()))) return c.json([] as FilePage[])
+    if (!(await canDrawPages(file.mime_type))) return c.json([] as FilePage[])
 
-    const dir = `${file.project_id}/${file.id}.pages`
-    const pageList = async (): Promise<Omit<FilePage, 'imageUrl'>[]> => {
-      try {
-        return JSON.parse(new TextDecoder().decode(await storage.get(`${dir}/manifest.json`))) as Omit<FilePage, 'imageUrl'>[]
-      } catch {
-        let pages
-        try {
-          const original = await storage.get(file.storage_path)
-          pages = await renderPdfPages(convert ? await convertToPdf(original, convert) : original)
-        } catch (e) {
-          console.error(`could not render the pages of file ${file.id}:`, e)
-          return []
-        }
-        for (const p of pages) await storage.put(`${dir}/${p.page}.webp`, p.image, 'image/webp')
-        const list = pages.map(({ page, width, height }) => ({ page, width, height }))
-        await storage.put(`${dir}/manifest.json`, new TextEncoder().encode(JSON.stringify(list)), 'application/json')
-        return list
-      }
+    const drawn = drawFilePages(storage, file)
+    const list = await Promise.race([drawn, new Promise<null>((r) => setTimeout(() => r(null), PAGES_WAIT_MS))])
+    if (list === null) {
+      c.header('Retry-After', '5')
+      return c.json([] as FilePage[], 202)
     }
-    // Two viewers opening the same new file share one rendering.
-    let pending = rendering.get(file.id)
-    if (!pending) {
-      pending = pageList().finally(() => rendering.delete(file.id))
-      rendering.set(file.id, pending)
-    }
-    const list = await pending
+    const dir = pagesDir(file)
     const out: FilePage[] = await Promise.all(list.map(async (p) => ({ ...p, imageUrl: await storage.signedUrl(`${dir}/${p.page}.webp`, SIGNED_URL_SEC) })))
     return c.json(out)
   })

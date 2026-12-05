@@ -6,6 +6,7 @@ import { loadConfig } from './config'
 import { createPgSql } from './db/sql'
 import { createQueue } from './queue/queue'
 import { registerThumbnailJob } from './thumbnails/job'
+import { registerRenderPagesJob } from './files/pages'
 
 // Local development reads server/.env. Variables already set in the environment win, and
 // production (Fly secrets, no file) skips this.
@@ -25,6 +26,8 @@ const queue = sql ? createQueue(sql) : null
 if (queue && sql) {
   if (storage) {
     registerThumbnailJob(queue, { sql, storage })
+    // Page images for uploaded PDFs and slides (#186), drawn right after upload.
+    registerRenderPagesJob(queue, { sql, storage })
     // Track C's file extraction (C1.2) stores its chunks through the C-4 chunks port (#94).
     registerExtractFileJob(queue, createPgAiPorts({ sql, storage, queue, maxFileBytes: config.MAX_FILE_BYTES }))
   }

@@ -1187,8 +1187,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           sortMode: 'sequence', items: layoutItems(items, 'sequence'),
         })
       }
-      // Slides: swap the synthesized cards for the uploaded file's real pages once the server has drawn them.
-      if (kind !== 'ppt') return
+      // Slides and diagrams: swap the synthesized cards for the uploaded file's real pages once the server has drawn them.
+      if (kind === 'notes') return
+      const hasFile = nodes.some((n) => (n.sources ?? []).some((r) => r.fileId) || n.fields?.fileId)
+      if (hasFile && files?.pages) showToast('Loading the real pages… the first time can take up to a minute')
       realSlideItems(nodes, target.scope === 'node')
         .then((real) => {
           if (!real) return
@@ -1196,7 +1198,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         })
         .catch(() => showToast("Couldn't load the slide images; showing text cards"))
     },
-    [showToast, realSlideItems],
+    [showToast, realSlideItems, files],
   )
 
   const handleWheelSelect = useCallback(

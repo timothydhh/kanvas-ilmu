@@ -108,3 +108,86 @@ export function convertToPdf(bytes: Uint8Array, ext: string): Promise<Uint8Array
   queue = next.catch(() => undefined)
   return next
 }
+
+/** What the manifest keeps for each drawn page. */
+export interface PageInfo {
+  page: number
+  width: number
+  height: number
+}
+
+export interface PagesFile {
+  id: string
+  project_id: string
+  mime_type: string
+  storage_path: string
+}
+
+/** Where a file's page images and manifest live: `<project>/<file>.pages/`. */
+export const pagesDir = (file: Pick<PagesFile, 'id' | 'project_id'>) => `${file.project_id}/${file.id}.pages`
+
+/** Whether the server can draw this file's pages at all (PDF always; slides and Word only with LibreOffice). */
+export async function canDrawPages(mime: string): Promise<boolean> {
+  if (mime === 'application/pdf') return true
+  return Boolean(CONVERTIBLE[mime]) && Boolean(await findSoffice())
+}
+
+/** The stored page list, or null if the pages haven't been drawn yet. */
+export async function storedPages(storage: { get(path: string): Promise<Uint8Array> }, file: Pick<PagesFile, 'id' | 'project_id'>): Promise<PageInfo[] | null> {
+  try {
+    return JSON.parse(new TextDecoder().decode(await storage.get(`${pagesDir(file)}/manifest.json`))) as PageInfo[]
+  } catch {
+    return null
+  }
+}
+
+const drawing = new Map<string, Promise<PageInfo[]>>()
+
+/**
+ * Draws and stores a file's pages once, sharing one run between everyone who asks (the upload job and viewers).
+ * Resolves the page list; [] when the file can't be drawn (the failure is logged, and the next call tries again).
+ */
+export function drawFilePages(
+  storage: { get(path: string): Promise<Uint8Array>; put(path: string, bytes: Uint8Array, contentType: string): Promise<void> },
+  file: PagesFile,
+): Promise<PageInfo[]> {
+  const running = drawing.get(file.id)
+  if (running) return running
+  const run = (async () => {
+    const stored = await storedPages(storage, file)
+    if (stored) return stored
+    try {
+      const original = await storage.get(file.storage_path)
+      const convert = CONVERTIBLE[file.mime_type]
+      const pages = await renderPdfPages(convert ? await convertToPdf(original, convert) : original)
+      for (const p of pages) await storage.put(`${pagesDir(file)}/${p.page}.webp`, p.image, 'image/webp')
+      const list = pages.map(({ page, width, height }) => ({ page, width, height }))
+      await storage.put(`${pagesDir(file)}/manifest.json`, new TextEncoder().encode(JSON.stringify(list)), 'application/json')
+      return list
+    } catch (e) {
+      console.error(`could not draw the pages of file ${file.id}:`, e)
+      return []
+    }
+  })().finally(() => drawing.delete(file.id))
+  drawing.set(file.id, run)
+  return run
+}
+
+/** The background task that draws a file's pages after upload (#186), so they're ready when someone opens them. */
+export const RENDER_PAGES_TASK = 'render_pages'
+
+/** Runs `render_pages` tasks on the queue: looks the file up and draws its pages (#186). */
+export function registerRenderPagesJob(
+  queue: { handle(kind: string, fn: (job: { payload: unknown }) => Promise<void>): void },
+  deps: { sql: { query<R>(text: string, params?: unknown[]): Promise<{ rows: R[] }> }; storage: Parameters<typeof drawFilePages>[0] },
+): void {
+  queue.handle(RENDER_PAGES_TASK, async (job) => {
+    const fileId = (job.payload as { fileId?: unknown } | null)?.fileId
+    if (typeof fileId !== 'string') return
+    const { rows } = await deps.sql.query<PagesFile & { status: string }>(
+      `select id, project_id, mime_type, storage_path, status from files where id = $1`, [fileId])
+    const file = rows[0]
+    if (!file || file.status !== 'ready' || !(await canDrawPages(file.mime_type))) return
+    await drawFilePages(deps.storage, file)
+  })
+}
