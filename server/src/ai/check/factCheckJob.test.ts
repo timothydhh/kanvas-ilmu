@@ -86,6 +86,10 @@ describe('fact-check on a map from a file (U14)', () => {
     const usage = evs.find((e) => e.type === 'usage')
     const jobId = evs[0].type === 'job' ? evs[0].jobId : ''
     expect(ports.job(jobId)).toMatchObject({ status: 'done', result: { tokensIn: usage?.type === 'usage' ? usage.tokensIn : -1 } })
+    // The job and its usage name the map's model, not the checker's.
+    expect(usage).toMatchObject({ model: model.model })
+    expect(ports.job(jobId)?.result).toMatchObject({ model: model.model })
+    expect(model.model).not.toBe('cheap')
     // The pages the check reads are no more than the material the map's model read.
     const checkedPages = checker.calls[0].messages[0].content.split('Statements:')[0]
     expect(checkedPages.length).toBeLessThanOrEqual(model.calls[0].messages[0].content.length)
