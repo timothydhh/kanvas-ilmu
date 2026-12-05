@@ -19,6 +19,7 @@ import { SearchBox } from './SearchBox'
 import { useBoardIndex } from './useBoardIndex'
 import { ProjectPreview } from './ProjectPreview'
 import { applyTemplate, BLANK, TEMPLATES, templateBatch } from './templates'
+import { boardTemplateBatch } from './boardTemplate'
 import './dashboard.css'
 import { navigate } from '../app/router'
 
@@ -150,12 +151,28 @@ export function Dashboard({ api, onOpenBoard }: { api: KanvasApi; onOpenBoard: (
     setPreview({ projectId: p.id, from: r ? { x: r.x, y: r.y, width: r.width, height: r.height } : null })
   }
 
+  const duplicateAsTemplate = async (p: Project) => {
+    if (!workspace || !session) return
+    await act(async () => {
+      const [src] = await api.boards.list(p.id)
+      if (!src) return
+      const snapshot = (await api.boards.get(src.id)).snapshot
+      const copy = await api.projects.create({ workspaceId: workspace.id, folderId: currentId, name: t('dashboard.project.templateCopyName', { name: p.name }), type: p.type })
+      const [dest] = await api.boards.list(copy.id)
+      if (!dest) return
+      // Same submitOps path as the built-in templates; open even if seeding fails.
+      await applyTemplate(api, boardTemplateBatch(snapshot, dest.id, session.user.id, newId))
+      onOpenBoard(dest.id)
+    })
+  }
+
   const projectActions = (p: Project): CardAction[] => {
     const out: CardAction[] = []
     if (view.kind === 'folder' || view.kind === 'shared') {
       out.push({ label: t('preview.menu'), run: () => openPreview(p) })
       if (can(p.role, 'edit')) out.push({ label: p.pinned ? t('dashboard.project.unpin') : t('dashboard.project.pin'), run: () => void act(() => api.projects.update(p.id, { pinned: !p.pinned })) })
       if (can(p.role, 'edit') && view.kind === 'folder') out.push({ label: t('dashboard.project.move'), run: () => setDialog({ kind: 'moveProject', project: p }) })
+      if (workspace) out.push({ label: t('dashboard.project.saveAsTemplate'), run: () => void duplicateAsTemplate(p) })
       out.push({ label: t('dashboard.project.settings'), run: () => setDialog({ kind: 'settings', project: p }) })
       out.push({ label: t('dashboard.project.share'), run: () => setDialog({ kind: 'share', project: p }) })
       if (can(p.role, 'manage')) {

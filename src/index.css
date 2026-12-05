@@ -538,6 +538,18 @@ kbd {
 }
 .node-resize:hover { transform: scale(1.15); }
 
+/* U4: sub-canvas empty state + file-name chip on cards */
+.sub-empty {
+  position: absolute; top: 120px; left: 50%; transform: translateX(-50%);
+  max-width: 360px; text-align: center; color: var(--muted);
+  padding: 28px 24px; border-radius: 16px; border: 1px dashed var(--border);
+  background: var(--surface);
+}
+.sub-empty-icon { font-size: 34px; margin-bottom: 8px; }
+.sub-empty h3 { margin: 0 0 6px; font-size: 15px; color: var(--text); }
+.sub-empty p { margin: 0; font-size: 13px; }
+.sub-file { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 /* U20-A: online list (top bar) */
 .online-avatars { display: flex; align-items: center; padding: 4px 6px; }
 .online-avatars .avatar {
@@ -568,6 +580,27 @@ kbd {
 .peer-photo { width: 18px; height: 18px; border-radius: 50%; object-fit: cover; background: rgba(255, 255, 255, 0.3); }
 .peer-photo-fallback { display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 600; }
 .peer-name { font-weight: 500; }
+
+/* A3.7: review queue panel */
+.review-pop {
+  position: absolute; top: 76px; right: 16px; z-index: 25; width: 300px; padding: 16px;
+  max-height: 70vh; overflow: auto;
+}
+.review-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.review-head h4 { margin: 0; font-size: 13px; }
+.review-sub { margin: 0 0 10px; font-size: 12px; color: var(--muted); }
+.review-empty { margin: 0; font-size: 12.5px; color: var(--muted); }
+.review-start { width: 100%; margin-bottom: 12px; }
+.review-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.review-list button {
+  display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+  padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface);
+  cursor: pointer; font-size: 12.5px; color: var(--text);
+}
+.review-list button:hover { background: var(--surface-2); }
+.review-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.review-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-status { font-size: 11px; color: var(--muted); flex: none; }
 
 /* U26: comment threads, replies, @mentions, resolve */
 .comment-thread { margin-bottom: 10px; }
