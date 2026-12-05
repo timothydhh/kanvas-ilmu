@@ -244,8 +244,8 @@ describe('RowPacker', () => {
   it('fills rows left to right, then starts a new row under the tallest box', () => {
     const rows = new RowPacker({ x: 0, y: 0 })
     expect(rows.place(1000, 300)).toEqual({ x: 0, y: 0 })
-    expect(rows.place(1000, 500)).toEqual({ x: 1120, y: 0 })
-    expect(rows.place(1000, 200)).toEqual({ x: 0, y: 620 })
+    expect(rows.place(1000, 500)).toEqual({ x: 1220, y: 0 })
+    expect(rows.place(1000, 200)).toEqual({ x: 0, y: 720 })
   })
 
   it('stays inside the world near its edge', () => {

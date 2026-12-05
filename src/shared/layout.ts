@@ -2,8 +2,8 @@
  * Layout (C1.4). Computes positions for boxes and nodes: the AI never picks coordinates.
  * Map generation, Markdown import and auto-layout all call `layoutBoard`.
  *
- * Nodes are layered top to bottom inside each box, then the boxes and loose nodes are packed
- * in input order. Edges between boxes don't move anything, because boxes are packed, not layered.
+ * Nodes are layered top to bottom inside each box, then the boxes and loose nodes are packed, boxes that share
+ * links next to each other (see `linkedOrder`), so links between boxes stay short.
  * `part of` and `example of` point from the detail to the whole, so they are laid out the other way round:
  * the whole sits above its parts. A node with its own `w`/`h` (a card someone resized) keeps that size;
  * the rest get the default card size. The same input always gives the same positions.
@@ -38,15 +38,16 @@ export interface LayoutOptions {
   nodeHeight?: number
 }
 
-// Card size and box padding match NODE_W/NODE_H in src/theme.ts and fitClusterToNode in src/App.tsx.
+// Card size matches NODE_W/NODE_H in src/theme.ts. Boxes get generous padding and gaps, so links have room to run
+// between cards and around boxes instead of under them (fitClusterToNode in src/App.tsx only ever grows a box).
 export const NODE_WIDTH = 210
 export const NODE_HEIGHT = 92
-const PAD = { top: 80, left: 50, bottom: 90, right: 50 }
+const PAD = { top: 90, left: 80, bottom: 100, right: 80 }
 
 const ROOT_OPTIONS = {
   'elk.algorithm': 'rectpacking',
   'elk.aspectRatio': '1.6',
-  'elk.spacing.nodeNode': '120',
+  'elk.spacing.nodeNode': '220',
   'elk.padding': '[top=0,left=0,bottom=0,right=0]',
 }
 
@@ -55,8 +56,13 @@ const BOX_OPTIONS = {
   'elk.direction': 'DOWN',
   'elk.randomSeed': '1',
   'elk.layered.considerModelOrder.strategy': 'NODES_AND_EDGES',
-  'elk.spacing.nodeNode': '40',
-  'elk.layered.spacing.nodeNodeBetweenLayers': '60',
+  'elk.spacing.nodeNode': '90',
+  'elk.layered.spacing.nodeNodeBetweenLayers': '120',
+  // Room for links that skip a layer, so they pass between cards rather than through them.
+  'elk.layered.spacing.edgeNodeBetweenLayers': '40',
+  'elk.spacing.edgeNode': '40',
+  'elk.layered.nodePlacement.strategy': 'NETWORK_SIMPLEX',
+  'elk.layered.crossingMinimization.strategy': 'LAYER_SWEEP',
   'elk.padding': `[top=${PAD.top},left=${PAD.left},bottom=${PAD.bottom},right=${PAD.right}]`,
 }
 
@@ -100,7 +106,7 @@ export async function layoutBoard(input: LayoutInput, options: LayoutOptions = {
     id: 'layout-root',
     layoutOptions: ROOT_OPTIONS,
     children: [
-      ...input.clusters.map((c): ElkNode => {
+      ...linkedOrder(input.clusters, input.edges, boxOf).map((c): ElkNode => {
         const children = members.get(c.id) ?? []
         // An empty box keeps room for one card, so a new node has somewhere to go.
         return children.length === 0
@@ -128,6 +134,41 @@ export async function layoutBoard(input: LayoutInput, options: LayoutOptions = {
     }
   }
   return layout
+}
+
+/**
+ * Boxes in packing order, so boxes that share links end up side by side and their links stay short: start with the
+ * box with the most links to other boxes, then keep adding the box most linked to the last one placed (then to all
+ * placed ones). Ties keep input order, so the result stays deterministic, and boxes without links keep theirs.
+ */
+function linkedOrder<T extends { id: Id }>(clusters: readonly T[], edges: LayoutInput['edges'], boxOf: Map<Id, Id | null>): T[] {
+  const weight = new Map<string, number>()
+  const key = (a: Id, b: Id) => (a < b ? `${a}\u0000${b}` : `${b}\u0000${a}`)
+  for (const e of edges) {
+    const a = boxOf.get(e.from)
+    const b = boxOf.get(e.to)
+    if (a == null || b == null || a === b) continue
+    weight.set(key(a, b), (weight.get(key(a, b)) ?? 0) + 1)
+  }
+  if (weight.size === 0) return [...clusters]
+  const w = (a: Id, b: Id) => weight.get(key(a, b)) ?? 0
+  const rest = [...clusters]
+  const total = (c: T) => clusters.reduce((sum, o) => sum + (o.id === c.id ? 0 : w(c.id, o.id)), 0)
+  const order: T[] = []
+  let first = 0
+  rest.forEach((c, i) => { if (total(c) > total(rest[first])) first = i })
+  order.push(...rest.splice(first, 1))
+  while (rest.length > 0) {
+    const last = order[order.length - 1]
+    let best = 0
+    let bestScore = -1
+    rest.forEach((c, i) => {
+      const score = w(c.id, last.id) * 1000 + order.reduce((sum, o) => sum + w(c.id, o.id), 0)
+      if (score > bestScore) { best = i; bestScore = score }
+    })
+    order.push(...rest.splice(best, 1))
+  }
+  return order
 }
 
 /**
