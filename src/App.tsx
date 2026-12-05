@@ -1582,7 +1582,18 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       {sourcesView && (
         <SourcesPopup title={sourcesView.title} sources={sourcesView.sources} api={files} onClose={() => setSourcesView(null)} />
       )}
-      {paletteOpen && <CommandPalette items={buildCommands()} onClose={() => setPaletteOpen(false)} />}
+      {paletteOpen && (
+        <CommandPalette
+          items={buildCommands()}
+          onClose={() => setPaletteOpen(false)}
+          scopeBoxOf={(nodeCommandId) => {
+            // U3: map a node command (node-<id>) to its box scope (box-<clusterId>).
+            const nodeId = nodeCommandId.startsWith('node-') ? nodeCommandId.slice(5) : null
+            const clusterId = nodeId ? graph.nodes.find((n) => n.id === nodeId)?.clusterId : null
+            return clusterId ? `box-${clusterId}` : null
+          }}
+        />
+      )}
       {link && (
         <ContextMenu
           x={link.screen.x}
