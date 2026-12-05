@@ -4,22 +4,26 @@
   --bg-2: #e9edf6;
   --surface: #ffffff;
   --surface-2: #eef1f8;
-  --panel: rgba(255, 255, 255, 0.82);
-  --border: rgba(15, 23, 42, 0.1);
-  --border-strong: rgba(15, 23, 42, 0.22);
+  --panel: rgba(255, 255, 255, 0.78);
+  --border: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.2);
   --text: #131a2b;
   --muted: #566074;
+  /* Apple light-mode system blue. */
+  --accent: #007aff;
+  --accent-hover: #0063d1;
+  --accent-fg: #ffffff;
   --emerald: #059669;
   --amber: #b45309;
   --indigo: #4f46e5;
   --teal: #0d9488;
   --rose: #dc2626;
-  --shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
+  --shadow: 0 12px 40px -12px rgba(15, 23, 42, 0.18);
 }
 :root[data-theme='light'] body {
   background:
-    radial-gradient(1200px 800px at 15% 10%, rgba(99, 102, 241, 0.1), transparent 60%),
-    radial-gradient(1000px 700px at 85% 90%, rgba(45, 212, 191, 0.1), transparent 60%),
+    radial-gradient(1200px 800px at 15% 10%, rgba(0, 122, 255, 0.08), transparent 60%),
+    radial-gradient(1000px 700px at 85% 90%, rgba(45, 212, 191, 0.07), transparent 60%),
     var(--bg);
 }
 /* Text on the solid accent buttons: white reads better on the darker light-mode indigo. */
@@ -36,15 +40,15 @@
   background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer;
 }
 .theme-toggle button.on { background: var(--surface-2); color: var(--text); }
-.theme-toggle button:focus-visible { outline: 2px solid var(--indigo); outline-offset: 1px; }
+.theme-toggle button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .theme-toggle.compact button { padding: 3px 6px; }
 
 /* Canvas colours (src/index.css defines the dark values as variables). */
 :root[data-theme='light'] {
   --st-new: #64748b;
   --btn-hover: #e3e9f6;
-  --chip-bg: rgba(79, 70, 229, 0.12);
-  --chip-fg: #3730a3;
+  --chip-bg: rgba(0, 122, 255, 0.12);
+  --chip-fg: #0057b0;
   --grid-dot: rgba(15, 23, 42, 0.14);
   --pill-bg: rgba(15, 23, 42, 0.06);
   --edge: #94a3b8;
