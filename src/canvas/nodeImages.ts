@@ -15,7 +15,7 @@
 const KEY = (boardId: string) => `knot.nodeImages.${boardId}`
 
 /** All local node images for a board: nodeId -> data URL. */
-export function loadNodeImages(boardId: string, storage = safeStorage()): Record<string, string> {
+export function loadNodeImages(boardId: string, storage: Pick<Storage, 'getItem'> | undefined = safeStorage()): Record<string, string> {
   if (!storage) return {}
   try {
     const raw = storage.getItem(KEY(boardId))
@@ -30,7 +30,7 @@ export function loadNodeImages(boardId: string, storage = safeStorage()): Record
   }
 }
 
-export function saveNodeImages(boardId: string, images: Record<string, string>, storage = safeStorage()): void {
+export function saveNodeImages(boardId: string, images: Record<string, string>, storage: Pick<Storage, 'setItem'> | undefined = safeStorage()): void {
   if (!storage) return
   try {
     storage.setItem(KEY(boardId), JSON.stringify(images))

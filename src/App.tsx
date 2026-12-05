@@ -60,6 +60,8 @@ import {
 } from './canvas/boardActions'
 import { selectAllAction } from './canvas/selectAll'
 import { MEDIA_KINDS, mediaKindOf, mediaMeta, placeholderPageUrl } from './canvas/mediaNode'
+import { useNodeImages } from './canvas/useNodeImages'
+import { fileToDataUrl, IMAGE_ACCEPT, IMAGE_MIME, isImageUrl, withinLimit } from './canvas/nodeImages'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
 import type {
   ViewCluster,
@@ -218,6 +220,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const canShare = !!(project && sharing)
   // Sections: a sidebar of named regions you can jump to. Invisible boxes, visible only while drawn/hovered.
   const { sections, addSection, renameSection, removeSection } = useSections(store.boardId)
+  // Local images users drop/pick into a media node's placeholder (per board, no backend).
+  const { images: nodeImages, setNodeImage, clearNodeImage } = useNodeImages(store.boardId)
+  /** Hidden file input for "Set image…"; the node it targets. */
+  const imageInputRef = useRef<HTMLInputElement>(null)
+  const imageTargetId = useRef<string | null>(null)
   const [sectionsCollapsed, setSectionsCollapsed] = useState(true)
   const [drawingSection, setDrawingSection] = useState(false)
   const [sectionDraft, setSectionDraft] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
@@ -551,6 +558,35 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
     [store, showToast],
   )
+  // Fill a media node's image placeholder from the user's device (local, per board) — no backend.
+  const applyImageFile = useCallback(async (nodeId: string, file: File) => {
+    if (!IMAGE_MIME.test(file.type)) { showToast('That file is not an image'); return }
+    try {
+      const url = await fileToDataUrl(file)
+      if (!withinLimit(url)) { showToast('Image too large (max ~3 MB). Paste a URL instead for big images.'); return }
+      setNodeImage(nodeId, url)
+      showToast('Image added')
+    } catch {
+      showToast('Could not read that image')
+    }
+  }, [setNodeImage, showToast])
+  const pickImageFor = useCallback((nodeId: string) => {
+    imageTargetId.current = nodeId
+    imageInputRef.current?.click()
+  }, [])
+  const pasteImageUrlFor = useCallback((nodeId: string) => {
+    const url = window.prompt('Paste an image URL (https://… or data:image/…)')?.trim()
+    if (!url) return
+    if (!isImageUrl(url)) { showToast('That doesn’t look like an image URL'); return }
+    // An external URL is small enough to persist on the board; a data: URL stays local.
+    if (url.startsWith('data:')) setNodeImage(nodeId, url)
+    else run([{ op: 'update_node', id: nodeId, patch: { fields: { url } } }])
+    showToast('Image set')
+  }, [setNodeImage, run, showToast])
+  const pickImageForRef = useRef(pickImageFor)
+  pickImageForRef.current = pickImageFor
+  const pasteImageUrlForRef = useRef(pasteImageUrlFor)
+  pasteImageUrlForRef.current = pasteImageUrlFor
   const created = useCallback(
     (b: Built | null, kind: 'node' | 'box', edit: boolean) => {
       if (!b) return
@@ -590,6 +626,12 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           { id: 'open', label: 'Open brief', onSelect: () => openBrief(n.id) },
           { id: 'sources', label: 'Sources', onSelect: () => setSourcesView({ title: `Sources · ${n.title}`, sources: n.sources ?? [] }) },
         ]
+        if (canEdit && mediaKindOf(n) === 'image') {
+          items.push(
+            { id: 'set-image', label: '🖼 Set image…', separatorBefore: true, onSelect: () => pickImageForRef.current(n.id) },
+            { id: 'image-url', label: 'Paste image URL…', onSelect: () => pasteImageUrlForRef.current(n.id) },
+          )
+        }
         if (canEdit) {
           items.push(
             { id: 'rename', label: 'Edit title', onSelect: () => setEditing({ kind: 'node', id: n.id }) },
@@ -1600,10 +1642,32 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   {(() => {
                     const media = mediaKindOf(n)
                     if (!media) return null
+                    const localImg = nodeImages[n.id]
+                    const urlImg = media === 'image' && n.fields?.url && isImageUrl(n.fields.url) ? n.fields.url : null
+                    const src = localImg || urlImg
                     const ph = placeholderPageUrl(media, mediaMeta(media).label)
                     return (
-                      <div className="node-media" style={{ aspectRatio: String(ph.aspect) }}>
-                        <img src={ph.url} alt={`${mediaMeta(media).label} placeholder`} draggable={false} loading="lazy" />
+                      <div
+                        className={`node-media${src ? ' has-image' : ''}`}
+                        style={{ aspectRatio: String(ph.aspect) }}
+                        onDragOver={canEdit && media === 'image' ? (e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } : undefined}
+                        onDrop={canEdit && media === 'image' ? (e) => {
+                          e.preventDefault(); e.stopPropagation()
+                          const f = e.dataTransfer.files?.[0]
+                          if (f) void applyImageFile(n.id, f)
+                        } : undefined}
+                      >
+                        <img src={src || ph.url} alt={src ? n.title : `${mediaMeta(media).label} placeholder`} draggable={false} loading="lazy" />
+                        {canEdit && media === 'image' && !src && (
+                          <button type="button" className="node-media-add" title="Add an image" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); pickImageFor(n.id) }}>
+                            ＋ Add image
+                          </button>
+                        )}
+                        {canEdit && media === 'image' && src && (
+                          <button type="button" className="node-media-clear" title="Remove image" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); if (localImg) clearNodeImage(n.id); else run([{ op: 'update_node', id: n.id, patch: { fields: { url: null } } }]) }}>
+                            ✕
+                          </button>
+                        )}
                       </div>
                     )
                   })()}
@@ -2062,6 +2126,19 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         />
       )}
       {ctx.menu && <ContextMenu x={ctx.menu.x} y={ctx.menu.y} label={ctx.menu.target.kind === 'node' ? 'Node actions' : ctx.menu.target.kind === 'box' ? 'Box actions' : 'Canvas actions'} items={menuItems(ctx.menu.target)} onClose={ctx.close} />}
+      <input
+        ref={imageInputRef}
+        type="file"
+        accept={IMAGE_ACCEPT}
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          const id = imageTargetId.current
+          if (f && id) void applyImageFile(id, f)
+          e.target.value = ''
+          imageTargetId.current = null
+        }}
+      />
       {toast && <div className="toast panel">{toast}</div>}
     </div>
   )

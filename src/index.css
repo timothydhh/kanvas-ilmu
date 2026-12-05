@@ -266,6 +266,20 @@ kbd {
   border: 1px solid var(--border, #e2e8f0);
 }
 .node-media img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.node-media { position: relative; }
+.node-media-add {
+  position: absolute; inset: 0; margin: auto; width: fit-content; height: fit-content;
+  padding: 6px 12px; border: 0; border-radius: 10px; cursor: pointer;
+  font: inherit; font-size: 12px; font-weight: 600; color: #fff;
+  background: rgba(2, 6, 23, 0.55); backdrop-filter: blur(4px);
+}
+.node-media-add:hover { background: rgba(2, 6, 23, 0.72); }
+.node-media-clear {
+  position: absolute; top: 6px; right: 6px; width: 22px; height: 22px; border: 0; border-radius: 7px;
+  cursor: pointer; color: #fff; background: rgba(2, 6, 23, 0.55); font-size: 12px; line-height: 1;
+  opacity: 0; transition: opacity 0.14s ease;
+}
+.node-media.has-image:hover .node-media-clear { opacity: 1; }
 .node-hint { margin-top: 8px; font-size: 10.5px; color: var(--emerald); opacity: 0.85; }
 @keyframes node-bloom {
   0% { transform: scale(1); }
