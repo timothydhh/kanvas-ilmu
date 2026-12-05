@@ -112,6 +112,9 @@ export interface SubCanvasItem {
   imageUrl?: string
   /** Page aspect ratio (width / height), so the card thumbnail and the popup window match the page. Default 4/3. */
   aspect?: number
+  /** True when `imageUrl` is a synthesized preview (title + text laid out like a page), not the real
+   *  rendered slide/page. The real pixels need server-side page rasterization (handoff #186). */
+  isPlaceholder?: boolean
 }
 
 export interface SubCanvasState {
