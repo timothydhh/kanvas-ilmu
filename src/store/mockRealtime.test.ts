@@ -77,3 +77,41 @@ describe('two clients on one board (U25-A end to end)', () => {
     expect(bUndoCalls).toBe(0)
   })
 })
+
+describe('cross-tab mock realtime (BroadcastChannel)', () => {
+  it('carries ops, cursors and presence between two channel instances', () => {
+    // Minimal in-process BroadcastChannel stub: instances on the same name share a bus.
+    const buses = new Map<string, Set<{ onmessage: ((e: { data: unknown }) => void) | null }>>()
+    class FakeBC {
+      onmessage: ((e: { data: unknown }) => void) | null = null
+      constructor(public name: string) {
+        let s = buses.get(name)
+        if (!s) buses.set(name, (s = new Set()))
+        s.add(this)
+      }
+      postMessage(data: unknown) {
+        for (const peer of buses.get(this.name) ?? []) if (peer !== this) peer.onmessage?.({ data })
+      }
+      close() { buses.get(this.name)?.delete(this) }
+    }
+    const g = globalThis as { BroadcastChannel?: unknown }
+    const prev = g.BroadcastChannel
+    g.BroadcastChannel = FakeBC as unknown as typeof BroadcastChannel
+    try {
+      const tabA = createMockRealtime(true)
+      const tabB = createMockRealtime(true)
+      let bOps = 0
+      let bRoster = 0
+      tabB.joinBoard('b', me('b-user'), { onOps: () => bOps++, onPresence: (p) => (bRoster = p.length) })
+      const chA = tabA.joinBoard('b', me('a-user'), {})
+      // B should now see A in its roster (A announced on join).
+      expect(bRoster).toBeGreaterThanOrEqual(2)
+      // A saves; B receives the ops.
+      tabA.broadcastOps('b', { batch: batch([addNode('x')], 'a-user'), version: 1 })
+      expect(bOps).toBe(1)
+      chA.leave()
+    } finally {
+      g.BroadcastChannel = prev as typeof BroadcastChannel
+    }
+  })
+})

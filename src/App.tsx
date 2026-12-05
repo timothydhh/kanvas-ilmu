@@ -144,7 +144,7 @@ type CtxTarget =
  * U25-A/U20-A: an in-memory live channel for the demo/offline path, used when
  * the API has no real `realtime` (the mock API). Tab-local.
  */
-const fallbackRealtime = createMockRealtime()
+const fallbackRealtime = createMockRealtime(true)
 
 function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal: shellProposal, onProposalResolved: shellResolved, ai, files, realtime, me }: CanvasProps) {
   const snapshot = useBoardSnapshot(store)
