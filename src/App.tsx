@@ -1115,27 +1115,88 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   )
 
   // ---- material sub-canvas ----
+  /**
+   * Slide cards from the real uploaded file (#186): the pages each node cites (`sources`), or the whole file for a
+   * single node that cites no page. Resolves null when no node has a file or the server can't draw its pages, so
+   * the synthesized cards stay.
+   */
+  const realSlideItems = useCallback(
+    async (nodes: ViewNode[], wholeFileForOne: boolean): Promise<SubCanvasItem[] | null> => {
+      if (!files?.pages) return null
+      const refs = nodes.map((n) => {
+        const cited = (n.sources ?? []).filter((r) => (r.kind ?? 'file') === 'file' && r.fileId)
+        const fileId = cited[0]?.fileId ?? n.fields?.fileId
+        const pages = cited.filter((r) => r.fileId === fileId && r.page).map((r) => r.page as number)
+        return { node: n, fileId, pages: [...new Set(pages)].sort((a, b) => a - b) }
+      }).filter((r): r is typeof r & { fileId: string } => Boolean(r.fileId))
+      if (refs.length === 0) return null
+      const byFile = new Map<string, Promise<{ pages: Awaited<ReturnType<NonNullable<typeof files.pages>>>; name?: string }>>()
+      for (const { fileId } of refs) {
+        if (!byFile.has(fileId)) {
+          byFile.set(fileId, Promise.all([files.pages(fileId), files.get(fileId).then((f) => f.name).catch(() => undefined)]).then(([pages, name]) => ({ pages, name })))
+        }
+      }
+      const items: SubCanvasItem[] = []
+      for (const { node, fileId, pages } of refs) {
+        const { pages: drawn, name } = await byFile.get(fileId)!
+        if (drawn.length === 0) continue
+        const wanted = pages.length > 0 ? drawn.filter((p) => pages.includes(p.page)) : wholeFileForOne ? drawn : drawn.slice(0, 1)
+        const quotes = new Map((node.sources ?? []).filter((r) => r.fileId === fileId && r.page && r.quote).map((r) => [r.page as number, r.quote as string]))
+        wanted.forEach((p) => {
+          const third = Math.min(2, Math.floor((items.length * 3) / Math.max(1, drawn.length)))
+          items.push({
+            id: `${node.id}-page-${fileId}-${p.page}`,
+            order: items.length,
+            stage: (['Input', 'Core Concept', 'Output'] as const)[third],
+            badge: `Page ${p.page}${name ? ` • ${name}` : ''}`,
+            title: `${node.title} · page ${p.page}`,
+            desc: quotes.get(p.page) ?? node.takeaway,
+            accent: BOX_THEMES[items.length % BOX_THEMES.length],
+            x: 0,
+            y: 0,
+            sourceNodeId: node.id,
+            sourceTitle: node.title,
+            ...(name ? { fileName: name } : {}),
+            page: p.page,
+            imageUrl: p.imageUrl,
+            aspect: p.width / p.height,
+          })
+        })
+      }
+      return items.length > 0 ? items : null
+    },
+    [files],
+  )
+
   const openMaterial = useCallback(
     (target: WheelTarget, kind: MaterialKind) => {
       const g = live.current.graph
+      const nodes = target.scope === 'node' ? g.nodes.filter((n) => n.id === target.id) : g.nodes.filter((n) => n.clusterId === target.id)
       if (target.scope === 'node') {
-        const node = g.nodes.find((n) => n.id === target.id)
+        const node = nodes[0]
         if (!node) return
         setSub({
           nodeId: node.id, scope: 'node', title: node.title, kind, sortMode: 'sequence',
           items: layoutItems(buildSubItems(node, kind), 'sequence'),
         })
-        return
+      } else {
+        if (nodes.length === 0) return showToast('This box has no nodes yet')
+        const items = nodes.flatMap((n) => buildSubItems(n, kind)).map((it, i) => ({ ...it, order: i }))
+        setSub({
+          nodeId: target.id, scope: 'container', title: `${target.label} · all ${nodes.length} nodes`, kind,
+          sortMode: 'sequence', items: layoutItems(items, 'sequence'),
+        })
       }
-      const children = g.nodes.filter((n) => n.clusterId === target.id)
-      if (children.length === 0) return showToast('This box has no nodes yet')
-      const items = children.flatMap((n) => buildSubItems(n, kind)).map((it, i) => ({ ...it, order: i }))
-      setSub({
-        nodeId: target.id, scope: 'container', title: `${target.label} · all ${children.length} nodes`, kind,
-        sortMode: 'sequence', items: layoutItems(items, 'sequence'),
-      })
+      // Slides: swap the synthesized cards for the uploaded file's real pages once the server has drawn them.
+      if (kind !== 'ppt') return
+      realSlideItems(nodes, target.scope === 'node')
+        .then((real) => {
+          if (!real) return
+          setSub((cur) => (cur && cur.nodeId === target.id && cur.kind === kind ? { ...cur, items: layoutItems(real, 'sequence') } : cur))
+        })
+        .catch(() => showToast("Couldn't load the slide images; showing text cards"))
     },
-    [showToast],
+    [showToast, realSlideItems],
   )
 
   const handleWheelSelect = useCallback(
