@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AiStreamEvent } from '../shared/ai'
 import { OP_SCHEMA_VERSION, type OpBatch } from '../shared/ops'
-import { conversationKey, initialChat, reduceChat, selectionOf, withoutNodes, type ChatAction, type ChatState } from './chatState'
+import { canAccept, conversationKey, initialChat, orStop, reduceChat, selectionOf, withoutNodes, type ChatAction, type ChatItem, type ChatState } from './chatState'
 
 const run = (state: ChatState, ...events: AiStreamEvent[]) => events.reduce((s, event) => reduceChat(s, { type: 'event', event }), state)
 const batch = (ops: OpBatch['ops']): OpBatch => ({ batchId: 'batch-1', schemaVersion: OP_SCHEMA_VERSION, boardId: 'b1', author: { type: 'ai', id: 'job-1' }, ops, state: 'proposed', baseVersion: 1, createdAt: '2026-12-05T08:00:00Z' })
@@ -104,5 +104,30 @@ describe('helpers', () => {
     expect(conversationKey('u1', 'b1')).toBe('knot.assistant.u1.b1')
     expect(selectionOf([])).toBeUndefined()
     expect(selectionOf(['n1'])).toEqual({ nodeIds: ['n1'], clusterIds: [] })
+  })
+})
+
+describe('canAccept', () => {
+  const proposal = (nodes: number, unsupported: string[]): Extract<ChatItem, { kind: 'proposal' }> =>
+    ({ kind: 'proposal', id: 'p1', jobId: 'job-1', batch: batch([]), nodes, boxes: 0, unsupported, status: 'new' })
+
+  it('needs a node the fact-check did not flag, but takes a proposal of links only', () => {
+    expect(canAccept(proposal(3, []))).toBe(true)
+    expect(canAccept(proposal(3, ['a', 'b']))).toBe(true)
+    expect(canAccept(proposal(2, ['a', 'b']))).toBe(false)
+    expect(canAccept(proposal(0, []))).toBe(true)
+  })
+})
+
+describe('orStop', () => {
+  it('gives the result, or stops as soon as the signal aborts', async () => {
+    await expect(orStop(Promise.resolve(4), new AbortController().signal)).resolves.toBe(4)
+    await expect(orStop(Promise.reject(new Error('upload failed')), new AbortController().signal)).rejects.toThrow('upload failed')
+
+    const ctrl = new AbortController()
+    const slow = orStop(new Promise<number>(() => {}), ctrl.signal)
+    ctrl.abort()
+    await expect(slow).rejects.toHaveProperty('name', 'AbortError')
+    await expect(orStop(Promise.resolve(1), ctrl.signal)).rejects.toHaveProperty('name', 'AbortError')
   })
 })
