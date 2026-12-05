@@ -24,6 +24,7 @@ import { edgeGeometry } from './canvas/geometry'
 import { createHistory } from './store/history'
 import { ContextMenu, useContextMenu, type MenuItem } from './ui/ContextMenu'
 import { can } from './settings/permissions'
+import { resolveOverlaps } from './canvas/overlap'
 import { clampBoxMove, isBoxDragId, shiftChildren, boxDragId, clusterIdOf } from './canvas/boxDrag'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
@@ -189,6 +190,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [activeFilter, setActiveFilter] = useState<CanvasFilterId | null>(null)
   const matchingIds = useMemo(() => matchingNodeIds(graph, activeFilter, { meUserId: 'me' }), [graph, activeFilter])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
+  /** The box selected for resizing (click a box frame to show its resize handle). */
+  const [selectedBoxId, setSelectedBoxId] = useState<string | null>(null)
   const [briefNodeId, setBriefNodeId] = useState<string | null>(null)
   const [layer, setLayer] = useState<CollabLayer>('personal')
   const [sub, setSub] = useState<SubCanvasState | null>(null)
@@ -340,7 +343,19 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         return node && (p.x !== node.x || p.y !== node.y) ? [{ id: nid, x: p.x, y: p.y }] : []
       })
       if (moved && moves.length) {
-        const r = store.commit([{ op: 'move_nodes', moves }])
+        // Where every node ends up after this drag, then nudge apart any cards that overlap —
+        // the ones the user just moved stay put, the rest give way. One batch = one undo step.
+        const movedIds = new Set(moves.map((m) => m.id))
+        const after = snapshot0.current.nodes.map((n) => {
+          const m = moves.find((x) => x.id === n.id)
+          return { id: n.id, x: m?.x ?? n.x, y: m?.y ?? n.y, w: n.w, h: n.h }
+        })
+        const pushed = resolveOverlaps(after, { fixed: movedIds })
+        const allMoves = [
+          ...moves,
+          ...[...pushed].flatMap(([nid, p]) => (movedIds.has(nid) ? [] : [{ id: nid, x: p.x, y: p.y }])),
+        ]
+        const r = store.commit([{ op: 'move_nodes', moves: allMoves }])
         if (!r.ok) showToastRef.current(`Couldn't move it: ${r.errors[0]?.message}`)
       }
       setDragPos(new Map())
@@ -600,6 +615,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         if (clipboard) items.push({ id: 'paste', label: `Paste ${clipboard.nodes.length} node${clipboard.nodes.length > 1 ? 's' : ''} here`, shortcut: 'Cmd V', onSelect: () => pasteClipboard(t.at) })
       }
       if (canEdit) items.push({ id: 'layout', label: 'Auto-layout board', separatorBefore: items.length > 0, onSelect: () => void autoLayout() })
+      if (canEdit) items.push({ id: 'tidy', label: 'Tidy — spread overlapping nodes', onSelect: () => tidyOverlapsRef.current() })
       items.push({ id: 'fit-all', label: 'Fit to screen', shortcut: 'Cmd 0', separatorBefore: items.length > 0, onSelect: () => board.clusters.length && fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) })
       if (canEdit && board.nodes.length) {
         items.push({ id: 'select-all', label: 'Select all nodes', shortcut: 'Cmd A', separatorBefore: true, onSelect: () => { const n = selectAllNodesRef.current(); if (n) showToast(`Selected all ${n} nodes`) } })
@@ -659,6 +675,18 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     if (ops.length === 0) return showToast('Already tidy')
     run(ops, () => window.setTimeout(() => { if (live.current.graph.clusters.length) fitBounds(clusterBounds(live.current.graph.clusters), { pad: 90 }) }, 80), 'Rearranged. Press Ctrl+Z to undo.')
   }, [store, run, showToast, fitBounds])
+
+  /** Nudge any overlapping node cards apart (one undo step), without a full re-layout. */
+  const tidyOverlaps = useCallback(() => {
+    const board = store.getSnapshot()
+    const pushed = resolveOverlaps(board.nodes.map((n) => ({ id: n.id, x: n.x, y: n.y, w: n.w, h: n.h })))
+    if (pushed.size === 0) return showToast('No overlaps — everything is clear')
+    const moves = [...pushed].map(([id, p]) => ({ id, x: p.x, y: p.y }))
+    run([{ op: 'move_nodes', moves }], undefined, `Spread ${moves.length} overlapping node${moves.length > 1 ? 's' : ''}. Press Ctrl+Z to undo.`)
+  }, [store, run, showToast])
+  // The context-menu builder (a useMemo above) reads this through a ref so it needn't depend on a later callback.
+  const tidyOverlapsRef = useRef(tidyOverlaps)
+  tidyOverlapsRef.current = tidyOverlaps
 
   // Figma/Canva: Cmd/Ctrl+A selects every node. Returns how many were selected.
   const selectAllNodes = useCallback(() => {
@@ -723,6 +751,33 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       window.removeEventListener('pointermove', move)
       window.removeEventListener('pointerup', up)
       store.commit([{ op: 'update_node', id: nodeId, patch: { w: size.w, h: size.h } }])
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  }
+
+  // Drag a box's corner to resize it. Live size to the DOM during the drag, one update_cluster on release.
+  const startBoxResize = (e: ReactPointerEvent<HTMLSpanElement>, boxId: string) => {
+    e.preventDefault()
+    e.stopPropagation()
+    const el = (e.currentTarget.closest('[data-cluster-id]') as HTMLElement) ?? null
+    if (!el) return
+    const scale = camera.camRef.current.scale || 1
+    const startRect = el.getBoundingClientRect()
+    const startW = startRect.width / scale
+    const startH = startRect.height / scale
+    const startX = e.clientX
+    const startY = e.clientY
+    let size = { w: Math.max(120, startW), h: Math.max(100, startH) }
+    const move = (ev: PointerEvent) => {
+      size = { w: Math.max(120, startW + (ev.clientX - startX) / scale), h: Math.max(100, startH + (ev.clientY - startY) / scale) }
+      el.style.width = `${size.w}px`
+      el.style.height = `${size.h}px`
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      store.commit([{ op: 'update_cluster', id: boxId, patch: { w: Math.round(size.w), h: Math.round(size.h) } }])
     }
     window.addEventListener('pointermove', move)
     window.addEventListener('pointerup', up)
@@ -960,6 +1015,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         setShowCoverage(false)
         setTool('select')
         setBoxDraft(null)
+        setSelectedBoxId(null)
         setMarquee(null)
         rectDrag.current = null
         setLinkSource(null)
@@ -1122,6 +1178,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             act('tool-text', 'Tool: Text label', () => setTool('text'), 'T'),
             act('tool-connect', 'Tool: Connector', () => setTool('connect'), 'C'),
             act('layout', 'Auto-layout board', () => void autoLayout()),
+            act('tidy', 'Tidy — spread overlapping nodes', () => tidyOverlaps()),
             act('ask-ai', 'Ask AI', () => window.dispatchEvent(new CustomEvent('kanvas:ask-ai')), '/'),
           ]
         : []),
@@ -1260,6 +1317,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             }
             setSelectedNodeId(null)
             setMulti([])
+            setSelectedBoxId(null)
           }}
           onDoubleClick={(e) => {
             // Double-click empty canvas (or empty space in a box) to make a node there.
@@ -1290,7 +1348,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   key={c.id}
                   data-cluster-id={c.id}
                   onContextMenu={onBoxMenu(c.id)}
-                  className={`cluster ${c.unlocked ? '' : 'is-locked'}${canEdit && tool === 'select' ? ' is-draggable' : ''}${boxDragPos?.id === c.id ? ' is-dragging' : ''}`}
+                  className={`cluster ${c.unlocked ? '' : 'is-locked'}${canEdit && tool === 'select' ? ' is-draggable' : ''}${boxDragPos?.id === c.id ? ' is-dragging' : ''}${selectedBoxId === c.id ? ' is-selected' : ''}`}
                   style={{ left: bx, top: by, width: c.w, height: c.h, '--c': THEME_COLOR[c.theme] } as CSSProperties}
                   onPointerDown={(e) => {
                     // Drag the box (and the nodes inside it) when you press its frame with the Select tool.
@@ -1298,6 +1356,9 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     if (!canEdit || tool !== 'select') return
                     const t = e.target as HTMLElement
                     if (t.closest('[data-node-id]') || t.closest('.cluster-name') || t.closest('input') || t.closest('.cluster-resize')) return
+                    setSelectedBoxId(c.id)
+                    setSelectedNodeId(null)
+                    setMulti([])
                     boxDrag.current = { id: c.id, x: c.x, y: c.y, childIds: live.current.graph.nodes.filter((n) => n.clusterId === c.id).map((n) => n.id) }
                     setBoxDragPos({ id: c.id, x: c.x, y: c.y })
                     camera.startItemDrag(boxDragId(c.id), e)
@@ -1317,6 +1378,13 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     <span className="cluster-progress">{cov.done}/{cov.count}</span>
                     {!c.unlocked && <span className="cluster-lock">🔒 Locked</span>}
                   </div>
+                  {canEdit && selectedBoxId === c.id && (
+                    <span
+                      className="cluster-resize"
+                      title="Drag to resize this box"
+                      onPointerDown={(e) => startBoxResize(e, c.id)}
+                    />
+                  )}
                 </div>
               )
             })}
@@ -1425,6 +1493,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     } else {
                       setSelectedNodeId(n.id)
                       setMulti([])
+                      setSelectedBoxId(null)
                     }
                   }}
                   onDoubleClick={(e) => {
@@ -1459,6 +1528,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     <div className="node-title">{n.title}</div>
                   )}
                   {(detailed || showTakeaways) && n.takeaway && <div className="node-takeaway">{n.takeaway}</div>}
+                  {detailed && n.content && (
+                    <div className="node-content">
+                      {n.content.split(/\n{2,}/).map((para, i) => <p key={i}>{para}</p>)}
+                    </div>
+                  )}
                   {canEdit && tool === 'select' && selected && multi.length < 2 && (
                     <span
                       className="node-handle"
