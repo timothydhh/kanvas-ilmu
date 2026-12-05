@@ -46,10 +46,11 @@ import { PLACE_TOOLS, TOOL_BY_KEY, type Tool } from './canvas/tools'
 import { ExpandCard } from './ui/ExpandCard'
 import type { Rect } from './ui/expandMath'
 import {
-  addConnectedNode, addSiblingNode, branchOut, connectNodes, copyNodes, groupIntoBox, LINK_LABELS, newNoteAt, nodesInRect, pasteNodes, snapPosition, deleteNodes, BOX_THEMES, deleteBox, type Clipboard, deleteNode, newBoxAt, newNodeAt, recolorBox, renameBox, renameNode,
+  addConnectedNode, addSiblingNode, branchOut, connectNodes, copyNodes, groupIntoBox, LINK_LABELS, newNoteAt, nodesInRect, pasteNodes, snapPosition, deleteNodes, BOX_THEMES, deleteBox, type Clipboard, deleteNode, newBoxAt, newNodeAt, newMediaNodeAt, recolorBox, renameBox, renameNode,
   type Built,
 } from './canvas/boardActions'
 import { selectAllAction } from './canvas/selectAll'
+import { MEDIA_KINDS, mediaKindOf, mediaMeta, placeholderPageUrl } from './canvas/mediaNode'
 import { clamp, NODE_H, NODE_W, STATUS_COLOR, STATUS_LABEL, STATUS_ORDER, THEME_COLOR } from './theme'
 import type {
   ViewCluster,
@@ -191,6 +192,17 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [showCoverage, setShowCoverage] = useState(false)
   // A3.7: the spaced-repetition review queue panel.
   const [showReview, setShowReview] = useState(false)
+  // Retractable left toolbar (sleeker canvas). Persisted so it stays how you left it.
+  const [toolbarCollapsed, setToolbarCollapsed] = useState<boolean>(() => {
+    try { return localStorage.getItem('knot.toolbarCollapsed') === '1' } catch { return false }
+  })
+  const toggleToolbar = useCallback(() => {
+    setToolbarCollapsed((v) => {
+      const next = !v
+      try { localStorage.setItem('knot.toolbarCollapsed', next ? '1' : '0') } catch { /* private mode: ignore */ }
+      return next
+    })
+  }, [])
   // U2: `D` toggles each node's takeaway under its title, even when zoomed out.
   const [showTakeaways, setShowTakeaways] = useState(false)
   // U5: the coverage panel can be dragged. null = its default centred spot.
@@ -515,6 +527,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             { id: 'new-node', label: 'New node here', onSelect: () => created(newNodeAt(board, t.at.x, t.at.y), 'node', true) },
             { id: 'rename', label: 'Rename box', onSelect: () => setEditing({ kind: 'box', id: box.id }) },
           )
+          MEDIA_KINDS.forEach((m) => {
+            const meta = mediaMeta(m)
+            items.push({ id: `new-${m}`, label: `${meta.icon} New ${meta.label.toLowerCase()} here`, onSelect: () => created(newMediaNodeAt(board, t.at.x, t.at.y, meta), 'node', true) })
+          })
           BOX_THEMES.filter((th) => th !== box.theme).forEach((th, i) =>
             items.push({ id: `color-${th}`, label: `Color: ${th}`, separatorBefore: i === 0, onSelect: () => run(recolorBox(box.id, th)) }),
           )
@@ -531,6 +547,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           { id: 'new-node', label: 'New node here', onSelect: () => created(newNodeAt(board, t.at.x, t.at.y), 'node', true) },
           { id: 'new-box', label: 'New box here', onSelect: () => created(newBoxAt(board, t.at.x, t.at.y), 'box', true) },
         )
+        MEDIA_KINDS.forEach((m, i) => {
+          const meta = mediaMeta(m)
+          items.push({ id: `new-${m}`, label: `${meta.icon} New ${meta.label.toLowerCase()} here`, separatorBefore: i === 0, onSelect: () => created(newMediaNodeAt(board, t.at.x, t.at.y, meta), 'node', true) })
+        })
         if (clipboard) items.push({ id: 'paste', label: `Paste ${clipboard.nodes.length} node${clipboard.nodes.length > 1 ? 's' : ''} here`, shortcut: 'Cmd V', onSelect: () => pasteClipboard(t.at) })
       }
       if (canEdit) items.push({ id: 'layout', label: 'Auto-layout board', separatorBefore: items.length > 0, onSelect: () => void autoLayout() })
@@ -997,8 +1017,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey
-      // Cmd/Ctrl+K opens the palette from anywhere except a sub-canvas, even from a text field.
-      if (mod && !e.altKey && e.key.toLowerCase() === 'k' && !live.current.sub) {
+      // Cmd/Ctrl+K or Cmd/Ctrl+F opens the Spotlight search from anywhere except a sub-canvas, even from a text field.
+      if (mod && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || e.key.toLowerCase() === 'f') && !live.current.sub) {
         e.preventDefault()
         setPaletteOpen(true)
         return
@@ -1062,6 +1082,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       act('undo', 'Undo', () => historyRef.current?.undo(), 'Ctrl+Z'),
       act('redo', 'Redo', () => historyRef.current?.redo(), 'Shift+Ctrl+Z'),
       act('fit', 'Fit to screen', () => graph.clusters.length && fitBounds(clusterBounds(graph.clusters), { pad: 90 })),
+      act('toggle-toolbar', toolbarCollapsed ? 'Show the toolbar' : 'Hide the toolbar', () => toggleToolbar()),
       act('zoom-in', 'Zoom in', () => camera.zoomBy(1.25)),
       act('zoom-out', 'Zoom out', () => camera.zoomBy(0.8)),
       act('continue', 'Continue learning', continueLearning),
@@ -1359,6 +1380,16 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     {blockedIds.has(n.id) && <span className="node-blocked" title="Blocked by an unfinished dependency">⛔ Blocked</span>}
                     {detailed && n.comments.length > 0 && <span className="node-comments">💬 {n.comments.length}</span>}
                   </div>
+                  {(() => {
+                    const media = mediaKindOf(n)
+                    if (!media) return null
+                    const ph = placeholderPageUrl(media, mediaMeta(media).label)
+                    return (
+                      <div className="node-media" style={{ aspectRatio: String(ph.aspect) }}>
+                        <img src={ph.url} alt={`${mediaMeta(media).label} placeholder`} draggable={false} loading="lazy" />
+                      </div>
+                    )
+                  })()}
                   {editing?.kind === 'node' && editing.id === n.id ? (
                     <InlineEdit initial={n.title} label="Node title" onCancel={() => { setEditing(null); focusNodeSoon(n.id) }} onCommit={(v) => {
                       setEditing(null)
@@ -1468,6 +1499,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             </span>
           </button>
           <div className="hud-actions">
+            <button className="search-btn panel" onClick={() => setPaletteOpen(true)} aria-keyshortcuts="Meta+F Control+F" title="Search nodes, boxes and actions (⌘F)">
+              <span aria-hidden className="search-ico">🔍</span>
+              <span className="search-label">Search</span>
+              <kbd className="search-kbd">⌘F</kbd>
+            </button>
             <OnlineAvatars
               members={onlineMembers}
               meUserId={me.userId}
@@ -1613,7 +1649,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           </div>
         )}
         <Minimap graph={graph} camRef={camera.camRef} onJump={(wx, wy) => focusOn(wx, wy, camera.camRef.current.targetScale)} />
-        <Toolbar tool={tool} onTool={setTool} canEdit={canEdit} onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai'))} />
+        <Toolbar tool={tool} onTool={setTool} canEdit={canEdit} onAskAi={() => window.dispatchEvent(new CustomEvent('kanvas:ask-ai'))} collapsed={toolbarCollapsed} onToggle={toggleToolbar} />
 
         <footer className="hud-bottom">
           <div className="hints panel">
