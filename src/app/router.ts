@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react'
 
 /** Minimal path router (no dependency). `/` is the dashboard, `/board/:id` a board. */
 /** `nodeId` (from `?node=`) asks the board to jump to a node, e.g. from a search result. */
-export type Route = { name: 'dashboard' } | { name: 'board'; boardId: string; nodeId?: string } | { name: 'invite'; token: string }
+export type Route = { name: 'dashboard' } | { name: 'board'; boardId: string; nodeId?: string } | { name: 'invite'; token: string } | { name: 'profile' }
 
 export function parseRoute(location: string): Route {
   const [path, query = ''] = location.split('?')
@@ -11,6 +11,7 @@ export function parseRoute(location: string): Route {
     const node = new URLSearchParams(query).get('node')
     return { name: 'board', boardId: decodeURIComponent(b[1]), ...(node ? { nodeId: node } : {}) }
   }
+  if (/^\/profile\/?$/.test(path)) return { name: 'profile' }
   const i = /^\/invite\/([^/]+)\/?$/.exec(path)
   return i ? { name: 'invite', token: decodeURIComponent(i[1]) } : { name: 'dashboard' }
 }
