@@ -140,7 +140,9 @@ describe('POST /ai/jobs: expand_node with a selection', () => {
     const evs = await events(await post(app, { ...request, boardId: 'b1', baseVersion: 2 }))
     expect(model.calls[0].messages[0].content).toContain(`Highlighted passage: ${JSON.stringify(request.selection)}`)
     expect(evs.map((e) => e.type)).toEqual(recorded.map((e) => e.type))
-    expect(doneOps(evs)).toEqual(fixtureOps)
+    // The fixture was recorded before expand marked who proposed each node (C2.5).
+    const withOrigin = fixtureOps.map((o) => (o.op === 'add_node' ? { ...o, data: { ...o.data, origin: { by: 'ai', grounded: false } } } : o))
+    expect(doneOps(evs)).toEqual(withOrigin)
     expect(checkBatch(demoBoard, doneBatch(evs)).ok).toBe(true)
   })
 })

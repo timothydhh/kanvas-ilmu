@@ -14,6 +14,8 @@ export interface SubmitOpsContext {
   userId: string
   /** How many times to retry when another write lands between our read and our append. */
   maxAttempts?: number
+  /** Called once with the stored batch after it is newly applied (not for re-sends), e.g. to broadcast it. Must not throw. */
+  onApplied?: (batch: OpBatch, version: number) => void
 }
 
 /**
@@ -62,6 +64,7 @@ export async function submitOps(ctx: SubmitOpsContext, boardId: string, input: u
 
     try {
       const version = await repo.append(boardId, board.version, batch, fingerprint, checked.result)
+      ctx.onApplied?.(batch, version)
       return { version, duplicate: false }
     } catch (err) {
       if (err instanceof DuplicateBatchError) {
