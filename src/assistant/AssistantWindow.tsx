@@ -4,7 +4,7 @@ import type { AiCitation, AiJobOutcome, AiStreamEvent, AssistantRequest, FactChe
 import { isApiError, type KanvasApi } from '../shared/api'
 import type { OpBatch } from '../shared/ops'
 import type { BoardSnapshot, Id } from '../shared/types'
-import { conversationKey, initialChat, reduceChat, selectionOf, withoutNodes, type ChatItem } from './chatState'
+import { canAccept, conversationKey, initialChat, orStop, reduceChat, selectionOf, withoutNodes, type ChatItem } from './chatState'
 import './assistant.css'
 
 export interface SelectedNode {
@@ -84,7 +84,8 @@ export function AssistantWindow({ api, boardId, userId, onClose, onProposal, dec
     api.ai.history(boardId, stored).then(
       (h) => { if (live && !sent.current) dispatch({ type: 'history', conversationId: h.conversationId, messages: h.messages }) },
       (err) => {
-        if (!live || !isApiError(err) || err.code !== 'not_found') return
+        // Once the user has sent, the server has started a new conversation, so a stale id's 404 must not forget it.
+        if (!live || sent.current || !isApiError(err) || err.code !== 'not_found') return
         storage.set(key, null)
         dispatch({ type: 'forget' })
       },
@@ -138,15 +139,14 @@ export function AssistantWindow({ api, boardId, userId, onClose, onProposal, dec
   useEffect(() => {
     const el = list.current
     if (el) el.scrollTop = el.scrollHeight
-  }, [state.items, state.activity])
+  }, [state.items, state.activity, minimised])
 
   useEffect(() => { if (!minimised) input.current?.focus() }, [minimised])
 
   const scope = selected.filter((n) => !left.has(n.id))
 
   const applyAction = (action: FriendAction) => {
-    // Mastery is private and saved right away (Friend FR9); the rest is the canvas's to show.
-    if (action.kind === 'set_mastery') void api.boards.setProgress(boardId, action.nodeId, action.status).catch(() => {})
+    // The canvas carries every action out, a graded answer too: its progress store shows the mastery and saves it (Friend FR9).
     window.dispatchEvent(new CustomEvent(FRIEND_ACTION_EVENT, { detail: action }))
   }
 
@@ -165,11 +165,14 @@ export function AssistantWindow({ api, boardId, userId, onClose, onProposal, dec
     dispatch({ type: 'send', id: `u-${Date.now()}`, text: message, files: attached.map((f) => f.name) })
     setDraft('')
     setFiles([])
+    // A chosen quiz answer's button goes away; keep the keys in the chat, not on the canvas.
+    input.current?.focus()
     try {
-      const board = await api.boards.get(boardId)
+      const board = await orStop(api.boards.get(boardId), ctrl.signal)
       snapshot.current = board.snapshot
       const fileIds: Id[] = []
-      for (const f of attached) fileIds.push((await api.files.upload(board.projectId, f)).id)
+      // Stop works during an upload too; a file that finishes uploading anyway stays in the project's files.
+      for (const f of attached) fileIds.push((await orStop(api.files.upload(board.projectId, f), ctrl.signal)).id)
       const selection = selectionOf(scope.map((n) => n.id))
       const request: AssistantRequest = {
         boardId,
@@ -323,7 +326,7 @@ function Item({ item, titleOf, fileName, onOpenFile, onDecide, onChoose }: {
   }
   if (item.kind === 'note') return <p className={`assistant-note ${item.tone}`}>{item.text}</p>
   if (item.kind === 'proposal') {
-    const what = `${item.nodes} ${item.nodes === 1 ? 'node' : 'nodes'}${item.boxes ? ` in ${item.boxes} ${item.boxes === 1 ? 'box' : 'boxes'}` : ''}`
+    const what = item.nodes ? `${item.nodes} ${item.nodes === 1 ? 'node' : 'nodes'}${item.boxes ? ` in ${item.boxes} ${item.boxes === 1 ? 'box' : 'boxes'}` : ''}` : 'changes'
     const flagged = item.unsupported.length
     return (
       <div className="assistant-proposal">
@@ -335,7 +338,7 @@ function Item({ item, titleOf, fileName, onOpenFile, onDecide, onChoose }: {
         )}
         {item.status === 'new' && (
           <div className="assistant-actions">
-            <button type="button" className="primary" disabled={flagged >= item.nodes} onClick={() => onDecide(item, 'accept')}>{flagged ? 'Accept the rest' : 'Accept'}</button>
+            <button type="button" className="primary" disabled={!canAccept(item)} onClick={() => onDecide(item, 'accept')}>{flagged ? 'Accept the rest' : 'Accept'}</button>
             <button type="button" onClick={() => onDecide(item, 'review')}>Review</button>
             <button type="button" onClick={() => onDecide(item, 'discard')}>Discard</button>
           </div>

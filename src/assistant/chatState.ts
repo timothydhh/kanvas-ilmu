@@ -162,3 +162,18 @@ export const conversationKey = (userId: Id, boardId: Id) => `knot.assistant.${us
 export function selectionOf(nodeIds: readonly Id[]): { nodeIds: Id[]; clusterIds: Id[] } | undefined {
   return nodeIds.length ? { nodeIds: [...nodeIds], clusterIds: [] } : undefined
 }
+
+/** Accept leaves out what the fact-check flagged, so it needs a node that wasn't. A proposal with no nodes (links only) can always be accepted. */
+export function canAccept(item: Extract<ChatItem, { kind: 'proposal' }>): boolean {
+  return item.nodes === 0 || item.unsupported.length < item.nodes
+}
+
+/** Settles with `work`, or rejects as soon as `signal` aborts, for steps that take no signal of their own. */
+export function orStop<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason)
+    signal.addEventListener('abort', stop, { once: true })
+    work.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop))
+  })
+}

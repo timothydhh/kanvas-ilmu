@@ -603,6 +603,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   useEffect(() => {
     const onAction = (e: Event) => {
       const a = (e as CustomEvent<FriendAction>).detail
+      // A graded quiz answer (Friend FR9): the progress store shows the mastery on the canvas and saves it.
+      if (a.kind === 'set_mastery') return progressStore.set(a.nodeId, a.status)
       const ids = a.kind === 'focus' && 'nodeId' in a.target ? [a.target.nodeId] : a.kind === 'open_brief' ? [a.nodeId] : a.kind === 'highlight' ? a.nodeIds : []
       const n = snapshot0.current.nodes.find((x) => x.id === ids[0])
       if (!n) return
@@ -614,7 +616,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     }
     window.addEventListener('kanvas:friend-action', onAction)
     return () => window.removeEventListener('kanvas:friend-action', onAction)
-  }, [focusOn, openBrief])
+  }, [focusOn, openBrief, progressStore])
 
   /** Add a node linked from `parentId`, placed to its right, as one batch (node + edge + box growth). */
   const addChildNode = useCallback(
