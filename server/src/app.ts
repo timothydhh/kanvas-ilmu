@@ -23,7 +23,7 @@ import { createAiRoutes } from './ai/routes'
 import { createPgAiPorts } from './aiPorts/pgPorts'
 import { parseSecret } from './keys/crypto'
 import { createQueue, type Queue } from './queue/queue'
-import { jobProvider, quotaMiddleware } from './quota/quota'
+import { assistantProvider, jobProvider, quotaMiddleware } from './quota/quota'
 
 export type AppEnv = { Variables: { requestId: string; user: AuthUser } }
 
@@ -151,7 +151,8 @@ export function createApp(config: Config, deps: AppDeps = {}) {
       sql,
       limits: { monthlyJobs: config.AI_QUOTA_MONTHLY_JOBS, monthlyCostUsd: config.AI_QUOTA_MONTHLY_COST_USD },
       keys: ports.keys,
-      providerFor: (body) => (fixed ? (fixed.provider ?? null) : jobProvider(gateway, body)),
+      providerFor: (body, path) =>
+        fixed ? (fixed.provider ?? null) : path.endsWith('/ai/assistant') ? assistantProvider(gateway, body) : jobProvider(gateway, body),
       now: deps.now,
     })
     app.use('/ai/*', auth, quota)

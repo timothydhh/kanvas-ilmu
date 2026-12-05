@@ -156,6 +156,18 @@ describe('/ai mounted in the app (B1.6)', () => {
       }
     })
 
+    it('exempts chat window messages on the default provider when the user has that key (#204)', async () => {
+      const { user, boardId } = await overLimitUser()
+      const assistant = (app: ReturnType<typeof routerApp>) => app.request('/ai/assistant', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user}` },
+        body: JSON.stringify({ boardId, baseVersion: 0, message: 'make me a map' }),
+      })
+      expect((await assistant(routerApp({ PROVIDER_KEY_SECRET: SECRET }))).status).toBe(429)
+      await saveKey(user, 'anthropic', SECRET)
+      expect((await assistant(routerApp({ PROVIDER_KEY_SECRET: SECRET }))).status).not.toBe(429)
+    })
+
     it("follows the request's own model choice", async () => {
       const { user, boardId } = await overLimitUser()
       await saveKey(user, 'openai', SECRET)
@@ -163,6 +175,27 @@ describe('/ai mounted in the app (B1.6)', () => {
       const res = await post(routerApp({ PROVIDER_KEY_SECRET: SECRET }), { kind: 'expand_node', boardId, baseVersion: 0, nodeId: 'n1', mode: 'children', model: { provider: 'openai', model: 'gpt-x' } }, user)
       expect(res.status).not.toBe(429)
     })
+  })
+
+  it("doesn't count jobs that were cancelled or failed before the model did any work (#203)", async () => {
+    const { user, boardId } = await newUserWithBoard()
+    const job = (status: string, tokens: number | null = null) =>
+      t.sql.query(`insert into ai_jobs (user_id, board_id, kind, status, tokens_in, created_at) values ($1, $2, 'chat', $3, $4, $5)`, [user, boardId, status, tokens, clock.toISOString()])
+    for (let i = 0; i < 28; i++) await job('cancelled')
+    await job('done')
+    await job('error')
+    expect(await monthlyUsage(t.sql, user, clock)).toMatchObject({ jobs: 1 })
+    const app = appWith({ AI_QUOTA_MONTHLY_JOBS: '30' })
+    const send = () => app.request('/ai/assistant', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user}` },
+      body: JSON.stringify({ boardId, baseVersion: 0, message: 'what next?' }),
+    })
+    expect((await send()).status).not.toBe(429)
+    // A failed or stopped job that spent tokens still counts, so an error isn't free work.
+    await job('error', 500)
+    await job('cancelled', 200)
+    expect(await monthlyUsage(t.sql, user, clock)).toMatchObject({ jobs: 3 })
   })
 
   it('meters chat window messages like job starts (U11 route), before the route runs', async () => {
