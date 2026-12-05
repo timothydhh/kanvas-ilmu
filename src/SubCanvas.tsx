@@ -164,6 +164,7 @@ export default function SubCanvas({ sub, setSub, onExit, onPin }: Props) {
               {it.imageUrl && (
                 <div className="sub-page" style={{ aspectRatio: String(it.aspect ?? 4 / 3) }}>
                   <img src={it.imageUrl} alt={`${it.title} — page ${it.page ?? ''}`} loading="lazy" draggable={false} />
+                  {it.isPlaceholder && <span className="sub-page-preview" title="A text preview — the real slide image isn't rendered yet">Preview</span>}
                 </div>
               )}
               <span className="sub-badge">{it.badge}</span>
@@ -226,6 +227,11 @@ export default function SubCanvas({ sub, setSub, onExit, onPin }: Props) {
             {lightbox.imageUrl && (
               <div className="lightbox-page-img" style={{ aspectRatio: String(lightbox.aspect ?? 4 / 3) }}>
                 <img src={lightbox.imageUrl} alt={`${lightbox.title} — page ${lightbox.page ?? ''}`} draggable={false} />
+                {lightbox.isPlaceholder && (
+                  <div className="lightbox-preview-note" role="note">
+                    Text preview · the original {lightbox.fileName ? lightbox.fileName.split('.').pop()?.toUpperCase() : 'slide'} image isn't rendered yet
+                  </div>
+                )}
               </div>
             )}
             <span className="sub-badge">{lightbox.badge}</span>

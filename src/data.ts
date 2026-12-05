@@ -133,7 +133,7 @@ export function buildSubItems(node: { id: string; title: string; takeaway: strin
       sourceNodeId: node.id,
       sourceTitle: node.title,
       ...(kind !== 'notes' ? { fileName: `${node.title}.${kind === 'ppt' ? 'pptx' : 'pdf'}`, page: i + 1 } : {}),
-      ...(page ? { imageUrl: page.url, aspect: page.aspect } : {}),
+      ...(page ? { imageUrl: page.url, aspect: page.aspect, isPlaceholder: true } : {}),
     }
   })
 }

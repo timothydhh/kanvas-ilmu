@@ -549,13 +549,26 @@ kbd {
   background: var(--surface-2); border: 1px solid var(--border);
 }
 .sub-page img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.sub-page { position: relative; }
+.sub-page-preview {
+  position: absolute; top: 6px; right: 6px; z-index: 1;
+  font-size: 9px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase;
+  padding: 2px 6px; border-radius: 6px; color: #fff; background: rgba(2, 6, 23, 0.6);
+  backdrop-filter: blur(4px);
+}
 .sub-card.has-page h3 { margin-top: 2px; }
 .lightbox-page { padding: 16px; }
 .lightbox-page-img {
+  position: relative;
   width: 100%; margin-bottom: 12px; border-radius: 8px; overflow: hidden;
   background: var(--surface-2); border: 1px solid var(--border);
 }
 .lightbox-page-img img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.lightbox-preview-note {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  font-size: 12px; font-weight: 600; text-align: center; color: #fff;
+  padding: 7px 12px; background: rgba(2, 6, 23, 0.66); backdrop-filter: blur(6px);
+}
 .lightbox-caption { font-size: 13px; line-height: 1.5; color: var(--text-soft); margin: 0 0 4px; }
 
 /* ---------- in-place editing ---------- */
