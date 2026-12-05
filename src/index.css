@@ -243,6 +243,9 @@ kbd {
 .hud-top { top: 16px; }
 .hud-bottom { bottom: 16px; }
 .hud-actions { margin-left: auto; display: flex; gap: 10px; align-items: center; }
+.share-btn { display: inline-flex; align-items: center; gap: 7px; }
+.share-btn .share-btn-label { font-weight: 700; }
+@media (max-width: 920px) { .share-btn .share-btn-label { display: none; } }
 
 .brand { display: flex; align-items: center; gap: 8px; padding: 8px 14px; font-weight: 800; letter-spacing: -0.01em; }
 .brand-logo { height: 22px; width: auto; display: block; }
