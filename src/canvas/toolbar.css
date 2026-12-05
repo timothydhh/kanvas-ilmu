@@ -29,6 +29,30 @@
 .viewport.tool-box, .viewport.tool-node, .viewport.tool-sticky, .viewport.tool-text { cursor: crosshair; }
 .viewport.tool-hand { cursor: grab; }
 .cluster-draft { position: absolute; border: 1.5px dashed var(--emerald); border-radius: 40px; background: color-mix(in srgb, var(--emerald) 8%, transparent); pointer-events: none; }
+
+/* Sections: invisible regions, visible only while drawing or when highlighted from the sidebar. */
+.section-draft {
+  position: absolute; pointer-events: none; border-radius: 18px;
+  border: 1.5px dashed var(--indigo); background: color-mix(in srgb, var(--indigo) 8%, transparent);
+}
+.section-draft-label {
+  position: absolute; top: 6px; left: 10px; font-size: 12px; font-weight: 700; color: var(--indigo);
+}
+.section-region {
+  position: absolute; pointer-events: none; border-radius: 18px;
+  border: 1.5px dashed transparent; background: transparent;
+  transition: border-color 0.2s ease, background 0.2s ease, opacity 0.2s ease;
+}
+.section-region-label {
+  position: absolute; top: 6px; left: 12px; font-size: 12px; font-weight: 700; letter-spacing: 0.02em;
+  color: var(--muted); opacity: 0; transition: opacity 0.2s ease;
+}
+/* Invisible by default; a faint hint on canvas hover so you know a region is there. */
+.viewport:hover .section-region { border-color: color-mix(in srgb, var(--indigo) 18%, transparent); }
+.viewport:hover .section-region-label { opacity: 0.55; }
+/* Fully visible when you jump to / hover it from the sidebar. */
+.section-region.is-active { border-color: var(--indigo); background: color-mix(in srgb, var(--indigo) 7%, transparent); }
+.section-region.is-active .section-region-label { opacity: 1; color: var(--indigo); }
 .node.is-sticky { background: color-mix(in srgb, var(--amber) 22%, var(--card-1)); min-height: 64px; transform: rotate(-0.6deg); }
 .node.is-text { background: none; border-color: transparent; box-shadow: none; min-height: 0; }
 .node.is-text .node-title { font-size: 20px; }
