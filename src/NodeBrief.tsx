@@ -6,6 +6,7 @@ import type { MasteryStatus, ViewCluster, ViewNode } from './types'
 import type { FieldsPatch } from './shared/ops'
 import { NodeFieldsEditor, TASK_STATUS_LABEL } from './canvas/NodeFieldsEditor'
 import type { BlockerInfo } from './canvas/blocked'
+import { openThreads, threadComments, tokenizeMentions } from './canvas/comments'
 
 export type SpawnKind = 'explain' | 'example' | 'analogy'
 
@@ -29,6 +30,10 @@ interface Props {
   /** An AI job is running: the shortcut buttons are disabled until it finishes or the brief closes. */
   busy?: boolean
   onAddComment: (text: string) => void
+  /** U26: resolve a comment thread (by the root comment's id). */
+  onResolveComment?: (id: string) => void
+  /** U26: reply to a comment thread (by the root comment's id). */
+  onReplyComment?: (parentId: string, text: string) => void
   onFocusNode: (id: string) => void
   /** The viewer may edit the board (false for viewers/commenters). */
   canEdit?: boolean
@@ -45,6 +50,7 @@ export default function NodeBrief(props: Props) {
   const [sel, setSel] = useState<{ text: string; x: number; y: number } | null>(null)
   const [quizPick, setQuizPick] = useState<number | null>(null)
   const [comment, setComment] = useState('')
+  const [replyText, setReplyText] = useState<Record<string, string>>({})
 
   useEffect(() => {
     setSel(null)
@@ -183,11 +189,44 @@ export default function NodeBrief(props: Props) {
 
         <section>
           <h4>Discussion <span className="muted">· {node.comments.length}</span></h4>
-          {node.comments.map((c, i) => (
-            <div key={i} className="comment">
-              <span className="comment-author">{c.author}</span> {c.text}
-            </div>
-          ))}
+          {openThreads(threadComments(node.comments)).map((thread, ti) => {
+            const rootId = thread.root.id
+            return (
+              <div key={rootId ?? ti} className="comment-thread">
+                <div className="comment">
+                  <span className="comment-author">{thread.root.author}</span>{' '}
+                  <CommentBody text={thread.root.text} />
+                  {rootId && props.onResolveComment && (
+                    <button type="button" className="comment-resolve" onClick={() => props.onResolveComment!(rootId)}>Resolve</button>
+                  )}
+                </div>
+                {thread.replies.map((r, i) => (
+                  <div key={r.id ?? i} className="comment comment-reply">
+                    <span className="comment-author">{r.author}</span> <CommentBody text={r.text} />
+                  </div>
+                ))}
+                {rootId && props.onReplyComment && (
+                  <form
+                    className="comment-form comment-reply-form"
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      const text = replyText[rootId]?.trim()
+                      if (!text) return
+                      props.onReplyComment!(rootId, text)
+                      setReplyText((m) => ({ ...m, [rootId]: '' }))
+                    }}
+                  >
+                    <input
+                      value={replyText[rootId] ?? ''}
+                      onChange={(e) => setReplyText((m) => ({ ...m, [rootId]: e.target.value }))}
+                      placeholder="Reply… (use @name to mention)"
+                    />
+                    <button className="btn" type="submit">Reply</button>
+                  </form>
+                )}
+              </div>
+            )
+          })}
           <form
             className="comment-form"
             onSubmit={(e) => {
@@ -197,7 +236,7 @@ export default function NodeBrief(props: Props) {
               setComment('')
             }}
           >
-            <input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Add a comment…" />
+            <input value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Add a comment… (use @name to mention)" />
             <button className="btn" type="submit">Post</button>
           </form>
         </section>
@@ -211,5 +250,20 @@ export default function NodeBrief(props: Props) {
         </div>
       )}
     </aside>
+  )
+}
+
+/** U26: render a comment body with @mentions as chips. */
+function CommentBody({ text }: { text: string }) {
+  return (
+    <>
+      {tokenizeMentions(text).map((tok, i) =>
+        tok.kind === 'mention' ? (
+          <span key={i} className="mention">@{tok.value}</span>
+        ) : (
+          <span key={i}>{tok.value}</span>
+        ),
+      )}
+    </>
   )
 }

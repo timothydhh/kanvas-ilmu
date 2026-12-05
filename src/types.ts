@@ -26,6 +26,11 @@ export interface NodeComment {
   author: string
   text: string
   timestamp?: string
+  /** U26: optional threading + resolve (additive; real persistence is K7, handoff #141). */
+  id?: string
+  /** The comment this one replies to; absent = top-level. */
+  parentId?: string
+  resolved?: boolean
 }
 
 export interface ViewCluster {
@@ -99,6 +104,10 @@ export interface SubCanvasItem {
   /** Node this card came from. Container sub-canvases mix several nodes. */
   sourceNodeId: string
   sourceTitle: string
+  /** U4: the source file this page came from, when the card maps to a real file page. */
+  fileName?: string
+  /** U4: 1-based page/slide number within `fileName`. */
+  page?: number
 }
 
 export interface SubCanvasState {
