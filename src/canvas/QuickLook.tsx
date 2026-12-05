@@ -11,7 +11,7 @@ import './quick-look.css'
  * editing and AI shortcuts stay in the node brief. Connections are links that
  * jump to the neighbouring node without leaving the reading view.
  */
-export function QuickLook({ node, boxName, connections, blocked, onJump, onOpenBrief, fileApi }: {
+export function QuickLook({ node, boxName, connections, blocked, onJump, onOpenBrief, onAskAssistant, fileApi }: {
   node: ViewNode
   fileApi?: Pick<KanvasApi['files'], 'get'>
   boxName?: string
@@ -19,6 +19,8 @@ export function QuickLook({ node, boxName, connections, blocked, onJump, onOpenB
   blocked?: boolean
   onJump: (id: string) => void
   onOpenBrief: () => void
+  /** U2: open the assistant (U11) with this node selected. */
+  onAskAssistant?: () => void
 }) {
   const status = node.status
   return (
@@ -68,6 +70,7 @@ export function QuickLook({ node, boxName, connections, blocked, onJump, onOpenB
       )}
       <footer>
         <button type="button" className="btn" onClick={onOpenBrief}>Open brief</button>
+        {onAskAssistant && <button type="button" className="btn" onClick={onAskAssistant}>Ask assistant</button>}
         <span className="ql-hint">Space or Esc to close · ← → for the next node</span>
       </footer>
     </article>

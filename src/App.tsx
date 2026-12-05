@@ -185,6 +185,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [wheel, setWheel] = useState<WheelState | null>(null)
   const [bloomId, setBloomId] = useState<string | null>(null)
   const [showCoverage, setShowCoverage] = useState(false)
+  // U2: `D` toggles each node's takeaway under its title, even when zoomed out.
+  const [showTakeaways, setShowTakeaways] = useState(false)
   // U5: the coverage panel can be dragged. null = its default centred spot.
   const [coveragePos, setCoveragePos] = useState<{ x: number; y: number } | null>(null)
   const [toast, setToast] = useState<string | null>(null)
@@ -857,6 +859,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         setMulti([])
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector('dialog[open]')) {
         const key = e.key.toLowerCase()
+        if (key === 'd') { setShowTakeaways((v) => !v); return }
         const t = TOOL_BY_KEY.get(key)
         if (t && (canEdit || !t.edit)) setTool(t.id)
         else if (key === 'o' && live.current.selectedNodeId) openBrief(live.current.selectedNodeId)
@@ -1298,7 +1301,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   ) : (
                     <div className="node-title">{n.title}</div>
                   )}
-                  {detailed && <div className="node-takeaway">{n.takeaway}</div>}
+                  {(detailed || showTakeaways) && n.takeaway && <div className="node-takeaway">{n.takeaway}</div>}
                   {canEdit && tool === 'select' && selected && multi.length < 2 && (
                     <span
                       className="node-handle"
@@ -1507,7 +1510,13 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             fileApi={files}
             onSpawn={(kind, snippet) => void expandNode(briefNode.id, kind, snippet)}
             onAddComment={(text) =>
-              setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { author: 'You', text }] }))
+              setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { id: crypto.randomUUID(), author: 'You', text, timestamp: new Date().toISOString() }] }))
+            }
+            onReplyComment={(parentId, text) =>
+              setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { id: crypto.randomUUID(), author: 'You', text, parentId, timestamp: new Date().toISOString() }] }))
+            }
+            onResolveComment={(id) =>
+              setComments((cs) => ({ ...cs, [briefNode.id]: (cs[briefNode.id] ?? []).map((c) => (c.id === id ? { ...c, resolved: true } : c)) }))
             }
             onFocusNode={(id) => {
               const n = nodeById.get(id)
@@ -1561,6 +1570,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
               onJump={go}
               fileApi={files}
               onOpenBrief={() => { setLook(null); openBrief(n.id) }}
+              onAskAssistant={() => {
+                // U2: open the assistant (U11) with this node selected.
+                setLook(null)
+                window.dispatchEvent(new CustomEvent('kanvas:ask-ai', { detail: { nodes: [{ id: n.id, title: n.title }] } }))
+              }}
             />
           </ExpandCard>
         )
