@@ -251,6 +251,8 @@ Marketing (ambassadors, creators, Study Nights) and compliance come on top and a
 
 ### 8.6 Lean Canvas: Cost Structure block
 
+*Update 6 Dec: the canvas text below is superseded by the final canvas in §11.10. The tables and break-even working in this section still stand.*
+
 **Text for the canvas box (copy as is):**
 
 > **Variable (per use):** AI inference on Claude Haiku 5.5, about Rp50 per AI action (map, chat, expansion, incl. fact-check); payment and marketplace fees on paid plans and gift cards; file storage.
@@ -408,3 +410,156 @@ The money saved per call is small (Haiku is already cheap); the bigger wins are 
 | Eval: cache-hit maps must reach the same acceptance rate as fresh maps (> 70%) | Track C | S |
 
 **Metrics:** cache-hit rate per course, tokens per map (target −40%, matching EDO Phase 2 M11–12), time to first map (< 3 s on a hit), acceptance rate of reused maps.
+
+## 11. Merge with EDO's PRD update (6 Dec)
+
+§7.4 adopted EDO's business, market and metrics sections "as written", but their text was never added to the repo. This section adds it in full, together with the decisions made on 5–6 Dec while finishing the Lean Canvas. Same rule as §7: where anything here conflicts with what is built or with §1–§10, **§1–§10 win**, and EDO's version is recorded in 11.1. Nothing above this section was removed.
+
+### 11.1 Conflicts: we keep ours
+
+| Topic | EDO (6 Dec) | What we keep |
+| --- | --- | --- |
+| AI allowance unit | Token balance shown to users; tokens the AI writes count 3× (output costs 5× input) | **AI jobs per month** (§7.1, §8.1). A job already has a capped cost (max seen $0.0032), so the 3× weighting is not needed while we meter jobs. If plans are ever shown in tokens, use the 3× rule |
+| Minimum group for learning-gap figures | ≥ 20–30 students per figure in reports sold to universities | **≥ 5** for in-product panels (§10.4). Open question 11.12-3: use ≥ 20–30 for anything sold to a university, where small classes are easier to re-identify |
+| Break-even | ~35 paying users (running costs) and ~100 with Rp3M/month marketing, assuming every free user spends the full free allowance | **§8.6 working (32 / 78)** is the expected case. The canvas (11.10) shows EDO's rounded-up, conservative figures; both are kept and say which case they are |
+
+### 11.2 Problem, alternatives and solution
+
+**Core problem:** a mismatch between linear, chat-based AI and the interconnected structure of knowledge that STEM subjects require. Each solution answers the problem in the same position.
+
+| # | Problem | Solution |
+| --- | --- | --- |
+| 1 | Linear AI chats bury explanations in long histories; hard to find again | **Structured concept map** instead of a chat thread |
+| 2 | Long chats degrade AI reliability (Liu et al. 2024, "lost in the middle"; Laban et al. 2025, −39% over multi-turn) | **AI answers from your map**, not a long chat history (map-based context, §7.3) |
+| 3 | Imbalanced scope and depth: chatbots go beyond the course and mix in unlabelled AI content; source-grounded tools (StudyFetch, NotebookLM) stay inside uploads and produce isolated facts | **Expand any concept** deeper, with an example or analogy, labelled "from your material (page)" or "AI-added" |
+| 4 | Fragmented resources: slides, PDFs, notes and 2+ AI tools (Qiu & Qiu 2026: more platforms → more extraneous load, tool fatigue) | **Ask-to-find:** ask for any concept in plain words and the camera goes straight to it |
+| 5 | AI chats are private and linear, so study groups share screenshots and chat links instead of learning in one place | **Shared canvas** where groups build and learn together, with roles and live updates (§2.5) |
+
+**Existing alternatives:** ChatGPT, Gemini, NotebookLM, StudyFetch, Quizlet, Notion, bimbel (tutoring centres), and seniors' notes shared in WhatsApp groups (see §9.1 for the full competitor table).
+
+**Learning-science basis:** concept maps students build themselves beat pre-made ones (g = 0.72 vs 0.43, Schroeder et al. 2018); retrieval practice strengthens learning (Adesope et al. 2017).
+
+**UVP:** *Not another AI chatbot: an AI built for how real students study.* Ask, map, expand: ask about any topic or upload your materials, and every answer grows into a connected map you can expand, search and revisit, alone or with your study group, instead of disappearing into a scrolling chat.
+**High-level concept:** Miro meets ChatGPT, for studying.
+**Core thesis:** chat linearity is the root problem; every feature in the pitch must tie back to it.
+
+### 11.3 Users and market
+
+- **Early adopters:** semester 1–4 **STEM** students at BINUS preparing for UTS/UAS in foundational courses (Calculus, Physics, Algorithms & Programming), who already use AI daily but lose explanations in long chats. "STEM" replaces "technical" everywhere (computer science, engineering, mathematics, statistics).
+- **Customer segments:** (1) STEM students at other Indonesian universities; (2) all Indonesian undergraduates (8.28M S1, PDDikti 2025); (3) high-school students preparing for UTBK-SNBT, through bimbel partners (future university users); (4) **student organisation members** using KNOT for brainstorming and project planning. Segment 4 is listed last and kept out of the problem and solution; it keeps students coming back between exams and fits the Study / Project modes already built (§7.1).
+- **Expansion path:** Indonesia → Southeast Asia → global. English-first product; pricing and compliance set per country.
+- **Usage pattern:** mainly in the weeks before exams. **Age:** 17+, guardian consent under 18.
+- **Personas:** *The Crammer* (studies right before exams; needs a fast map and a study path), *The Gap-Filler* (missed lectures or weak foundations; needs expansion), *The Group Leader* (runs group study; needs a shared canvas and teaching tools). Teaching assistants and peer tutors are power users; KIP Kuliah students are reached through sponsored gift-card codes.
+- **Use cases:** primary = individual exam preparation; secondary = group study on one shared canvas; beyond studying = organisation projects (segment 4).
+
+**Market size (proposal appendix):**
+
+| | Size | Source / basis |
+| --- | --- | --- |
+| TAM | 269M higher-education students worldwide | UNESCO, 2024 data |
+| SAM | 8.28M Indonesian undergraduates (S1) | Kemdiktisaintek / PDDikti, 2025 |
+| SOM | ~5,000–8,700 BINUS STEM students, semesters 1–4 | 30,000–38,737 BINUS students × 35–45% STEM × ~50% in sem. 1–4 (shares assumed; confirm with faculty) |
+| Year-1 target | 500–1,700 active users | 10–20% of SOM |
+
+### 11.4 Plans, limits and gift cards
+
+Indonesian launch prices (set per country). Allowances in jobs per §8.1 (1 job ≈ 10k tokens).
+
+| Plan | Price | AI allowance | Shared canvases |
+| --- | --- | --- | --- |
+| Free | Rp0 | 30 jobs / month (≈ 300k tokens) | 1 |
+| Exam Pass | Rp59k / 2 weeks | ≈ 400 jobs (≈ 4M tokens) | 5 |
+| Pro | Rp89k / month, or Rp749k / year (~30% off; a billing option, not a separate plan) | ≈ 600 jobs / month (≈ 6M tokens) | 5 |
+| Group (4–5 students) | TBD | TBD (shared pool or per member) | Unlimited |
+
+- **Top-up:** Rp15k per ≈ 100 jobs (1M tokens), valid 60 days. **Downgrade:** canvases become read-only, never deleted.
+- **Limits:** only two, like ChatGPT and Figma: the AI allowance and the number of shared canvases. No limit on editors (the allowance already limits use); viewers and commenters are free and unlimited on every plan. Show an estimate before an upload is processed. An internal storage ceiling per user prevents abuse (not marketed).
+- **Gift cards:** sell plans, not balance ("2-Week Exam Pass card", "1-Month Pro card"); region-locked. Buyers: students without cards, parents, corporate CSR (bulk codes for KIP Kuliah students, distributed by the university or foundation so KNOT never collects scholarship status), events. Sold on our site and Tokopedia/Shopee first, retail later. Check Bank Indonesia prepaid-voucher rules before launch; revenue recognised on redemption.
+
+### 11.5 Revenue streams
+
+- **Subscriptions:** Free, Exam Pass, Pro (monthly or annual), Group.
+- **Microtransactions:** AI top-ups, gift cards.
+- **Sponsorships:** sponsored AI allowance and premium access for underserved students (corporate CSR for KIP Kuliah).
+- **B2B:** bimbel partnerships now; **Year 2:** university licences **bundled with anonymised curriculum insights** (course-level reports of which concepts students find hardest, built on §10.1 layer 3). Lecturers get a free basic view of their class's hardest concepts through lecturer-official skeleton canvases, to build partnerships; the paid product is cross-course, cross-semester reports for faculties.
+- **Creator marketplace (Year 2, not at launch):** paid Course Canvases and templates; KNOT takes a commission. At launch Course Canvases are free and seniors are rewarded with AI allowance and badges.
+
+### 11.6 Channels
+
+- **Launch (Indonesia, low cash):** Course Canvases shared in seniors' WhatsApp study groups (seniors already sell notes there), campus organisation networks, class and study groups (one student invites the group), campus ambassadors (paid in AI allowance, merch, certificates), Study Nights before UTS/UAS (seniors teach from a Course Canvas, juniors fork it), nano/micro study creators 2–3 weeks before exams, referrals, "Made with KNOT" links on shared and exported maps, orientation season.
+- **Growth (after funding):** UGC agency campaigns (e.g. GetCraft, SociaBuzz, Gushcloud), event sponsorships mostly in-kind (gift cards, whose only real cost is AI use) with one promo code per event, back-to-campus brand partnerships, lecturer / TA / peer-tutoring / bimbel partnerships, SEO through public course canvases, the BINUS incubator network once accepted (not eligible yet; don't claim it).
+- **Expansion:** repeat the launch playbook in each new country with local partners and gift cards.
+
+### 11.7 Key metrics
+
+| Metric | Target |
+| --- | --- |
+| **North star:** students return to their canvas before an exam | fallback: 3+ active days in 14 days |
+| Activation | first map + one concept expansion within 2 minutes |
+| Retention | exam-cycle retention ≥ 30% (used KNOT for UTS, came back for UAS); D30 ≥ 10% as baseline |
+| Engagement | canvas revisits, concepts expanded per user |
+| Growth | invites per user, referral conversion, CAC by channel, gift-card redemption |
+| Revenue | free-to-paid 3–5%; gross margin per paid user |
+| Product quality | AI map acceptance > 70%; ask-to-find on the right concept ≥ 90% |
+
+### 11.8 Unfair advantage
+
+1. **Structured learning data → institutional partnerships.** Anonymised, aggregated data on how each course's concepts connect and where students get stuck (§10 layers 2–3), which chat tools can't collect. It improves maps every semester and is the reason lecturers and universities partner with us (curriculum insights in the Year-2 licence). A competitor needs both years of course data and new agreements with every lecturer and university.
+2. **Course-specific creator marketplace.** Seniors already sell notes to juniors in WhatsApp groups, where files get forwarded and reach one group only. On KNOT every Course Canvas is tagged by university, major and course, so a freshman searches "BINUS Calculus 1 notes" and finds seniors' canvases for that exact course. A canvas is interactive and tied to the account, unlike a forwardable PDF. StuDocu, Instagram and global AI tools aren't organised around one university's courses.
+3. **BINUS ecosystem access (planned).** A clear path to the BINUS incubator and its institution and industry partners: sponsors, industry partners, partner universities as next campuses. Not accepted yet: present it as a path, not backing.
+
+Today vs. at scale: (1) starts with the first map, partnerships later; (2) the behaviour already exists; (3) depends on the incubator application. Not counted as unfair advantages: founder-market fit and community access (any student team can claim them), the personal map (a switching cost), map-based context (copyable).
+
+### 11.9 Risks: IP and student privacy
+
+**IP and academic integrity** (adds to §10.4):
+- Lecturer slides, handouts, recordings (lecturer / university, UU Hak Cipta No. 28/2014), exam papers (university) and textbook pages (publisher) stay private to the uploader and never appear on shared, forked or public canvases. The past-paper bank stays private.
+- What can be shared is the student's own work: concept names, links, their own summaries and explanations.
+- Before publishing a Course Canvas, the creator confirms: "This canvas is my own work and contains no lecturer slides or exam questions." Report and takedown process; lecturer-official canvases as the long-term route.
+- Check BINUS's academic-integrity rules on sharing notes and past papers.
+- **Judge answer:** "Uploaded lecture materials stay private to each student; what's shared is only the student's own concept structure and notes, never slides or exam questions, with a report-and-takedown process and lecturer-official canvases as the long-term route."
+
+**Student privacy for curriculum insights (UU PDP, Law No. 27/2022)** (adds to §10.4):
+- Course-level aggregates only, never individual students; no names, NIM or emails in any report.
+- Disclose the analytics purpose at sign-up and in the privacy policy; opt-out keeps the app fully usable.
+- Exclude under-18 users (UTBK segment) from analytics entirely.
+- Data protection impact assessment (DPIA) before the first university sale; appoint a data protection officer as we grow.
+- University contracts ban re-identification and any use for grading or discipline. Under a licence, the university is the data controller and KNOT the processor.
+- Breach notification within 3 × 24 hours; disclose cross-border hosting. Check each country's law (e.g. GDPR) before expanding. Legal review before charging any university.
+- **Pitch wording:** "anonymised curriculum insights", never "we sell student data".
+
+### 11.10 Lean Canvas (final, as submitted)
+
+| Block | Text |
+| --- | --- |
+| Problem | Linear AI conversations bury explanations in long chat histories, making them difficult to retrieve. · Long conversations degrade AI reliability, causing models to forget or misinterpret earlier context. · AI tools struggle to balance scope and depth: chatbots go beyond the course and mix in unlabelled AI content, while source-grounded tools stay limited to uploaded materials. · Students manage fragmented resources across slides, PDFs, notes, and multiple AI tools. · AI chats are private and linear, so study groups share screenshots and chat links instead of learning in one place. |
+| Existing alternatives | ChatGPT, Gemini, NotebookLM, StudyFetch, Quizlet, Notion, bimbel, and seniors' notes shared in WhatsApp groups. |
+| Solution | Structured concept map instead of a chat thread. · AI answers from your map, not a long chat history, so it keeps context. · Expand any concept deeper, with an example or analogy, labelled as from your material or AI-added. · Ask-to-find search: ask for any concept in plain words and it takes you straight to it on the map. · Shared canvas where study groups build and learn together, with roles and live updates. |
+| Unique value proposition | Not another AI chatbot: an AI built for how real students study. Ask, map, expand: ask about any topic or upload your materials, and every answer grows into a connected map you can expand, search and revisit, alone or with your study group, instead of disappearing into a scrolling chat. |
+| High-level concept | Miro meets ChatGPT, for studying. |
+| Unfair advantage | Accumulated, anonymised course-specific learning data that we turn into curriculum insights for universities, bundled with institutional licences. · A searchable marketplace where students find notes by seniors from their own university and courses, replacing notes passed around in WhatsApp groups. · A clear path to the BINUS incubator and its institutional network: sponsors, industry partners, and university expansion. |
+| Customer segments | STEM students at other Indonesian universities · All Indonesian undergraduates (8.28M S1, PDDikti 2025) · High-school students preparing for UTBK-SNBT, through bimbel partners · Student organisation members using KNOT for brainstorming and project planning. Expansion path: Indonesian students → Southeast Asia → global. |
+| Early adopters | Semester 1–4 STEM students at BINUS preparing for UTS/UAS · Already using AI daily, but losing explanations in long chats. |
+| Key metrics | North star: students returning to their canvas before an exam (fallback: 3+ active days in 14 days) · Activation: first map + concept expansion within 2 minutes · Retention: exam-cycle retention ≥ 30% (30-day retention ≥ 10% as baseline) · Engagement: canvas revisits, concepts expanded per user · Growth: invites per user, referral conversion, CAC by channel · Revenue: free-to-paid conversion target 3–5%. |
+| Channels | Launch: Course Canvases shared in seniors' WhatsApp groups, campus organisation networks, class and study groups, campus ambassadors, educational events, study creators, referrals, "Made with KNOT" sharing links. · Growth: UGC campaigns and content marketing, event sponsorships with promo codes and gift cards, educational brand and bimbel partnerships, SEO through public course canvases. · Expansion: repeat the launch playbook in each new country with local partners and gift cards. |
+| Cost structure | Variable: Claude Haiku 5.5 AI (~Rp50/action, output counted 3×), web search, storage, payment fees, VAT, refunds. · Fixed and admin: hosting and database (~Rp1M/month), domain, tools, security, accounting, PSE, UU PDP, tax, takedowns. · Marketing: ambassadors, referrals, creators (mostly AI credits and merch), Study Nights, UGC campaigns, event sponsorships, gift cards. · Scale-up: company setup, trademark, BI voucher rules, salaries, creator payouts, past-paper licensing, per-country compliance. · Break-even: ~35 paying users covers running costs; ~100 with Rp3M/month marketing. |
+| Revenue streams | Subscriptions: Free, Exam Pass (Rp59k/2 weeks), Pro (Rp89k/month or Rp749k/year), and Group plans. · Microtransactions: AI top-ups, gift cards. · Creator marketplace: commission from user-generated templates and study material sales. · B2B sales: university licences bundled with anonymised curriculum insights, and bimbel partnerships. · Sponsorships: sponsored AI allowance and premium access for underserved students (corporate CSR for KIP Kuliah students). |
+
+Cost items added on 6 Dec that §8 doesn't list yet: refunds, VAT shown tax-inclusive, backups and security monitoring, content reports and takedowns, merch for ambassadors, company setup (PT, NIB via OSS), trademark registration for "KNOT" at DJKI (check the name is free in PDKI first), creator payouts (Year 2), and currency risk (AI and hosting billed in USD, revenue in rupiah; review prices every 6 months).
+
+### 11.11 Finals rule and demo
+
+- **Rule (Arkavidia FAQ):** code written before the final may not be brought to the Hacking Day. The product is rebuilt during the 24 h session; the committee's GitHub account is invited at the start and commit history is checked at 4 checkpoints (every 6 h). This repo is the blueprint and rehearsal, not something to copy in.
+- **24 h plan:** 0–6 h setup, auth, canvas with boxes, nodes and edges; 6–12 h ask/upload → AI map as proposals with page citations; 12–18 h expansion with source / AI-added labels and map-based context; 18–24 h ask-to-find with highlight, seed demo data, polish, record a backup video. Stretch only if ahead: study path, sharing, one candidate from §7.4. Commit small and often.
+- **Demo:** persona Raka, Electrical Engineering semester 3; data Calculus 1 (derivatives) + Basic Physics (kinematics). Seed a Course Canvas so a search for "Calculus 1" returns a senior's canvas (shows unfair advantage 2 in seconds). Live MVP with a demo account plus a 2-minute backup video. Budget paid hosting tiers during the finals so nothing sleeps (§8.2).
+
+### 11.12 Open questions (from EDO's PRD)
+
+1. Group plan: price, and shared pool vs per-member allowance.
+2. Whose allowance an editor's AI actions use: their own or the board owner's.
+3. Minimum group size for figures sold to universities (11.1).
+4. Launch marketing budget (break-even assumes up to Rp3M/month).
+5. Which candidates from §7.4 to build or show before the finals.
+6. Survey results for proposal §1.3; add "Have you ever bought notes from a senior? How much?" as evidence for unfair advantage 2.
+7. Legal review: UU PDP implementing regulation, DPIA, BINUS rules on sharing notes, before any university sale or public Course Canvas launch.
+8. Questions for the committee: are templates or boilerplates allowed at the Hacking Day? May screenshots or video of the prototype appear in the proposal?
