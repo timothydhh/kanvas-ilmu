@@ -39,6 +39,12 @@ const ConfigSchema = z.object({
    */
   AI_QUOTA_MONTHLY_JOBS: z.preprocess(emptyIsUnset, z.coerce.number().int().nonnegative().optional()),
   AI_QUOTA_MONTHLY_COST_USD: z.preprocess(emptyIsUnset, z.coerce.number().nonnegative().optional()),
+  /**
+   * Demo trial: accounts created after this ISO time get only AI_TRIAL_JOBS AI runs in total (not per month).
+   * Accounts that existed before it keep the normal allowance. Unset = no trial limit.
+   */
+  AI_TRIAL_USERS_SINCE: z.preprocess(emptyIsUnset, z.string().datetime({ offset: true }).optional()),
+  AI_TRIAL_JOBS: z.preprocess(emptyIsUnset, z.coerce.number().int().nonnegative().default(1)),
   /** Private Storage bucket for uploads. */
   STORAGE_BUCKET: z.string().min(3).default('files'),
   /** Reported by /health. Set by the deploy pipeline. */

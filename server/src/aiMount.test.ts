@@ -105,6 +105,39 @@ describe('/ai mounted in the app (B1.6)', () => {
 
   })
 
+  it('demo trial: accounts made after the cut-off get one AI run in total; older accounts keep the normal allowance', async () => {
+    const app = appWith({ AI_QUOTA_MONTHLY_JOBS: '30', AI_TRIAL_USERS_SINCE: '2026-12-05T18:52:00Z', AI_TRIAL_JOBS: '1' })
+    const expand = (boardId: string) => ({ kind: 'expand_node', boardId, baseVersion: 0, nodeId: 'n1', mode: 'children' })
+    const job = (user: string, boardId: string, status = 'done', tokens = 0, at = '2026-11-01T00:00:00Z') =>
+      t.sql.query(`insert into ai_jobs (user_id, board_id, kind, status, tokens_in, created_at) values ($1, $2, 'generate_map', $3, $4, $5)`, [user, boardId, status, tokens, at])
+
+    const trial = await newUserWithBoard() // created now, after the cut-off
+    expect((await post(app, expand(trial.boardId), trial.user)).status).not.toBe(429)
+    // A failed run that never reached the model doesn't use up the trial.
+    await job(trial.user, trial.boardId, 'error')
+    expect((await post(app, expand(trial.boardId), trial.user)).status).not.toBe(429)
+    // One counted run, even last month, and the trial is over for good.
+    await job(trial.user, trial.boardId)
+    const over = await post(app, expand(trial.boardId), trial.user)
+    expect(over.status).toBe(429)
+    expect(await over.json()).toMatchObject({ code: 'quota_exceeded', retryable: false })
+    // Markdown import calls no model: still allowed.
+    expect((await post(app, importJob(trial.boardId), trial.user)).status).toBe(200)
+
+    const old = await newUserWithBoard()
+    await t.sql.query(`update auth.users set created_at = '2026-12-01T00:00:00Z' where id = $1`, [old.user])
+    await job(old.user, old.boardId, 'done', 10, clock.toISOString())
+    await job(old.user, old.boardId, 'done', 10, clock.toISOString())
+    expect((await post(app, expand(old.boardId), old.user)).status).not.toBe(429)
+  })
+
+  it('without AI_TRIAL_USERS_SINCE there is no trial limit', async () => {
+    const app = appWith({ AI_QUOTA_MONTHLY_JOBS: '30' })
+    const u = await newUserWithBoard()
+    await t.sql.query(`insert into ai_jobs (user_id, board_id, kind, status, created_at) values ($1, $2, 'generate_map', 'done', $3)`, [u.user, u.boardId, clock.toISOString()])
+    expect((await post(app, { kind: 'expand_node', boardId: u.boardId, baseVersion: 0, nodeId: 'n1', mode: 'children' }, u.user)).status).not.toBe(429)
+  })
+
   describe('BYOK skips the quota only when the job runs on a usable own key', () => {
     const SECRET = Buffer.alloc(32, 7).toString('base64')
     const OTHER_SECRET = Buffer.alloc(32, 9).toString('base64')

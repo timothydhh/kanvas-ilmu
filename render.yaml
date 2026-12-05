@@ -35,6 +35,11 @@ services:
       # A public demo link: cap what strangers can spend on the platform AI key.
       - key: AI_QUOTA_MONTHLY_JOBS
         value: "30"
+      # Survey/demo testers: accounts created after this time get 1 AI generation in total.
+      - key: AI_TRIAL_USERS_SINCE
+        value: "2026-12-05T18:52:00Z"
+      - key: AI_TRIAL_JOBS
+        value: "1"
       - key: SUPABASE_URL
         sync: false
       - key: SUPABASE_SERVICE_ROLE_KEY
