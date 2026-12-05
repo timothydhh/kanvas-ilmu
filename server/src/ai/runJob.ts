@@ -427,9 +427,10 @@ async function generateWithRetry<O, T>(
   throw new StreamError('invalid_output', `The model's answer could not be used, even after one retry: ${problems[0]}`, true)
 }
 
+/** Keeps the first call's model: the job's own. A fact-check on the cheap model comes later and adds only tokens and cost. */
 function addUsage(a: ModelUsage, b: ModelUsage): ModelUsage {
   const cost = a.costUsd === undefined && b.costUsd === undefined ? undefined : (a.costUsd ?? 0) + (b.costUsd ?? 0)
-  return { model: b.model, tokensIn: a.tokensIn + b.tokensIn, tokensOut: a.tokensOut + b.tokensOut, ...(cost === undefined ? {} : { costUsd: cost }) }
+  return { model: a.model, tokensIn: a.tokensIn + b.tokensIn, tokensOut: a.tokensOut + b.tokensOut, ...(cost === undefined ? {} : { costUsd: cost }) }
 }
 
 /** The outline's material for a Friend turn that builds a map: the goal, or the attached file it read (FR10). */

@@ -157,3 +157,21 @@ npm run eval -- ../evals/factcheck/planted.json --model anthropic:claude-haiku-5
 
 - `expect`: `unsupported` must be flagged (a planted error, or a claim the pages don't make); `supported` must not be (`partly` counts as not flagged); `partly` takes any verdict.
 - A case passes when every statement in it is right. The table ends with how many planted statements were flagged and how many backed ones were flagged by mistake.
+
+## Demo sets
+
+A set with `"kind": "demo"` scripts a chat-window session on a course PDF and runs it through the same server code as `POST /ai/assistant` (`server/src/ai/eval/demoSet.ts`), on in-memory storage. The PDF is written from the set's own text, one string per page, so the material stays readable in the JSON. The fact-check runs on the server's check model (`AI_MODEL_CHECK`, Haiku for Anthropic), and the set fails when it adds more than `maxCheckShare` (default 30%) to a map's own cost.
+
+It needs a real model, since the fake one can't read the file or answer about it, and it isn't in `evals/sets/`. On Haiku, `evals/demo/calvin.json` (demo step 3) costs about half a cent. Run it before a deploy:
+
+```
+npm run eval -- ../evals/demo/calvin.json --model anthropic:claude-haiku-5-5 --max-cost 0.10
+```
+
+```json
+{ "say": "What is the Calvin cycle?", "expect": { "route": "explain", "fileSources": true, "factCheck": true } }
+```
+
+- A turn either says something (`say`) or answers the last turn's choices (`pick`: the first option matching this pattern, else the first option). `attach` sends the file with it; `accept` applies its proposal to the board, as the chat window's Accept does.
+- `expect`, all optional: `route` (the routing rule, see `server/src/ai/assistant/route.ts`), `sourced` (every proposed node has a source or is marked general knowledge), `factCheck`, `fileSources` (the answer cites a page of the file), `choices`, and `action` (a Friend action kind, e.g. `set_mastery` for a graded answer).
+- The table shows each turn's route, its cost and the fact-check's part of it, and what the chat would show: nodes, verdicts, chips and pages, choices, mastery.
