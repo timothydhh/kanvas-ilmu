@@ -513,6 +513,7 @@ kbd {
   background: var(--surface-2); border: 1px solid var(--border);
 }
 .lightbox-page-img img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.lightbox-caption { font-size: 13px; line-height: 1.5; color: var(--text-soft); margin: 0 0 4px; }
 
 /* ---------- in-place editing ---------- */
 .inline-edit {
