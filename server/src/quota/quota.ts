@@ -72,11 +72,15 @@ export interface QuotaOptions {
 }
 
 /** The quota hook for `/ai/*`, after auth. */
+/** Routes that start a model call and so count toward the allowance. */
+const METERED = new Set(['/ai/jobs', '/ai/assistant'])
+
 export function quotaMiddleware(opts: QuotaOptions): MiddlewareHandler<{ Variables: { user: { id: string } } }> {
   const now = opts.now ?? (() => new Date())
   return async (c, next) => {
     // Only job starts count. Other routes (e.g. reporting a job's outcome) are never refused here.
-    if (c.req.method !== 'POST' || c.req.path.replace(/\/+$/, '') !== '/ai/jobs' || noLimits(opts.limits)) return next()
+    // The chat window (U11) picks and runs a job per message, so it counts like a job start.
+    if (c.req.method !== 'POST' || !METERED.has(c.req.path.replace(/\/+$/, '')) || noLimits(opts.limits)) return next()
     // Hono caches the parsed body, so the route reads the same one.
     const body: unknown = await c.req.json().catch(() => undefined)
     // Markdown import calls no model, so it stays available over the allowance.

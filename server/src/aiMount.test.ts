@@ -165,6 +165,17 @@ describe('/ai mounted in the app (B1.6)', () => {
     })
   })
 
+  it('meters chat window messages like job starts (U11 route), before the route runs', async () => {
+    const app = appWith({ AI_QUOTA_MONTHLY_JOBS: '0' })
+    const { user, boardId } = await newUserWithBoard()
+    const res = await app.request('/ai/assistant', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${user}` },
+      body: JSON.stringify({ boardId, baseVersion: 0, message: 'make me a map' }),
+    })
+    expect(res.status).toBe(429)
+  })
+
   it('only job starts are checked: other POSTs under /ai never answer 429', async () => {
     const app = appWith({ AI_QUOTA_MONTHLY_JOBS: '0' })
     const { user } = await newUserWithBoard()
