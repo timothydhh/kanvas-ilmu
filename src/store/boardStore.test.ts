@@ -290,3 +290,63 @@ describe('demo board fixture', () => {
     expect(store.getSnapshot()).toBe(demoBoard)
   })
 })
+
+describe('applyRemote (U25-A: teammates\' live edits)', () => {
+  const remoteBatch = (ops: Op[], extra: Partial<OpBatch> = {}): OpBatch => ({
+    batchId: `remote-${++seq}`, schemaVersion: 1, boardId: 'b', author: { type: 'user', id: 'teammate' },
+    ops, state: 'applied', baseVersion: 0, createdAt: new Date().toISOString(), ...extra,
+  })
+
+  it('applies the next-version remote batch into the confirmed snapshot', async () => {
+    const { store } = await setup()
+    store.applyRemote(remoteBatch([addNode('remote1')]), 1)
+    expect(store.getVersion()).toBe(1)
+    expect(store.getSnapshot().nodes.map((n) => n.id)).toContain('remote1')
+  })
+
+  it('does NOT add a remote edit to undo history (onCommit is not called)', async () => {
+    const { store } = await setup()
+    const onCommit = vi.fn()
+    store.onCommit(onCommit)
+    store.applyRemote(remoteBatch([addNode('remote2')]), 1)
+    expect(onCommit).not.toHaveBeenCalled()
+  })
+
+  it('ignores the store\'s own batch echoed back', async () => {
+    const { api, store } = await setup()
+    const r = store.commit([addNode('mine')])
+    expect(r.ok).toBe(true)
+    await store.flush()
+    const confirmed = await api.boards.get('b')
+    // The channel echoes our own saved batch; it must be a no-op (no throw, no double-apply).
+    store.applyRemote({ ...remoteBatch([addNode('mine')]), batchId: (r as { ok: true; batchId: string }).batchId }, confirmed.version)
+    expect(store.getSnapshot().nodes.filter((n) => n.id === 'mine')).toHaveLength(1)
+  })
+
+  it('refetches the whole board on a version gap (cut line)', async () => {
+    const { api, store } = await setup()
+    const getSpy = vi.spyOn(api.boards, 'get')
+    // Jump from version 0 straight to 3: a gap, so we refetch instead of applying out of order.
+    store.applyRemote(remoteBatch([addNode('gap')]), 3)
+    await store.flush()
+    expect(getSpy).toHaveBeenCalled()
+    expect(store.getVersion()).toBe(0) // local API never advanced; refetch re-reads the same board
+  })
+
+  it('keeps local pending edits on top of a remote edit (rebase)', async () => {
+    const { store } = await setup()
+    store.commit([addNode('mine-pending')]) // in flight / pending
+    store.applyRemote(remoteBatch([addNode('theirs')]), 1)
+    const ids2 = store.getSnapshot().nodes.map((n) => n.id)
+    expect(ids2).toContain('theirs')
+    expect(ids2).toContain('mine-pending')
+    await store.flush()
+  })
+
+  it('ignores a stale remote version', async () => {
+    const { store } = await setup()
+    store.applyRemote(remoteBatch([addNode('v1')]), 1)
+    store.applyRemote(remoteBatch([addNode('stale')]), 1) // same version again
+    expect(store.getSnapshot().nodes.filter((n) => n.id === 'stale')).toHaveLength(0)
+  })
+})

@@ -10,6 +10,11 @@ import { demoBoard } from './shared/fixtures/demoBoard'
 import { LIMITS, type Op, type OpBatch } from './shared/ops'
 import type { EdgeLabel, MasteryStatus as SharedMastery, SourceRef, TaskStatus } from './shared/types'
 import { loadBoardStore, type BoardApi, type BoardStore } from './store/boardStore'
+import { useLiveBoard } from './store/useLiveBoard'
+import { createMockRealtime } from './store/mockRealtime'
+import { onlineList, cursorPeers } from './canvas/presence'
+import { OnlineAvatars } from './canvas/OnlineAvatars'
+import { CursorLayer, type PeerCursor } from './canvas/CursorLayer'
 import { createProgressStore, type ProgressStore } from './store/progressStore'
 import { createLocalBoardApi } from './store/localBoardApi'
 import { setActiveBoardStore, useBoardSnapshot, useProgress } from './store/activeBoard'
@@ -116,6 +121,10 @@ interface CanvasProps {
   ai?: BoardApi['ai']
   /** The file API, so node sources can open their file. */
   files?: BoardApi['files']
+  /** The live channel (K6), when available; absent on the mock API uses the in-memory fallback. */
+  realtime?: import('./shared/realtime').RealtimeApi
+  /** The viewer's own presence identity (U20-A). */
+  me: import('./shared/realtime').PresenceSelf
   /** An AI proposal to show as ghost cards. Nothing is added until the user accepts. */
   proposal?: { jobId: string; batch: OpBatch; accept?: boolean }
   /** Called once the user has decided on the proposal. */
@@ -129,8 +138,21 @@ type CtxTarget =
   | { kind: 'box'; id: string; at: { x: number; y: number } }
   | { kind: 'canvas'; at: { x: number; y: number } }
 
-function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal: shellProposal, onProposalResolved: shellResolved, ai, files }: CanvasProps) {
+/**
+ * U25-A/U20-A: an in-memory live channel for the demo/offline path, used when
+ * the API has no real `realtime` (the mock API). Tab-local.
+ */
+const fallbackRealtime = createMockRealtime()
+
+function BoardCanvas({ store, progressStore, team, initialComments, canEdit, focusNodeId, proposal: shellProposal, onProposalResolved: shellResolved, ai, files, realtime, me }: CanvasProps) {
   const snapshot = useBoardSnapshot(store)
+  // Apply teammates' saved edits live (U25-A) + presence & cursors (U20-A).
+  const liveBoard = useLiveBoard(store, realtime ?? fallbackRealtime, me)
+  const onlineMembers = useMemo(() => onlineList(liveBoard.presence, me.userId), [liveBoard.presence, me.userId])
+  const peerCursors = useMemo<PeerCursor[]>(
+    () => cursorPeers(liveBoard.presence, me.userId).map((member) => ({ member, target: liveBoard.cursors[member.userId] ?? null })),
+    [liveBoard.presence, liveBoard.cursors, me.userId],
+  )
   const progress = useProgress(progressStore)
   const [comments, setComments] = useState(initialComments)
   /** The running expand job from a node brief shortcut, so closing the brief or leaving the board can cancel it. */
@@ -163,6 +185,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [wheel, setWheel] = useState<WheelState | null>(null)
   const [bloomId, setBloomId] = useState<string | null>(null)
   const [showCoverage, setShowCoverage] = useState(false)
+  // U2: `D` toggles each node's takeaway under its title, even when zoomed out.
+  const [showTakeaways, setShowTakeaways] = useState(false)
   // U5: the coverage panel can be dragged. null = its default centred spot.
   const [coveragePos, setCoveragePos] = useState<{ x: number; y: number } | null>(null)
   const [toast, setToast] = useState<string | null>(null)
@@ -559,6 +583,15 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   }, [store, run, showToast, fitBounds])
 
   const worldAt = (e: { clientX: number; clientY: number }) => screenToWorld(camera.camRef.current, e.clientX, e.clientY)
+  // U20-A: broadcast my own cursor over the live channel, throttled to <=20/s.
+  const lastCursorSent = useRef(0)
+  const broadcastCursor = (e: { clientX: number; clientY: number }) => {
+    const now = performance.now()
+    if (now - lastCursorSent.current < 50) return
+    lastCursorSent.current = now
+    const w = worldAt(e)
+    liveBoard.sendCursor({ x: w.x, y: w.y })
+  }
   // U1: drag a node's corner to resize. Writes live size to the DOM during the drag
   // (no per-frame React re-render), then commits one update_node { w, h } on release.
   const startNodeResize = (e: ReactPointerEvent<HTMLSpanElement>, nodeId: string) => {
@@ -826,6 +859,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
         setMulti([])
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector('dialog[open]')) {
         const key = e.key.toLowerCase()
+        if (key === 'd') { setShowTakeaways((v) => !v); return }
         const t = TOOL_BY_KEY.get(key)
         if (t && (canEdit || !t.edit)) setTool(t.id)
         else if (key === 'o' && live.current.selectedNodeId) openBrief(live.current.selectedNodeId)
@@ -1042,6 +1076,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             set({ x: w.x, y: w.y, w: 0, h: 0 })
           }}
           onPointerMoveCapture={(e) => {
+            broadcastCursor(e)
             const s = rectDrag.current
             if (!s) return
             e.stopPropagation()
@@ -1105,6 +1140,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             className={`world ${detailed ? 'is-detailed' : 'is-overview'}`}
             style={{ width: WORLD.w, height: WORLD.h }}
           >
+            {peerCursors.length > 0 && <CursorLayer cursors={peerCursors} />}
             {staged && !staged.error && <ProposalLayer ghosts={staged.ghosts} board={snapshot} detailed={detailed} onAcceptBox={canSplitByBox(staged.ghosts) ? (id) => acceptProposal(id) : undefined} />}
             {marquee && <div className="marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />}
             {guides.v.map((x) => <div key={`v${x}`} className="snap-guide v" style={{ left: x }} />)}
@@ -1265,7 +1301,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   ) : (
                     <div className="node-title">{n.title}</div>
                   )}
-                  {detailed && <div className="node-takeaway">{n.takeaway}</div>}
+                  {(detailed || showTakeaways) && n.takeaway && <div className="node-takeaway">{n.takeaway}</div>}
                   {canEdit && tool === 'select' && selected && multi.length < 2 && (
                     <span
                       className="node-handle"
@@ -1350,6 +1386,15 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             </span>
           </button>
           <div className="hud-actions">
+            <OnlineAvatars
+              members={onlineMembers}
+              meUserId={me.userId}
+              cursors={liveBoard.cursors}
+              onFlyTo={(userId) => {
+                const c = liveBoard.cursors[userId]
+                if (c) focusOn(c.x, c.y, camera.camRef.current.targetScale)
+              }}
+            />
             <div className="segmented panel" role="group" aria-label="Board view">
               <button className={boardView === 'canvas' ? 'is-active' : ''} onClick={() => setBoardView('canvas')}>Canvas</button>
               <button className={boardView === 'board' ? 'is-active' : ''} onClick={() => setBoardView('board')}>Board</button>
@@ -1465,7 +1510,13 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             fileApi={files}
             onSpawn={(kind, snippet) => void expandNode(briefNode.id, kind, snippet)}
             onAddComment={(text) =>
-              setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { author: 'You', text }] }))
+              setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { id: crypto.randomUUID(), author: 'You', text, timestamp: new Date().toISOString() }] }))
+            }
+            onReplyComment={(parentId, text) =>
+              setComments((cs) => ({ ...cs, [briefNode.id]: [...(cs[briefNode.id] ?? []), { id: crypto.randomUUID(), author: 'You', text, parentId, timestamp: new Date().toISOString() }] }))
+            }
+            onResolveComment={(id) =>
+              setComments((cs) => ({ ...cs, [briefNode.id]: (cs[briefNode.id] ?? []).map((c) => (c.id === id ? { ...c, resolved: true } : c)) }))
             }
             onFocusNode={(id) => {
               const n = nodeById.get(id)
@@ -1519,6 +1570,11 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
               onJump={go}
               fileApi={files}
               onOpenBrief={() => { setLook(null); openBrief(n.id) }}
+              onAskAssistant={() => {
+                // U2: open the assistant (U11) with this node selected.
+                setLook(null)
+                window.dispatchEvent(new CustomEvent('kanvas:ask-ai', { detail: { nodes: [{ id: n.id, title: n.title }] } }))
+              }}
             />
           </ExpandCard>
         )
@@ -1570,13 +1626,15 @@ interface BoardViewProps {
   /** An AI proposal to review on the canvas (ghost cards). Nothing is added until the user accepts. */
   proposal?: { jobId: string; batch: OpBatch; accept?: boolean }
   onProposalResolved?: (jobId: string, outcome: AiJobOutcome) => void
+  /** The viewer's presence identity (U20-A). Defaults to a demo identity when signed out. */
+  me?: import('./shared/realtime').PresenceSelf
 }
 
 /**
  * The canvas for one board (seam with the app shell: rendered at /board/:id).
  * Loads the board, keeps it in a BoardStore, and saves every edit as an op batch.
  */
-export function BoardView({ boardId, api, focusNodeId, proposal, onProposalResolved }: BoardViewProps) {
+export function BoardView({ boardId, api, focusNodeId, proposal, onProposalResolved, me = { userId: 'me', displayName: 'You' } }: BoardViewProps) {
   const [state, setState] = useState<
     { status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; store: BoardStore; progress: ProgressStore; canEdit: boolean }
   >({ status: 'loading' })
@@ -1628,6 +1686,8 @@ export function BoardView({ boardId, api, focusNodeId, proposal, onProposalResol
       onProposalResolved={onProposalResolved}
       ai={api.ai}
       files={api.files}
+      realtime={api.realtime}
+      me={me}
     />
   )
 }

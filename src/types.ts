@@ -26,6 +26,11 @@ export interface NodeComment {
   author: string
   text: string
   timestamp?: string
+  /** U26: optional threading + resolve (additive; real persistence is K7, handoff #141). */
+  id?: string
+  /** The comment this one replies to; absent = top-level. */
+  parentId?: string
+  resolved?: boolean
 }
 
 export interface ViewCluster {
