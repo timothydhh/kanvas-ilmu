@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import { THEME_COLOR, NODE_W } from '../theme'
+import { THEME_COLOR, NODE_H, NODE_W } from '../theme'
 import type { BoardSnapshot, Id } from '../shared/types'
 import { edgeGeometry, type Pos } from './geometry'
 import { edgeText } from '../store/view'
@@ -17,6 +17,10 @@ export function ProposalLayer({ ghosts, board, onAcceptBox, detailed }: {
   detailed: boolean
 }) {
   const pos = new Map<Id, Pos>([...board.nodes, ...ghosts.nodes].map((n) => [n.id, n]))
+  const ghostObstacles = {
+    nodes: [...board.nodes, ...ghosts.nodes].map((n) => ({ x: n.x, y: n.y, w: ('w' in n && typeof n.w === 'number' ? n.w : NODE_W), h: ('h' in n && typeof n.h === 'number' ? n.h : NODE_H) })),
+    boxes: [...board.clusters, ...ghosts.clusters].map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h })),
+  }
   return (
     <>
       {ghosts.clusters.map((c) => (
@@ -37,7 +41,7 @@ export function ProposalLayer({ ghosts, board, onAcceptBox, detailed }: {
           const a = pos.get(e.from)
           const b = pos.get(e.to)
           if (!a || !b) return null
-          const { d, mid } = edgeGeometry(a, b)
+          const { d, mid } = edgeGeometry(a, b, ghostObstacles)
           return (
             <g key={e.id} className="edge ghost">
               <path d={d} />

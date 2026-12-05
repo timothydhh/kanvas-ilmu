@@ -1533,12 +1533,18 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                   <path d="M0,0 L10,5 L0,10 z" style={{ fill: 'var(--emerald)' }} />
                 </marker>
               </defs>
-              {graph.edges.map((e) => {
+              {(() => {
+                // Links route around other cards and unrelated boxes instead of running behind them.
+                const edgeObstacles = {
+                  nodes: graph.nodes.map((n) => ({ x: n.x, y: n.y, w: n.w ?? NODE_W, h: n.h ?? NODE_H })),
+                  boxes: graph.clusters.map((c) => ({ x: c.x, y: c.y, w: c.w, h: c.h })),
+                }
+                return graph.edges.map((e) => {
                 const a = nodeById.get(e.from)
                 const b = nodeById.get(e.to)
                 if (!a || !b) return null
                 const hi = selectedNodeId === e.from || selectedNodeId === e.to
-                const { d, mid } = edgeGeometry(a, b)
+                const { d, mid } = edgeGeometry(a, b, edgeObstacles)
                 return (
                   <g key={e.id} className={`edge ${hi ? 'is-highlighted' : ''}`}>
                     <path
@@ -1553,7 +1559,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
                     )}
                   </g>
                 )
-              })}
+                })
+              })()}
             </svg>
 
             {graph.nodes.map((n) => {

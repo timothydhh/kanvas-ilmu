@@ -129,7 +129,8 @@ export async function* placeBoxes(boxes: AsyncIterable<Box> | Iterable<Box>, o: 
 
 // About three boxes a row. ELK packs boxes better but needs all of them first, and a sent box can't move.
 const ROW_WIDTH = 2400
-const GAP = 120
+/** Space between boxes: wide enough for links between boxes to run in the gaps (#tidy-layout). */
+const GAP = 220
 
 /** Places boxes left to right in rows from `origin`, each for good as it comes, inside the world bounds. */
 export class RowPacker {
