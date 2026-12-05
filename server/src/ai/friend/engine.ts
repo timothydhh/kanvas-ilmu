@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import type { AiJobRequest, AiStreamEvent, ExpandMode } from '../../../../src/shared/ai'
+import type { AiCitation, AiJobRequest, AiStreamEvent, ExpandMode } from '../../../../src/shared/ai'
 import type { Op } from '../../../../src/shared/ops'
 import type { BoardSnapshot, Id, MasteryStatus } from '../../../../src/shared/types'
 import { HttpError } from '../../errors'
+import { answerActions } from '../check/kept'
 import { ANSWER_INTENTS, answerSources } from '../check/sources'
 import { extractText, type ExtractedPage } from '../extract/index'
 import { ExtractError, fileMaterial, MATERIAL_MAX_CHARS, type FileMaterial } from '../extract/material'
@@ -137,11 +138,18 @@ export async function* friendTurn(input: FriendTurnInput, deps: FriendTurnDeps):
 
   const turn = await actOn(output, { caller, request, board, history, next, progress, trackingOff, quiz, graded, upload, file, read, deps })
   const messageId = (deps.newMessageId ?? randomUUID)()
+  // U14: what an answer rests on, as chips; none means general knowledge. Kept with the message for a reload.
+  let sources: AiCitation[] | undefined
+  if (ANSWER_INTENTS.has(output.intent)) {
+    const about = [...(request.selection?.nodeIds ?? []), ...pointedAt(turn), ...(turn.work?.kind === 'expand' ? [turn.work.nodeId] : [])]
+    const fileId = file && read && !read.problem ? file.id : undefined
+    sources = answerSources({ snapshot: board.snapshot, message: request.message, reply: turn.text, about, ...(fileId ? { fileId } : {}) })
+  }
   await conversations.appendMessage(caller, conversation.id, {
     id: messageId,
     role: 'friend',
     text: turn.text,
-    actions: turn.actions,
+    actions: [...turn.actions, ...answerActions(sources, undefined)],
     batchId: turn.work ? deps.batchId : null,
   })
   // This turn added two messages, so the oldest ones in the window leave it now.
@@ -153,12 +161,7 @@ export async function* friendTurn(input: FriendTurnInput, deps: FriendTurnDeps):
   yield { type: 'message_start', messageId }
   yield { type: 'message_delta', messageId, text: turn.text }
   yield { type: 'message_end', messageId }
-  // U14: what an answer rests on, as chips; none means general knowledge.
-  if (ANSWER_INTENTS.has(output.intent)) {
-    const about = [...(request.selection?.nodeIds ?? []), ...pointedAt(turn), ...(turn.work?.kind === 'expand' ? [turn.work.nodeId] : [])]
-    const fileId = file && read && !read.problem ? file.id : undefined
-    yield { type: 'sources', messageId, sources: answerSources({ snapshot: board.snapshot, message: request.message, reply: turn.text, about, ...(fileId ? { fileId } : {}) }) }
-  }
+  if (sources) yield { type: 'sources', messageId, sources }
   for (const a of turn.actions) {
     // Friend's own state stays on the server: a quiz's answer must not reach the client.
     if (a.kind === 'friend_state') continue

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { Hono } from 'hono'
-import type { AiJobRequest, AiStreamEvent } from '../../../../src/shared/ai'
+import type { AiJobRequest, AiStreamEvent, AssistantHistory, AssistantRequest } from '../../../../src/shared/ai'
 import type { BoardSnapshot } from '../../../../src/shared/types'
 import { MIME } from '../extract/testFiles'
 import { defaultScript, FakeModelAdapter, type FakeScript } from '../fakeModel'
@@ -150,7 +150,16 @@ async function setup(o: { answer?: string; checker?: FakeModelAdapter | null; fr
       .split('\n')
       .map((line) => JSON.parse(line) as AiStreamEvent)
   }
-  return { run, ports, model, checker, errors }
+  const ask = async (request: Omit<AssistantRequest, 'boardId' | 'baseVersion'>) => {
+    const res = await app.request('/ai/assistant', { method: 'POST', body: JSON.stringify({ boardId: 'b1', baseVersion: 1, ...request }), headers: { 'Content-Type': 'application/json' } })
+    expect(res.status).toBe(200)
+    return (await res.text())
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line) as AiStreamEvent)
+  }
+  const history = async (conversationId: string) => (await (await app.request(`/ai/boards/b1/conversations/${conversationId}`)).json()) as AssistantHistory
+  return { run, ask, history, ports, model, checker, errors }
 }
 
 const explain: AiJobRequest = { kind: 'explain_term', boardId: 'b1', baseVersion: 1, nodeId: 'calvin', term: 'Calvin cycle', action: 'explain' }
@@ -218,3 +227,39 @@ describe('answer check: POST /ai/jobs (U14)', () => {
     expect(failing.errors).toEqual(['answer fact-check failed'])
   })
 })
+
+describe('answer check: kept for a reload (U14)', () => {
+  it("keeps an answer's chips and badge with the message, so the history shows them again", async () => {
+    const { ask, history } = await setup({ friend: { intent: 'answer', reply: 'The Calvin cycle makes sugar from carbon dioxide.' } })
+    const explained = await ask({ message: 'What is the Calvin cycle?' })
+    const job = explained.find((e) => e.type === 'job')
+    const conversationId = job?.type === 'job' ? job.conversationId ?? '' : ''
+    expect(conversationId).not.toBe('')
+    const live = explained.find((e) => e.type === 'sources')
+
+    // A Friend answer in the same conversation keeps its chips. Its check finishes after Friend stores the
+    // message, so its badge isn't kept until the ports can add to a stored message (handoff #205).
+    const friend = await ask({ message: 'Why does it need ATP?', conversationId, selection: { nodeIds: ['calvin'], clusterIds: [] } })
+    const friendSources = friend.find((e) => e.type === 'sources')
+
+    const { messages } = await history(conversationId)
+    expect(messages.map((m) => m.role)).toEqual(['user', 'friend', 'user', 'friend'])
+    expect(messages[1]).toMatchObject({ sources: live?.type === 'sources' ? live.sources : [], check: { verdict: 'supported' } })
+    expect(messages[1].sources).toContainEqual({ kind: 'file', fileId: 'f1', page: 2 })
+    expect(messages[3]).toMatchObject({ sources: friendSources?.type === 'sources' ? friendSources.sources : [] })
+    expect(messages[3].check).toBeUndefined()
+    // Friend's own state never leaves the server.
+    expect(JSON.stringify(messages)).not.toContain('friend_state')
+  })
+
+  it('keeps an empty source list too, which the chat shows as general knowledge, with no badge', async () => {
+    const { ask, history } = await setup({ friend: { intent: 'answer', reply: 'Air scatters blue light more than red light.' } })
+    const evs = await ask({ message: 'Why is the sky blue?' })
+    expect(evs.find((e) => e.type === 'sources')).toMatchObject({ sources: [] })
+    const job = evs.find((e) => e.type === 'job')
+    const { messages } = await history(job?.type === 'job' ? job.conversationId ?? '' : '')
+    expect(messages[1].sources).toEqual([])
+    expect(messages[1].check).toBeUndefined()
+  })
+})
+

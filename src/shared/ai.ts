@@ -312,6 +312,8 @@ export interface AssistantMessage {
   choices?: { options: { id: string; label: string }[]; multi?: boolean }
   /** As in the `sources` event. */
   sources?: AiCitation[]
+  /** The answer's own fact-check, as in its `fact_check` event (U14). A map's checks on nodes aren't kept. */
+  check?: { verdict: FactCheckVerdict; note?: string }
 }
 
 /**
