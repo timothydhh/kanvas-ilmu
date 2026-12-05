@@ -9,3 +9,16 @@
 .palette li.on { background: var(--surface-2); }
 .palette li em { margin-left: auto; font-style: normal; font-size: 11px; color: var(--muted); }
 .palette li.empty { color: var(--muted); cursor: default; }
+
+/* U3: locked scope chip in the spotlight */
+.palette-scope { padding: 10px 14px 0; }
+.scope-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 6px 3px 10px; border-radius: 999px;
+  background: var(--surface-2); color: var(--text); font-size: 12px; font-weight: 600;
+}
+.scope-chip button {
+  border: none; background: transparent; color: var(--muted); cursor: pointer;
+  font-size: 11px; line-height: 1; padding: 2px 4px; border-radius: 6px;
+}
+.scope-chip button:hover { background: var(--track); color: var(--text); }
