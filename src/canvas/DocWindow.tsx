@@ -20,6 +20,10 @@ interface Props {
   onClose: () => void
   /** Save the edited content back as Markdown (`null` clears it). */
   onSave: (markdown: string | null) => void
+  /** Ask AI to generate or rewrite the document from an instruction + the current text. Returns new Markdown, or null if it couldn't. */
+  onAskAi?: (instruction: string, currentMarkdown: string) => Promise<string | null>
+  /** Summarize the current text into the node's key takeaway (the AI writes it and it's saved). */
+  onBriefTakeaway?: (currentMarkdown: string) => Promise<void>
 }
 
 type Cmd = { id: string; label: string; icon: string; run: (exec: (c: string, v?: string) => void) => void; title: string }
@@ -36,11 +40,15 @@ const COMMANDS: Cmd[] = [
   { id: 'quote', label: 'Quote', icon: '❝', title: 'Quote', run: (e) => e('formatBlock', 'BLOCKQUOTE') },
 ]
 
-export function DocWindow({ title, content, canEdit, onClose, onSave }: Props) {
+export function DocWindow({ title, content, canEdit, onClose, onSave, onAskAi, onBriefTakeaway }: Props) {
   const editor = useRef<HTMLDivElement>(null)
   // Window position (centred-ish) and size; draggable by the header, resizable by the corner.
   const [pos, setPos] = useState(() => ({ x: Math.max(24, window.innerWidth / 2 - 300), y: Math.max(64, window.innerHeight / 2 - 260) }))
   const [size, setSize] = useState({ w: 600, h: 520 })
+  const [aiOpen, setAiOpen] = useState(false)
+  const [aiPrompt, setAiPrompt] = useState('')
+  const [aiBusy, setAiBusy] = useState(false)
+  const [aiNote, setAiNote] = useState<string | null>(null)
 
   // Seed the editor once from the Markdown content.
   useEffect(() => {
@@ -52,6 +60,43 @@ export function DocWindow({ title, content, canEdit, onClose, onSave }: Props) {
     if (!canEdit || !editor.current) return
     const md = htmlToMd(editor.current.innerHTML)
     onSave(md.trim() ? md : null)
+  }
+
+  const currentMd = () => (editor.current ? htmlToMd(editor.current.innerHTML) : content)
+
+  const runAskAi = async () => {
+    if (!onAskAi || !aiPrompt.trim() || aiBusy) return
+    setAiBusy(true)
+    setAiNote(null)
+    try {
+      const next = await onAskAi(aiPrompt.trim(), currentMd())
+      if (next != null && editor.current) {
+        editor.current.innerHTML = mdToHtml(next) || '<p><br/></p>'
+        save()
+        setAiPrompt('')
+        setAiNote('Updated by AI.')
+      } else {
+        setAiNote('The AI had nothing to add.')
+      }
+    } catch (e) {
+      setAiNote((e as { message?: string })?.message ?? 'The AI could not be reached.')
+    } finally {
+      setAiBusy(false)
+    }
+  }
+
+  const runBrief = async () => {
+    if (!onBriefTakeaway || aiBusy) return
+    setAiBusy(true)
+    setAiNote(null)
+    try {
+      await onBriefTakeaway(currentMd())
+      setAiNote('Key takeaway updated from these notes.')
+    } catch (e) {
+      setAiNote((e as { message?: string })?.message ?? 'The AI could not be reached.')
+    } finally {
+      setAiBusy(false)
+    }
   }
 
   const exec = (cmd: string, value?: string) => {
@@ -123,6 +168,34 @@ export function DocWindow({ title, content, canEdit, onClose, onSave }: Props) {
               {c.icon}
             </button>
           ))}
+          {(onAskAi || onBriefTakeaway) && (
+            <button type="button" className={`doc-tool doc-ai-toggle${aiOpen ? ' is-on' : ''}`} title="Ask AI to edit or generate text" onClick={() => setAiOpen((v) => !v)}>
+              ✦ AI
+            </button>
+          )}
+        </div>
+      )}
+
+      {canEdit && aiOpen && (onAskAi || onBriefTakeaway) && (
+        <div className="doc-ai-bar">
+          {onAskAi && (
+            <form className="doc-ai-form" onSubmit={(e) => { e.preventDefault(); void runAskAi() }}>
+              <input
+                className="doc-ai-input"
+                value={aiPrompt}
+                disabled={aiBusy}
+                placeholder="Ask AI to write or rewrite — e.g. “summarise as 3 bullets”, “explain simply”"
+                onChange={(e) => setAiPrompt(e.target.value)}
+              />
+              <button type="submit" className="btn btn-primary doc-ai-go" disabled={aiBusy || !aiPrompt.trim()}>{aiBusy ? '…' : 'Generate'}</button>
+            </form>
+          )}
+          {onBriefTakeaway && (
+            <button type="button" className="btn doc-ai-brief" disabled={aiBusy} onClick={() => void runBrief()}>
+              ✦ Brief into key takeaway
+            </button>
+          )}
+          {aiNote && <span className="doc-ai-note">{aiNote}</span>}
         </div>
       )}
 

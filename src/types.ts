@@ -3,7 +3,7 @@
  * (src/shared/types.ts); the View* types are what components render: shared
  * board data joined with the user's private progress, comments, and drag state.
  */
-import type { ClusterTheme, MasteryStatus, NodeFields, NodeKind, QuizItem, SourceRef } from './shared/types'
+import type { ClusterTheme, MasteryStatus, NodeFields, NodeKind, NodeOrigin, QuizItem, SourceRef } from './shared/types'
 
 export type {
   BoardSnapshot,
@@ -70,6 +70,8 @@ export interface ViewNode {
   fields?: NodeFields
   /** Where the node's content came from (AI grounding). */
   sources?: SourceRef[]
+  /** Who proposed the node (AI/Friend), when it was AI-generated. Absent on human-made nodes. */
+  origin?: NodeOrigin
 }
 
 export interface ViewEdge {
