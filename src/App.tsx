@@ -33,6 +33,7 @@ import { CANVAS_FILTERS, matchingNodeIds, type CanvasFilterId } from './canvas/f
 import { clampNodeSize, resizeFromCorner } from './canvas/nodeResize'
 import { BoardKanban } from './canvas/BoardKanban'
 import { BoardList } from './canvas/BoardList'
+import { BoardTimeline } from './canvas/BoardTimeline'
 import { groupKanban, listRows, sortRows, type ListSortKey, type SortDir } from './canvas/boardViews'
 import { ProposalLayer } from './canvas/ProposalLayer'
 import { canSplitByBox, ghostBounds, opsForBoxes, previewProposal, translateProposal } from './canvas/proposal'
@@ -942,7 +943,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
 
   const blockedIds = useMemo(() => blockedTaskIds(graph), [graph])
 
-  const [boardView, setBoardView] = useState<'canvas' | 'board' | 'list'>('canvas')
+  const [boardView, setBoardView] = useState<'canvas' | 'board' | 'list' | 'timeline'>('canvas')
+  const [timelineMode, setTimelineMode] = useState<'student' | 'project'>('project')
   const [listSort, setListSort] = useState<{ key: ListSortKey; dir: SortDir }>({ key: 'title', dir: 'asc' })
   const kanbanColumns = useMemo(() => groupKanban(graph), [graph])
   const listViewRows = useMemo(() => sortRows(listRows(graph, blockedIds), listSort.key, listSort.dir), [graph, blockedIds, listSort])
@@ -1372,6 +1374,20 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           />
         )}
 
+        {boardView === 'timeline' && (
+          <BoardTimeline
+            nodes={graph.nodes}
+            mode={timelineMode}
+            onModeChange={setTimelineMode}
+            canEdit={canEdit}
+            onOpen={openBrief}
+            onShiftDates={(nodeId, patch) => {
+              // A3.5: a date drag is one update_node fields patch (one undo step).
+              store.commit([{ op: 'update_node', id: nodeId, patch: { fields: patch } }])
+            }}
+          />
+        )}
+
         <header className="hud-top">
           <div className="brand panel">
             <span className="brand-mark" />
@@ -1404,6 +1420,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
               <button className={boardView === 'canvas' ? 'is-active' : ''} onClick={() => setBoardView('canvas')}>Canvas</button>
               <button className={boardView === 'board' ? 'is-active' : ''} onClick={() => setBoardView('board')}>Board</button>
               <button className={boardView === 'list' ? 'is-active' : ''} onClick={() => setBoardView('list')}>List</button>
+              <button className={boardView === 'timeline' ? 'is-active' : ''} onClick={() => setBoardView('timeline')}>Timeline</button>
             </div>
             <button className="btn btn-primary panel" onClick={continueLearning}>🧭 Continue learning</button>
             <button className="btn panel review-btn" onClick={() => setShowReview((v) => !v)} aria-pressed={showReview}>
