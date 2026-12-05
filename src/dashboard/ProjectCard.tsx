@@ -3,6 +3,7 @@ import { useT } from '../i18n/useT'
 import type { KanvasApi, Project } from '../shared/api'
 import type { BoardSnapshot, Id } from '../shared/types'
 import { initials, needsSnapshot, relativeTime, thumbnail } from './model'
+import { boardPath } from '../app/router'
 
 const THEME_FILL: Record<string, string> = { emerald: '#34d399', amber: '#fbbf24', indigo: '#818cf8', teal: '#2dd4bf' }
 
@@ -76,17 +77,20 @@ export function ProjectCard({ api, project, actions, draggable, onOpen, onDragSt
     return () => { live = false }
   }, [api, project.id, project.updatedAt, wantSnapshot])
 
-  const open = async () => {
-    if (board) return onOpen(board.id)
-    const [first] = await api.boards.list(project.id)
-    if (first) onOpen(first.id)
+  const open = async (e?: { metaKey?: boolean; ctrlKey?: boolean }) => {
+    // U10: ⌘/Ctrl-click opens the project's board in a new browser tab.
+    const newTab = !!(e && (e.metaKey || e.ctrlKey))
+    const id = board?.id ?? (await api.boards.list(project.id))[0]?.id
+    if (!id) return
+    if (newTab) window.open(boardPath(id), '_blank', 'noopener')
+    else onOpen(id)
   }
   const percent = Math.round(project.progress * 100)
   const members = project.members.map((m) => m.name)
 
   return (
     <article className="card" data-project-id={project.id} draggable={draggable} onDragStart={(e) => { e.dataTransfer.setData('text/plain', project.id); onDragStart?.() }} onDragEnd={onDragEnd} onContextMenu={onContextMenu} onKeyDown={onKeyDown}>
-      <button type="button" className="card-main" aria-label={t('dashboard.project.open', { name: project.name })} onClick={() => void open()}>
+      <button type="button" className="card-main" title={t('dashboard.project.open', { name: project.name })} aria-label={t('dashboard.project.open', { name: project.name })} onClick={(e) => void open(e)}>
         <Thumbnail snapshot={board?.snapshot ?? null} url={serverThumb} onImageError={() => setFailedUrl(project.thumbnailUrl ?? null)} />
         <div className="card-info">
           <h3>{project.pinned && <span title={t('dashboard.project.pinned')}>📌 </span>}{project.name}</h3>
