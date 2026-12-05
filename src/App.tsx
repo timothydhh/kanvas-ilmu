@@ -27,6 +27,7 @@ import { can } from './settings/permissions'
 import { useSections } from './canvas/useSections'
 import { SectionSidebar } from './canvas/SectionSidebar'
 import { normalizeRect, isDrawnSection, sectionBounds, type Section } from './canvas/sections'
+import { clampBoxMove, isBoxDragId, shiftChildren, boxDragId, clusterIdOf } from './canvas/boxDrag'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
 import { SourcesPopup } from './canvas/SourcesPopup'
@@ -182,6 +183,10 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const [editing, setEditing] = useState<{ kind: 'node' | 'box'; id: string } | null>(null)
   /** Live positions while a node is dragged. Committed as one move_nodes batch on release. */
   const [dragPos, setDragPos] = useState<ReadonlyMap<string, { x: number; y: number }>>(new Map())
+  /** While a box is dragged: its live top-left, so it and its children move together before the commit. */
+  const [boxDragPos, setBoxDragPos] = useState<{ id: string; x: number; y: number } | null>(null)
+  /** Accumulated raw delta + the box's child node ids, for a box drag. */
+  const boxDrag = useRef<{ id: string; x: number; y: number; childIds: string[] } | null>(null)
   const graph = useMemo(() => toViewGraph(snapshot, progress, team, comments, dragPos), [snapshot, progress, team, comments, dragPos])
   // A3.4 (PM7): canvas filters. The active filter marks matching nodes; the rest fade (stay in place).
   const [activeFilter, setActiveFilter] = useState<CanvasFilterId | null>(null)
@@ -259,8 +264,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
     },
     [briefIdForAbort],
   )
-  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, drawingSection })
-  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, drawingSection }
+  const live = useRef({ graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, drawingSection, boxDragPos })
+  live.current = { graph, sub, wheel, selectedNodeId, briefNodeId, dragPos, look, tool, selection, paletteOpen, drawingSection, boxDragPos }
 
   const camera = useCanvasCamera({
     initial: { x: 40, y: 60, scale: 0.5 },
@@ -270,14 +275,32 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       if (id) openLookRef.current(id)
     },
     onItemDrag: (id, dx, dy) => {
+      // Box drag: move the box and every node inside it together (Figma-style frame move).
+      if (isBoxDragId(id)) {
+        const bd = boxDrag.current
+        if (!bd) return
+        const box = live.current.graph.clusters.find((c) => c.id === bd.id)
+        if (!box) return
+        const moved = clampBoxMove({ x: bd.x, y: bd.y, w: box.w, h: box.h }, dx, dy, WORLD)
+        bd.x = moved.x
+        bd.y = moved.y
+        setBoxDragPos({ id: bd.id, x: moved.x, y: moved.y })
+        // Shift the children by the same amount, live, through the node drag map.
+        const bases = bd.childIds.flatMap((cid) => {
+          const base = live.current.dragPos.get(cid) ?? live.current.graph.nodes.find((n) => n.id === cid)
+          return base ? [{ id: cid, x: base.x, y: base.y }] : []
+        })
+        setDragPos(shiftChildren(bases, moved.shiftX, moved.shiftY))
+        return
+      }
       // Accumulate the raw, unsnapped positions in a ref. Snapping reads these, so a slow drag isn't
       // repeatedly pulled back onto the same guide line by its own previous shift.
       const ids = live.current.selection.includes(id) ? live.current.selection : [id]
       const raw = dragRaw.current
       for (const k of ids) {
         const cur = raw.get(k) ?? live.current.graph.nodes.find((n) => n.id === k)
-        // U5: no tight canvas box — a node can move across the whole world frame (just keep it on-canvas).
-        if (cur) raw.set(k, { x: clamp(cur.x + dx, 0, WORLD.w - NODE_W), y: clamp(cur.y + dy, 0, WORLD.h - NODE_H) })
+        // Borderless canvas: a node can roam the whole contract coordinate range, not a tight box.
+        if (cur) raw.set(k, { x: clamp(cur.x + dx, WORLD.minX, WORLD.maxX - NODE_W), y: clamp(cur.y + dy, WORLD.minY, WORLD.maxY - NODE_H) })
       }
       // Snap the dragged node to other nodes; shift the whole selection by the same amount.
       const movedNode = raw.get(id)
@@ -296,7 +319,30 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       setDragPos(shown)
       setGuides(g)
     },
-    onItemDragEnd: (_id, moved) => {
+    onItemDragEnd: (id, moved) => {
+      // Box drag: commit the box's new position and its children's, as one undo step.
+      if (isBoxDragId(id)) {
+        const bd = boxDrag.current
+        boxDrag.current = null
+        const pos = live.current.boxDragPos
+        if (moved && bd && pos) {
+          const box = snapshot0.current.clusters.find((c) => c.id === clusterIdOf(id))
+          const ops: Op[] = []
+          if (box && (pos.x !== box.x || pos.y !== box.y)) ops.push({ op: 'update_cluster', id: bd.id, patch: { x: pos.x, y: pos.y } })
+          const moves = [...live.current.dragPos].flatMap(([nid, p]) => {
+            const node = snapshot0.current.nodes.find((n) => n.id === nid)
+            return node && (p.x !== node.x || p.y !== node.y) ? [{ id: nid, x: p.x, y: p.y }] : []
+          })
+          if (moves.length) ops.push({ op: 'move_nodes', moves })
+          if (ops.length) {
+            const r = store.commit(ops)
+            if (!r.ok) showToastRef.current(`Couldn't move the box: ${r.errors[0]?.message}`)
+          }
+        }
+        setBoxDragPos(null)
+        setDragPos(new Map())
+        return
+      }
       // One move_nodes batch for everything that moved, so the whole drag is one undo step.
       const moves = [...live.current.dragPos].flatMap(([nid, p]) => {
         const node = snapshot0.current.nodes.find((n) => n.id === nid)
@@ -1290,13 +1336,25 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
             ))}
             {graph.clusters.map((c) => {
               const cov = coverage.perCluster.find((p) => p.cluster.id === c.id)!
+              const bx = boxDragPos?.id === c.id ? boxDragPos.x : c.x
+              const by = boxDragPos?.id === c.id ? boxDragPos.y : c.y
               return (
                 <div
                   key={c.id}
                   data-cluster-id={c.id}
                   onContextMenu={onBoxMenu(c.id)}
-                  className={`cluster ${c.unlocked ? '' : 'is-locked'}`}
-                  style={{ left: c.x, top: c.y, width: c.w, height: c.h, '--c': THEME_COLOR[c.theme] } as CSSProperties}
+                  className={`cluster ${c.unlocked ? '' : 'is-locked'}${canEdit && tool === 'select' ? ' is-draggable' : ''}${boxDragPos?.id === c.id ? ' is-dragging' : ''}`}
+                  style={{ left: bx, top: by, width: c.w, height: c.h, '--c': THEME_COLOR[c.theme] } as CSSProperties}
+                  onPointerDown={(e) => {
+                    // Drag the box (and the nodes inside it) when you press its frame with the Select tool.
+                    // Presses on a node, the name field, or a resize handle are handled by those elements.
+                    if (!canEdit || tool !== 'select') return
+                    const t = e.target as HTMLElement
+                    if (t.closest('[data-node-id]') || t.closest('.cluster-name') || t.closest('input') || t.closest('.cluster-resize')) return
+                    boxDrag.current = { id: c.id, x: c.x, y: c.y, childIds: live.current.graph.nodes.filter((n) => n.clusterId === c.id).map((n) => n.id) }
+                    setBoxDragPos({ id: c.id, x: c.x, y: c.y })
+                    camera.startItemDrag(boxDragId(c.id), e)
+                  }}
                 >
                   <div className="cluster-label">
                     <span className="cluster-dot" />

@@ -6,14 +6,16 @@
 import type { Op } from '../shared/ops'
 import type { EdgeLabel } from '../shared/types'
 import type { BoardSnapshot, Cluster, ClusterTheme, GraphEdge, GraphNode, Id, NodeKind } from '../shared/types'
+import { LIMITS } from '../shared/ops'
 import { NODE_H, NODE_W } from '../theme'
 
 export const newId = (): Id => crypto.randomUUID()
 
 const THEMES: ClusterTheme[] = ['emerald', 'indigo', 'amber', 'teal']
-const WORLD_MIN = 40
-const WORLD_MAX_X = 2920
-const WORLD_MAX_Y = 2060
+// Borderless canvas: placement/clamp bounds follow the C-1 contract's world, not a tight box.
+const WORLD_MIN = 0
+const WORLD_MAX_X = LIMITS.world.maxX - NODE_W
+const WORLD_MAX_Y = LIMITS.world.maxY - NODE_H
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 
 export interface Built {

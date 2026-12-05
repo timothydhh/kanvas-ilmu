@@ -156,6 +156,8 @@ kbd {
   filter: saturate(0.35);
   opacity: 0.7;
 }
+.cluster.is-draggable { cursor: grab; }
+.cluster.is-dragging { cursor: grabbing; filter: brightness(1.03); }
 .cluster-label {
   position: absolute; top: 18px; left: 22px;
   display: flex; align-items: center; gap: 10px;
