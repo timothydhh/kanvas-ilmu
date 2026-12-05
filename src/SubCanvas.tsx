@@ -115,6 +115,13 @@ export default function SubCanvas({ sub, setSub, onExit, onPin }: Props) {
       >
         <div ref={camera.gridRef} className="grid-layer" />
         <div ref={camera.worldRef} className="world" style={{ width: worldW, height: worldH }}>
+          {sub.items.length === 0 && (
+            <div className="sub-empty" role="status">
+              <div className="sub-empty-icon" aria-hidden>📄</div>
+              <h3>No material here yet</h3>
+              <p>Upload a file or add notes to this node, and its pages appear as cards.</p>
+            </div>
+          )}
           {sub.sortMode === 'category' &&
             LANES.map((lane, i) => (
               <div key={lane} className="lane" style={{ left: laneX(i), top: LANE_TOP, width: LANE_W, height: lh }}>
@@ -159,6 +166,7 @@ export default function SubCanvas({ sub, setSub, onExit, onPin }: Props) {
               <p>{it.desc}</p>
               <div className="sub-card-foot">
                 <span className="chip">{it.stage}</span>
+                {it.fileName && <span className="sub-file">{it.fileName}{it.page ? ` · p.${it.page}` : ''}</span>}
                 {sub.scope === 'container' && <span className="sub-source">{it.sourceTitle}</span>}
                 <button
                   className="pin-btn"

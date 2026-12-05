@@ -162,6 +162,8 @@ export const en = {
   'ai.accepted': 'Ready to review on the canvas.',
 
   'dashboard.project.move': 'Move to…',
+  'dashboard.project.saveAsTemplate': 'Duplicate as template',
+  'dashboard.project.templateCopyName': '{name} (copy)',
   'dashboard.folder.move': 'Move folder…',
   'dashboard.dialog.move': 'Move “{name}” to',
   'dashboard.dialog.moveTop': 'All projects (top level)',
