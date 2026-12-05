@@ -100,6 +100,17 @@ async function seed() {
 describePortsContract('Postgres (B0.10)', seed)
 
 describe('Postgres ports: Track B rules beyond the contract', () => {
+  it("gives Friend the caller's own mastery on the board, and nobody else's (U21)", async () => {
+    const h = await seed()
+    const [a, b] = sampleBoard.nodes
+    await t.sql.query(
+      `insert into user_node_progress (user_id, board_id, node_id, status) values ($1, $3, $4, 'mastered'), ($2, $3, $5, 'learning')`,
+      [h.owner.id, h.viewer.id, h.board.id, a.id, b.id],
+    )
+    expect((await h.ports.boards.get(h.owner, h.board.id, { access: 'read' })).progress).toEqual({ [a.id]: 'mastered' })
+    expect((await h.ports.boards.get(h.viewer, h.board.id, { access: 'read' })).progress).toEqual({ [b.id]: 'learning' })
+  })
+
   it('records the page count from the extracted chunks (U16)', async () => {
     const h = await seed()
     await t.sql.query(`update files set page_count = null where id = $1`, [h.readyFile.id])
