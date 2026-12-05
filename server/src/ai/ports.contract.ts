@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import type { AiJobOutcome } from '../../../src/shared/ai'
 import type { BoardSnapshot, Id } from '../../../src/shared/types'
+import { answerActions, keptAnswer } from './check/kept'
 import { AI_TABLE_LIMITS, type AiBoard, type AiCaller, type AiJobFinish, type AiJobStatus, type AiPorts, type FileChunk, type MessageAction, type OutlineKey } from './ports'
 
 /**
@@ -182,6 +183,36 @@ export function describePortsContract(name: string, setup: () => Promise<PortsHa
         ]
         await h.ports.conversations.appendMessage(h.owner, c.id, { role: 'friend', text: 'Where are you starting from?', actions, batchId: 'batch-1' })
         expect((await h.ports.conversations.recentMessages(h.owner, c.id, 1))[0]).toMatchObject({ actions, batchId: 'batch-1' })
+      })
+
+      it("stores an answer's sources and fact-check with it, as they were sent (U14, handoff #205)", async () => {
+        const h = await setup()
+        const c = await h.ports.conversations.create(h.owner, { boardId: h.board.id })
+        const actions = answerActions(
+          [{ kind: 'node', nodeId: 'n1' }, { kind: 'file', fileId: 'f-1', page: 2, quote: 'Fixes CO2.' }, { kind: 'web', url: 'https://en.wikipedia.org/wiki/Calvin_cycle', title: 'Calvin cycle' }],
+          { target: { messageId: 'm-1' }, verdict: 'partly', note: 'Part of this answer goes beyond your material.' },
+        )
+        const m = await h.ports.conversations.appendMessage(h.owner, c.id, { role: 'friend', text: 'The Calvin cycle fixes CO2.', actions })
+        const [kept] = await h.ports.conversations.recentMessages(h.owner, c.id, 1)
+        expect(kept.actions).toEqual(actions)
+        expect(keptAnswer(kept)).toEqual(keptAnswer(m))
+        expect(keptAnswer(kept)).toEqual({
+          sources: [{ kind: 'node', nodeId: 'n1' }, { kind: 'file', fileId: 'f-1', page: 2, quote: 'Fixes CO2.' }, { kind: 'web', url: 'https://en.wikipedia.org/wiki/Calvin_cycle', title: 'Calvin cycle' }],
+          check: { verdict: 'partly', note: 'Part of this answer goes beyond your material.' },
+        })
+      })
+
+      it('adds a check to a stored answer later, only for the user whose conversation it is (U14, #205)', async () => {
+        const h = await setup()
+        const add = h.ports.conversations.addActions!
+        const c = await h.ports.conversations.create(h.owner, { boardId: h.board.id })
+        const sources = answerActions([{ kind: 'node', nodeId: 'n1' }], undefined)
+        const m = await h.ports.conversations.appendMessage(h.owner, c.id, { role: 'friend', text: 'The Calvin cycle fixes CO2.', actions: sources })
+        const check = answerActions(undefined, { target: { messageId: m.id }, verdict: 'supported' })
+        expect((await add(h.owner, m.id, check)).actions).toEqual([...sources, ...check])
+        expect(keptAnswer((await h.ports.conversations.recentMessages(h.owner, c.id, 1))[0])).toEqual({ sources: [{ kind: 'node', nodeId: 'n1' }], check: { verdict: 'supported' } })
+        for (const who of [h.viewer, h.stranger]) await expect(add(who, m.id, check)).rejects.toMatchObject({ code: 'not_found' })
+        await expect(add(h.owner, '00000000-0000-4000-8000-000000000000', check)).rejects.toMatchObject({ code: 'not_found' })
       })
 
       it('stores the rolling summary', async () => {

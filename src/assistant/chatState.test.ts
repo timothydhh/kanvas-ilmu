@@ -107,6 +107,25 @@ describe('helpers', () => {
   })
 })
 
+describe('history', () => {
+  it("shows a reloaded answer's chips, sources and fact-check badge again (U14)", () => {
+    const s = reduceChat(initialChat(), {
+      type: 'history',
+      conversationId: 'conv-1',
+      messages: [
+        { id: 'm1', role: 'user', text: 'What is the Calvin cycle?', createdAt: '2026-12-05T08:00:00Z', batchId: null },
+        { id: 'm2', role: 'friend', text: 'It fixes CO2 into sugar.', createdAt: '2026-12-05T08:00:01Z', batchId: null, sources: [{ kind: 'file', fileId: 'f1', page: 2 }], check: { verdict: 'partly', note: 'Part of this goes beyond your material.' } },
+        { id: 'm3', role: 'friend', text: 'Ready for a question?', createdAt: '2026-12-05T08:00:02Z', batchId: null, choices: { options: [{ id: 'yes', label: 'Yes' }] } },
+      ],
+    })
+    expect(s.conversationId).toBe('conv-1')
+    expect(s.items[1]).toMatchObject({ kind: 'friend', sources: [{ kind: 'file', fileId: 'f1', page: 2 }], check: { target: { messageId: 'm2' }, verdict: 'partly', note: 'Part of this goes beyond your material.' } })
+    expect(s.items[2]).toMatchObject({ kind: 'friend', choices: [{ id: 'yes', label: 'Yes' }] })
+    expect(s.items[2]).not.toHaveProperty('check')
+    expect(s.items[2]).not.toHaveProperty('sources')
+  })
+})
+
 describe('canAccept', () => {
   const proposal = (nodes: number, unsupported: string[]): Extract<ChatItem, { kind: 'proposal' }> =>
     ({ kind: 'proposal', id: 'p1', jobId: 'job-1', batch: batch([]), nodes, boxes: 0, unsupported, status: 'new' })

@@ -124,6 +124,7 @@ export function reduceChat(state: ChatState, a: ChatAction): ChatState {
                 kind: 'friend', id: m.id, text: m.text, streaming: false,
                 ...(m.choices ? { choices: m.choices.options, ...(m.choices.multi ? { multi: true } : {}) } : {}),
                 ...(m.sources ? { sources: m.sources } : {}),
+                ...(m.check ? { check: { target: { messageId: m.id }, ...m.check } } : {}),
               },
         ),
       }

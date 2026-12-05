@@ -268,6 +268,15 @@ export class MemoryAiPorts implements AiPorts {
       c.updatedAt = m.createdAt
       return structuredClone(m)
     },
+    addActions: async (caller, messageId, actions) => {
+      for (const c of this.conversationRows.values()) {
+        const m = c.userId === caller.id ? c.messages.find((x) => x.id === messageId) : undefined
+        if (!m || !this.projectMembers.get(c.projectId)?.has(caller.id)) continue
+        m.actions.push(...structuredClone(actions))
+        return structuredClone(m)
+      }
+      throw new HttpError('not_found', `message ${messageId} not found`)
+    },
     recentMessages: async (caller, conversationId, limit) => {
       const c = this.ownConversation(caller.id, conversationId)
       return structuredClone(limit > 0 ? c.messages.slice(-limit) : [])

@@ -118,6 +118,10 @@ describe('the chat session on the Postgres ports (U11, U14)', () => {
     const history = kept.map(toAssistantMessage)
     expect(history.filter((m) => m.role === 'user').map((m) => m.text)).toEqual(['make me a map', 'explain this', 'quiz me on this'])
     expect(history.filter((m) => m.role !== 'user')).toHaveLength(3)
+    // The explain answer's chips and badge come back too (U14).
+    const explained = history[3]
+    expect(explained.sources?.some((s) => s.kind === 'file' && s.fileId === fileId)).toBe(true)
+    expect(explained.check).toEqual({ verdict: 'supported' })
     expect(logged).toEqual([])
   })
 })
