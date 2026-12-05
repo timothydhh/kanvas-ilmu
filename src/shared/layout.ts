@@ -5,7 +5,8 @@
  * Nodes are layered top to bottom inside each box, then the boxes and loose nodes are packed
  * in input order. Edges between boxes don't move anything, because boxes are packed, not layered.
  * `part of` and `example of` point from the detail to the whole, so they are laid out the other way round:
- * the whole sits above its parts. The same input always gives the same positions.
+ * the whole sits above its parts. A node with its own `w`/`h` (a card someone resized) keeps that size;
+ * the rest get the default card size. The same input always gives the same positions.
  */
 import ELK, { type ElkExtendedEdge, type ElkNode } from 'elkjs/lib/elk.bundled.js'
 import type { Op } from './ops'
@@ -13,7 +14,7 @@ import type { BoardSnapshot, EdgeLabel, Id } from './types'
 
 export interface LayoutInput {
   clusters: readonly { id: Id }[]
-  nodes: readonly { id: Id; clusterId: Id | null }[]
+  nodes: readonly { id: Id; clusterId: Id | null; w?: number; h?: number }[]
   /** A board's own edges can go in as they are: the label says which way the edge points. */
   edges: readonly { from: Id; to: Id; label?: EdgeLabel }[]
 }
@@ -38,8 +39,8 @@ export interface LayoutOptions {
 }
 
 // Card size and box padding match NODE_W/NODE_H in src/theme.ts and fitClusterToNode in src/App.tsx.
-const NODE_WIDTH = 210
-const NODE_HEIGHT = 92
+export const NODE_WIDTH = 210
+export const NODE_HEIGHT = 92
 const PAD = { top: 80, left: 50, bottom: 90, right: 50 }
 
 const ROOT_OPTIONS = {
@@ -73,7 +74,7 @@ export async function layoutBoard(input: LayoutInput, options: LayoutOptions = {
   const boxOf = new Map<Id, Id | null>()
   const loose: ElkNode[] = []
   for (const n of input.nodes) {
-    const leaf: ElkNode = { id: n.id, width, height }
+    const leaf: ElkNode = { id: n.id, width: n.w ?? width, height: n.h ?? height }
     const box = n.clusterId === null ? undefined : members.get(n.clusterId)
     // A node whose box isn't in the input is placed as a loose node.
     if (box && n.clusterId !== null) {

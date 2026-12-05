@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { ExpandMode } from '../../../src/shared/ai'
-import { layoutBoard, type Rect } from '../../../src/shared/layout'
+import { layoutBoard, NODE_HEIGHT, type Rect } from '../../../src/shared/layout'
 import { LIMITS, type Op } from '../../../src/shared/ops'
 import type { BoardSnapshot, ClusterTheme, EdgeLabel, GraphNode, Id, NodeOrigin } from '../../../src/shared/types'
 import { dropKnownTitles } from './context'
@@ -111,7 +111,8 @@ export type ExpandDraft = z.infer<typeof ExpandMaterialDraftSchema>
 export const THEMES: ClusterTheme[] = ['emerald', 'amber', 'indigo', 'teal']
 // Expanded nodes sit in a row under the node they came from; whole maps go through layoutBoard.
 const CELL_W = 340
-const CELL_H = 160
+/** Space between a node and the row of new nodes under it. */
+const ROW_GAP = 68
 
 /** A draft whose nodes may carry body text. Markdown import fills `content`; the model never does. */
 export type PlaceableDraft = Omit<MapDraft, 'nodes'> & { nodes: (MapDraft['nodes'][number] & { content?: string })[] }
@@ -234,7 +235,7 @@ export function placeExpandDraft(draft: ExpandDraft, node: GraphNode, mode: Expa
 /** Where the `i`th new node next to `node` goes: in a row under it, as expand places them. */
 export function belowNode(node: GraphNode, i: number): { x: number; y: number } {
   // A node at the world's edge would otherwise push its new neighbors out of bounds.
-  return { x: Math.min(node.x + i * CELL_W, LIMITS.world.maxX), y: Math.min(node.y + CELL_H, LIMITS.world.maxY) }
+  return { x: Math.min(node.x + i * CELL_W, LIMITS.world.maxX), y: Math.min(node.y + (node.h ?? NODE_HEIGHT) + ROW_GAP, LIMITS.world.maxY) }
 }
 
 /** Most nodes one Markdown import may add. Higher than a model proposal, because the outline is the user's own. */
@@ -344,7 +345,8 @@ function intoWorld(rects: Rect[]): { dx: number; dy: number } {
   }
 }
 
+/** Where a new map goes: right of everything on the board. A card counts as 300 wide, or its own width if resized wider. */
 export function rightOf(snapshot: BoardSnapshot): number {
   if (!snapshot.clusters.length && !snapshot.nodes.length) return 0
-  return Math.max(...snapshot.clusters.map((c) => c.x + c.w), ...snapshot.nodes.map((n) => n.x + 300)) + 200
+  return Math.max(...snapshot.clusters.map((c) => c.x + c.w), ...snapshot.nodes.map((n) => n.x + Math.max(300, n.w ?? 0))) + 200
 }
