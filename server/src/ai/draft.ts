@@ -2,10 +2,11 @@ import { z } from 'zod'
 import type { ExpandMode } from '../../../src/shared/ai'
 import { layoutBoard, type Rect } from '../../../src/shared/layout'
 import { LIMITS, type Op } from '../../../src/shared/ops'
-import type { BoardSnapshot, ClusterTheme, EdgeLabel, GraphNode, Id } from '../../../src/shared/types'
+import type { BoardSnapshot, ClusterTheme, EdgeLabel, GraphNode, Id, NodeOrigin } from '../../../src/shared/types'
 import { dropKnownTitles } from './context'
 import { MAX_SOURCES_PER_NODE } from './ground'
 import { ModelError } from './model'
+import type { CheckNote } from './stream/checks'
 
 /** Most nodes one proposal may add. */
 export const MAX_DRAFT_NODES = 40
@@ -45,11 +46,67 @@ export const MapDraftSchema = z.strictObject({
 })
 export type MapDraft = z.infer<typeof MapDraftSchema>
 
+/** Most discrepancy checks one map may add (LX27); later ones are left out. */
+export const MAX_CHECKS = 3
+/** Most checks one expand may add: it adds a few nodes about one idea. */
+export const MAX_EXPAND_CHECKS = 1
+
+/** How the material and the model disagree (LX27). */
+export const CHECK_CASES = ['likely_error', 'interpretation', 'missing_context'] as const
+export type CheckCase = (typeof CHECK_CASES)[number]
+
+const checkText = (max: number) => z.string().trim().min(1).max(max)
+
+/**
+ * A point where the model believes the material is wrong, disputed or missing context (LX27). Flat, with optional
+ * fields only, so it converts to OpenAI's strict mode. The node keeps the material's version; this becomes a note.
+ */
+export const CheckSchema = z.strictObject({
+  node: key.describe('Key of the node in this map that the point is about.'),
+  case: z
+    .enum(CHECK_CASES)
+    .describe('likely_error: you are confident the material has a factual mistake. interpretation: sources define or explain it differently. missing_context: it may be right in a context the material leaves out.'),
+  says: checkText(300).describe('What the material says, briefly.'),
+  alternative: checkText(300).describe('What you believe instead, or for missing_context the question to ask the student.'),
+  page: z.number().int().describe('The [page N] or [slide N] number where the material says it.').optional(),
+  reference: checkText(200).describe('Your own source for the alternative, such as a textbook or standard, if you can name one.').optional(),
+})
+export type Check = z.infer<typeof CheckSchema>
+
+/** The custom label on the edge from a check note to the node it is about. */
+export const CHECK_LABEL = 'check'
+
 /** What the model returns when expanding one node. */
 export const ExpandDraftSchema = z.strictObject({
   nodes: z.array(z.strictObject({ key, title, takeaway: takeaway.optional() })).min(1).max(5),
 })
-export type ExpandDraft = z.infer<typeof ExpandDraftSchema>
+
+/** The key a check uses for the node being expanded, rather than one of the new nodes. */
+export const EXPANDED_KEY = 'expanded'
+
+/**
+ * Expand with source passages from the student's material (C2.5): a new node may be general knowledge, and a point
+ * where the material may be wrong becomes a check instead of a correction.
+ */
+export const ExpandMaterialDraftSchema = z.strictObject({
+  nodes: z
+    .array(
+      z.strictObject({
+        key,
+        title,
+        takeaway: takeaway.optional(),
+        general: z.boolean().describe('True when the node is general knowledge you added, not taken from the source passages.').optional(),
+      }),
+    )
+    .min(1)
+    .max(5),
+  checks: z
+    .array(CheckSchema.extend({ node: key.describe(`Key of one of your new nodes, or "${EXPANDED_KEY}" for the node being expanded.`) }))
+    .max(MAX_EXPAND_CHECKS)
+    .describe('Points where the source passages may be wrong or disputed. Usually none.')
+    .optional(),
+})
+export type ExpandDraft = z.infer<typeof ExpandMaterialDraftSchema>
 
 export const THEMES: ClusterTheme[] = ['emerald', 'amber', 'indigo', 'teal']
 // Expanded nodes sit in a row under the node they came from; whole maps go through layoutBoard.
@@ -138,6 +195,10 @@ export interface ExpandBoard {
   snapshot: BoardSnapshot
   /** Warnings for the stream are added here. */
   warnings: string[]
+  /** Who proposes the nodes, for their `origin` (C2.5). With `material` (source passages were sent) a node not marked general is grounded. */
+  origin?: { by: NodeOrigin['by']; material: boolean }
+  /** Turns the draft's checks into notes (LX27): `CheckNotes` in stream/checks.ts. Without it, checks are left out. */
+  notes?: { take(checks: readonly Check[], about: (key: string) => { id: Id; title: string } | undefined): CheckNote[] }
 }
 
 /**
@@ -151,18 +212,21 @@ export function placeExpandDraft(draft: ExpandDraft, node: GraphNode, mode: Expa
   // An empty batch would fail validation with a message that means nothing to the student.
   if (!kept.length) throw new ModelError('invalid_output', 'Every suggestion repeated a node that is already here. Try again or pick another mode.', true)
   if (board && dropped) board.warnings.push(`Dropped ${dropped} ${dropped === 1 ? 'suggestion' : 'suggestions'} that repeated a node already here.`)
+  const origin = (grounded: boolean) => (board?.origin ? { origin: { by: board.origin.by, grounded } } : {})
+  const placed = new Map<string, { id: Id; title: string }>()
   kept.forEach((n, i) => {
     const id = newId('n')
-    ops.push({
-      op: 'add_node',
-      id,
-      clusterId: node.clusterId,
-      kind: 'concept',
-      title: n.title,
-      ...belowNode(node, i),
-      ...(n.takeaway ? { data: { takeaway: n.takeaway } } : {}),
-    })
+    placed.set(n.key, { id, title: n.title })
+    const data = { ...(n.takeaway ? { takeaway: n.takeaway } : {}), ...origin(!!board?.origin?.material && !n.general) }
+    ops.push({ op: 'add_node', id, clusterId: node.clusterId, kind: 'concept', title: n.title, ...belowNode(node, i), ...(Object.keys(data).length ? { data } : {}) })
     ops.push({ op: 'add_edge', id: newId('e'), from: id, to: node.id, ...edge })
+  })
+  // A check note goes at the end of the row. It is the model's own point, so it is never grounded.
+  const about = (k: string) => (k === EXPANDED_KEY ? { id: node.id, title: node.title } : placed.get(k))
+  const notes = draft.checks?.length && board?.notes ? board.notes.take(draft.checks, about) : []
+  notes.forEach((n, j) => {
+    ops.push({ op: 'add_node', id: n.id, clusterId: node.clusterId, kind: 'note', title: n.title, ...belowNode(node, kept.length + j), data: { ...n.data, ...origin(false) } })
+    ops.push({ op: 'add_edge', id: newId('e'), from: n.id, to: n.target, label: 'custom', customLabel: CHECK_LABEL })
   })
   return ops
 }

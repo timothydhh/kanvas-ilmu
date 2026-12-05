@@ -110,7 +110,7 @@ export const PLANTED_ERROR = {
  * with a check when the material states PLANTED_ERROR,
  * 'outline_boxes' gives the same five in two boxes, with links across them,
  * 'expand' gives two nodes for `deeper` and one otherwise, named after the highlighted passage when there is one,
- * else after the node,
+ * else after the node, with a check on the node when a source passage states PLANTED_ERROR,
  * 'friend' follows the Study Friend flows: a question, then a starter map for a goal, and Flow C's requests (see `fakeFriendTurn`),
  * 'read_image' writes out a short quiz that names the images it was sent, and empty text for a turn without any.
  * 'check' backs every statement but one that says WRONG (U14). In an answer, a sentence that says BEYOND isn't in the pages.
@@ -170,8 +170,11 @@ export const defaultScript: FakeScript = ({ task, messages }) => {
   if (task === 'expand') {
     const subject = jsonString(field('Highlighted passage'))?.slice(0, 60) ?? field('Node') ?? 'this idea'
     const mode = field('Mode')
-    if (mode === 'deeper') return { nodes: [{ key: 'x1', title: `Detail: ${subject}` }, { key: 'x2', title: `Why ${subject} matters` }] }
-    return { nodes: [{ key: 'x1', title: mode === 'example' ? `Example of ${subject}` : `${subject} is like…` }] }
+    // A source passage that states PLANTED_ERROR gets a check on the expanded node, as the outline does (C2.5).
+    const planted = first.toLowerCase().includes(PLANTED_ERROR.says.toLowerCase())
+    const checks = planted ? { checks: [{ node: 'expanded', case: 'likely_error', says: PLANTED_ERROR.says, alternative: PLANTED_ERROR.alternative, reference: PLANTED_ERROR.reference }] } : {}
+    if (mode === 'deeper') return { nodes: [{ key: 'x1', title: `Detail: ${subject}` }, { key: 'x2', title: `Why ${subject} matters` }], ...checks }
+    return { nodes: [{ key: 'x1', title: mode === 'example' ? `Example of ${subject}` : `${subject} is like…` }], ...checks }
   }
 
   // The term menu (LX10): an answer that names the term and the node, longer for `more`. The term itself is the card
