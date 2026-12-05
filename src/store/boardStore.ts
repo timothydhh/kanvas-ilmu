@@ -19,6 +19,8 @@ import type { BoardSnapshot, Id } from '../shared/types'
 /** What the canvas needs from the API. `projects` is optional: when present it's used to find the user's role. */
 export type BoardApi = Pick<KanvasApi, 'boards'> & {
   projects?: Pick<KanvasApi['projects'], 'get'>
+  /** Sharing (C1 UI): members, roles, email invites and invite links. When present the canvas shows a Share button. */
+  sharing?: KanvasApi['sharing']
   /** When present, the node brief's AI shortcuts call it. */
   ai?: Pick<KanvasApi['ai'], 'run' | 'reportOutcome'>
   /** When present, node sources can open the file at its page. */
