@@ -323,3 +323,55 @@ Marketing (ambassadors, creators, Study Nights) and compliance come on top and a
 | ChatGPT, Gemini or NotebookLM add an editable map | Our moat is the combination: owned and editable map + sources per node + private mastery + live group study + the course-canvas network that grows each cohort |
 | Students are used to chat | The assistant chat is still there (Cmd+J); answers land on the map |
 | Group features need a network | One student invites the whole study group (Share button inside the board, #191) |
+
+## 10. Structured Educational Intelligence (new, proposed 5 Dec)
+
+**Idea:** KNOT keeps what it has already worked out about a topic or course, so the next student (or the same student later) doesn't pay for the same research twice. Over time this becomes a course-by-course knowledge base: concepts, how they connect, good sources, and where students usually get stuck.
+
+**Important framing:** the AI model itself does not learn. KNOT stores the AI's *results* (concepts, links, sources, explanations) in its own database and reuses them. That is cheaper, faster and more consistent, and it is data we own.
+
+**Conflicts with this PRD:** none. It extends EDO's "cache maps per lecture deck" (§7.3) and "course-canvas network" (§7.2). It must respect two existing rules: mastery is private per user (§3), and uploaded files and passages stay private (EDO §5.2 public canvases).
+
+### 10.1 Three layers
+
+| Layer | What is stored | Built from | Shared with |
+| --- | --- | --- | --- |
+| **1. Topic knowledge** | Canonical concepts for a topic (e.g. "NLP"), their typed links (prerequisite of, part of, example of), short explanations, public sources (Wikipedia, URLs) | Topic maps and expansions the AI already generated, plus Wikipedia lookups | Everyone (no student content in it) |
+| **2. Course knowledge** | Per course (e.g. "BINUS COMP6047 Algorithms"), the concept map of its lecture decks, keyed by file hash, with page references | Maps generated from uploaded decks | Only students who upload the **same file** (same hash), so nobody sees material they don't have |
+| **3. Learning-gap insights** | Per course concept: how many students are stuck ("learning" / "needs review" for long), common wrong quiz answers, which prerequisite usually blocks it | `user_node_progress`, graded quizzes | Aggregates only, shown when **≥ 5 students** contribute (no individual data); opt-out in settings |
+
+### 10.2 How a request uses it (example: "Teach me NLP")
+
+1. Normalise the request ("nlp", "natural language processing" → one topic key) and look it up by meaning (embedding similarity ≥ 0.9).
+2. **Hit:** send the stored map as the proposal straight away (computed layout, as today). The model is only called for a small personalisation step (the student's level, language, what they already know): about 1.5k tokens instead of about 10k. **Miss:** generate as today, then save the result to layer 1.
+3. Expanding a node: if the concept already has a stored explanation with sources, use it as the starting context instead of re-researching (also cuts Wikipedia calls).
+4. Every reuse still arrives as a proposal the student accepts, with the same source labels.
+
+### 10.3 Expected savings (from §8.1)
+
+| | Today | With a cache hit |
+| --- | --- | --- |
+| Topic map | ≈ 10k tokens, ≈ Rp50, ≈ 14 s | ≈ 1.5k tokens, ≈ Rp8, ≈ 2–3 s |
+| Same lecture deck mapped again | Full price for every classmate | ≈ Rp0 (copy + layout) |
+| Node expansion of a known concept | ≈ 3.5k tokens | ≈ 1–1.5k tokens |
+
+The money saved per call is small (Haiku is already cheap); the bigger wins are **speed** (seconds instead of 14 s), **consistent quality** (a reviewed map is reused), and a **data moat** that grows with every cohort. For the pitch: "the hundredth student in a course gets a better map, faster, at near-zero cost."
+
+### 10.4 Guardrails
+
+- **Privacy (UU PDP):** layer 3 is aggregate-only with a minimum group of 5; no raw answers or names leave a student's account. Disclose it in the privacy policy; offer opt-out.
+- **IP:** layer 2 never exposes a deck's text to someone who doesn't have the same file. Public/shared knowledge (layer 1) holds only AI-written concepts and public sources.
+- **Quality:** a stored map is versioned; a student's "ignore / delete" on proposed items and fact-check results lower an item's score, and low-score items are regenerated. Stale entries expire (e.g. 90 days) so new sources get in.
+- **Fairness of cost:** a cache hit costs fewer AI jobs; meter it as a fraction of a job (or free) so students feel the benefit.
+
+### 10.5 Build plan (after the preliminary deadline)
+
+| Step | Owner | Size |
+| --- | --- | --- |
+| Migration: `pgvector`; tables `topic_knowledge` (topic key, embedding, concepts, links, sources, version, score, hits) and `deck_maps` (file hash, map, version) | Track B | S |
+| Save generated topic maps and deck maps; look up before generating | Track C (via a new C-4 port), Track B (port) | M |
+| Personalisation step on a cache hit | Track C | S |
+| Nightly aggregation job for layer 3 (≥ 5 students) and a "Where students get stuck" panel on course canvases | Track B + A | M |
+| Eval: cache-hit maps must reach the same acceptance rate as fresh maps (> 70%) | Track C | S |
+
+**Metrics:** cache-hit rate per course, tokens per map (target −40%, matching EDO Phase 2 M11–12), time to first map (< 3 s on a hit), acceptance rate of reused maps.
