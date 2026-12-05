@@ -23,6 +23,8 @@ export type BoardApi = Pick<KanvasApi, 'boards'> & {
   ai?: Pick<KanvasApi['ai'], 'run' | 'reportOutcome'>
   /** When present, node sources can open the file at its page. */
   files?: Pick<KanvasApi['files'], 'get'>
+  /** The live channel (K6), when the API has one. Absent on the mock API. */
+  realtime?: KanvasApi['realtime']
 }
 type Unsubscribe = () => void
 
@@ -48,6 +50,12 @@ export interface BoardStore {
   commit(ops: Op[], author?: BatchAuthor): CommitResult
   /** Called after every successful local commit. */
   onCommit(listener: (c: CommittedBatch) => void): Unsubscribe
+  /**
+   * Apply a batch that a teammate saved, delivered over the live channel (U25-A).
+   * Remote batches advance the confirmed server snapshot and never enter undo history.
+   * The store's own batches (matched by batchId) are ignored. A version gap triggers a refetch.
+   */
+  applyRemote(batch: OpBatch, version: number): void
   /** Called when the server drops a batch or a refetch makes a pending batch invalid. */
   onError(listener: (message: string) => void): Unsubscribe
   /** Resolves when nothing is pending or in flight (tests, before navigation). */
@@ -95,6 +103,13 @@ export function createBoardStore(
   let retryTimer: ReturnType<typeof setTimeout> | undefined
   let disposed = false
   let idleWaiters: (() => void)[] = []
+  // U25-A: batchIds this store authored, so our own edits echoed over the live channel are ignored.
+  // Bounded FIFO — a remote echo arrives soon after the save, so a small window is enough.
+  const ownBatchIds = new Set<Id>()
+  const rememberOwn = (id: Id) => {
+    ownBatchIds.add(id)
+    if (ownBatchIds.size > 200) ownBatchIds.delete(ownBatchIds.values().next().value as Id)
+  }
 
   const listeners = new Set<() => void>()
   const statusListeners = new Set<(s: SaveStatus) => void>()
@@ -243,6 +258,7 @@ export function createBoardStore(
     commit(ops, by = author) {
       if (disposed) return { ok: false, errors: [{ code: 'invalid_value', opIndex: null, message: 'store is closed' }] }
       const p: Pending = { batchId: newId(), ops, author: by, attempts: 0 }
+      rememberOwn(p.batchId)
       const before = local
       const r = checkBatch(local, makeBatch(p, server.version))
       if (!r.ok) return { ok: false, errors: r.errors }
@@ -252,6 +268,29 @@ export function createBoardStore(
       emit()
       void pump()
       return { ok: true, batchId: p.batchId }
+    },
+    applyRemote(batch, version) {
+      if (disposed) return
+      // Ignore our own batch echoed back, and anything we've already confirmed.
+      if (ownBatchIds.has(batch.batchId) || version <= server.version) return
+      if (version !== server.version + 1) {
+        // A version was missed: refetch the whole board (U25-A cut line) rather than apply out of order.
+        needsRefetch = true
+        void pump()
+        return
+      }
+      const r = checkBatch(server.snapshot, { ...batch, baseVersion: server.version })
+      if (!r.ok) {
+        // The remote batch doesn't apply cleanly to our confirmed snapshot: refetch to resync.
+        needsRefetch = true
+        void pump()
+        return
+      }
+      // Advance the confirmed server snapshot. This never goes through commitListeners,
+      // so a teammate's edit is not added to our undo history (settled rule, PRD §10).
+      server = { snapshot: r.result, version }
+      rebase() // re-validate and keep our own pending edits on top of the new snapshot
+      emit()
     },
     onCommit(l) {
       commitListeners.add(l)
