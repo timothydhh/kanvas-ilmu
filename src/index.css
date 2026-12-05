@@ -174,6 +174,13 @@ kbd {
 }
 .cluster.is-draggable { cursor: grab; }
 .cluster.is-dragging { cursor: grabbing; filter: brightness(1.03); }
+.cluster.is-selected { border-color: color-mix(in srgb, var(--c) 70%, transparent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 18%, transparent); }
+.cluster-resize {
+  position: absolute; right: -6px; bottom: -6px; width: 16px; height: 16px;
+  border-radius: 4px; background: var(--c); border: 2px solid var(--card-1);
+  cursor: nwse-resize; z-index: 4; touch-action: none;
+}
+.cluster-resize:hover { transform: scale(1.15); }
 .cluster-label {
   position: absolute; top: 18px; left: 22px;
   display: flex; align-items: center; gap: 10px;
@@ -243,6 +250,13 @@ kbd {
 .is-overview .node-title { font-size: 25px; }
 .is-overview .node-type { font-size: 13px; }
 .node-takeaway { margin-top: 6px; font-size: 12.5px; line-height: 1.45; color: var(--text-soft); }
+.node-content {
+  margin-top: 8px; font-size: 12px; line-height: 1.5; color: var(--text-body);
+  max-height: calc(100% - 64px); overflow-y: auto; padding-right: 2px;
+}
+.node-content p { margin: 0 0 6px; }
+.node-content::-webkit-scrollbar { width: 6px; }
+.node-content::-webkit-scrollbar-thumb { background: var(--track); border-radius: 3px; }
 .node-media {
   margin: 6px 0;
   width: 100%;
