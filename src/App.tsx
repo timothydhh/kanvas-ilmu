@@ -32,6 +32,7 @@ import { normalizeRect, isDrawnSection, sectionBounds, type Section } from './ca
 import { clampBoxMove, isBoxDragId, shiftChildren, boxDragId, clusterIdOf } from './canvas/boxDrag'
 import { InlineEdit } from './canvas/InlineEdit'
 import { QuickLook } from './canvas/QuickLook'
+import { DocWindow } from './canvas/DocWindow'
 import { SourcesPopup } from './canvas/SourcesPopup'
 import { boxSources } from './canvas/boxSources'
 import { blockedTaskIds, blockersOf } from './canvas/blocked'
@@ -199,6 +200,8 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
   const matchingIds = useMemo(() => matchingNodeIds(graph, activeFilter, { meUserId: 'me' }), [graph, activeFilter])
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)
   const [briefNodeId, setBriefNodeId] = useState<string | null>(null)
+  /** The node whose notes are open in the floating Notion/Docs-style document window. */
+  const [docNodeId, setDocNodeId] = useState<string | null>(null)
   const [layer, setLayer] = useState<CollabLayer>('personal')
   const [sub, setSub] = useState<SubCanvasState | null>(null)
   const [wheel, setWheel] = useState<WheelState | null>(null)
@@ -566,6 +569,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
           .filter((s) => s !== n.status)
           .map((s): MenuItem => ({ id: `mark-${s}`, label: `Mark as ${STATUS_LABEL[s].toLowerCase()}`, onSelect: () => setNodeStatus(n.id, s) }))
         const items: MenuItem[] = [
+          { id: 'notes', label: '📝 Open notes', shortcut: 'E', onSelect: () => setDocNodeId(n.id) },
           { id: 'look', label: 'Quick Look', shortcut: 'Space', onSelect: () => openLook(n.id) },
           { id: 'open', label: 'Open brief', onSelect: () => openBrief(n.id) },
           { id: 'sources', label: 'Sources', onSelect: () => setSourcesView({ title: `Sources · ${n.title}`, sources: n.sources ?? [] }) },
@@ -994,6 +998,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey && !document.querySelector('dialog[open]')) {
         const key = e.key.toLowerCase()
         if (key === 'd') { setShowTakeaways((v) => !v); return }
+        if (key === 'e' && live.current.selectedNodeId) { setDocNodeId(live.current.selectedNodeId); return }
         const t = TOOL_BY_KEY.get(key)
         if (t && (canEdit || !t.edit)) setTool(t.id)
         else if (key === 'o' && live.current.selectedNodeId) openBrief(live.current.selectedNodeId)
@@ -1159,7 +1164,7 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
       act('zoom-out', 'Zoom out', () => camera.zoomBy(0.8)),
       act('continue', 'Continue learning', continueLearning),
       act('layer', layer === 'personal' ? 'Show the team layer' : 'Show my personal layer', () => setLayer((l) => (l === 'personal' ? 'team' : 'personal'))),
-      ...(sel ? [act('look', 'Quick Look the selected node', () => openLook(sel), 'Space'), act('brief', 'Open the selected node\'s brief', () => openBrief(sel), 'O')] : []),
+      ...(sel ? [act('notes', 'Open notes (document window)', () => setDocNodeId(sel), 'E'), act('look', 'Quick Look the selected node', () => openLook(sel), 'Space'), act('brief', 'Open the selected node\'s brief', () => openBrief(sel), 'O')] : []),
       ...(sel && canEdit ? [act('delete', 'Delete the selected node', () => run(deleteNode(sel), () => setSelectedNodeId(null), 'Deleted. Press Ctrl+Z to undo.'), 'Del')] : []),
       ...(sel ? [act('copy', 'Copy selection', () => copySelection(), 'Cmd C')] : []),
       ...(sel && canEdit ? [act('duplicate', 'Duplicate selection', () => duplicateSelection(), 'Cmd D')] : []),
@@ -1890,6 +1895,20 @@ function BoardCanvas({ store, progressStore, team, initialComments, canEdit, foc
               }}
             />
           </ExpandCard>
+        )
+      })()}
+      {docNodeId && (() => {
+        const dn = nodeById.get(docNodeId)
+        if (!dn) return null
+        return (
+          <DocWindow
+            key={docNodeId}
+            title={dn.title}
+            content={dn.content ?? ''}
+            canEdit={canEdit}
+            onClose={() => setDocNodeId(null)}
+            onSave={(md) => run([{ op: 'update_node', id: docNodeId, patch: { content: md } }])}
+          />
         )
       })()}
       {sourcesView && (
