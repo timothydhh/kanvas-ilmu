@@ -11,6 +11,7 @@ describe('parseRoute', () => {
     expect(parseRoute(boardPath('b', 'n/1'))).toEqual({ name: 'board', boardId: 'b', nodeId: 'n/1' })
     expect(parseRoute('/board/abc?other=1')).toEqual({ name: 'board', boardId: 'abc' })
     expect(parseRoute('/invite/tok_1')).toEqual({ name: 'invite', token: 'tok_1' })
+    expect(parseRoute('/profile')).toEqual({ name: 'profile' })
     expect(parseRoute(boardPath('a b/c'))).toEqual({ name: 'board', boardId: 'a b/c' })
   })
 })
